@@ -114,7 +114,7 @@ class TestCredentialsTotp:
 
 class TestLocalTotpProvider:
     def test_valid_secret(self):
-        provider = LocalTotpProvider("user", totp_secret="JBSWY3DPEHPK3PXP")
+        provider = LocalTotpProvider("user", totp_secret="JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
         code = provider.get_totp()
         assert code is not None
         assert len(code) == 6

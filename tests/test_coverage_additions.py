@@ -461,12 +461,16 @@ class TestSessionsExtras:
 
         sessions.record(sessions.Session(profile="zombie", server="s", pid=os.getpid()))
         sent = []
+        alive = True
 
         def fake_kill(pid, sig):
+            nonlocal alive
+            if not alive:
+                raise ProcessLookupError
             sent.append(sig)
-            # Liveness probes always report alive, so SIGTERM polling
-            # times out and we escalate.
-            return
+            # SIGTERM is ignored; SIGKILL ends the simulated process.
+            if sig == _signal.SIGKILL:
+                alive = False
 
         monkeypatch.setattr(sessions.os, "kill", fake_kill)
         # tiny timeout so the test is fast
