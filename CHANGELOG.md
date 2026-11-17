@@ -28,6 +28,10 @@ and return without confirming tunnel startup.
 
 ### Fixed
 
+- On macOS/Linux, a cached certificate-pin mismatch during detached startup
+  triggers one fresh SSO attempt with TLS verification enabled. The replacement
+  pin comes from authentication, never from the error message; untrusted
+  certificates and unrelated startup errors remain failures.
 - Enable Chrome's sandbox for temporary and persistent browser profiles.
 - On macOS/Linux, detached connections authorize locally before native
   background startup, report startup failures, and record the actual VPN PID.

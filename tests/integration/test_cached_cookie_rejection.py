@@ -19,7 +19,9 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 
 from openconnect_saml import app, config, sessions, token_cache
-from openconnect_saml.authenticator import AuthCompleteResponse
+from openconnect_saml.authenticator import AuthCompleteResponse, Authenticator
+from openconnect_saml.cli import create_argparser
+from tests.integration import mock_saml_gateway
 from tests.integration.mock_saml_gateway import MockGateway, _Handler
 
 
@@ -32,6 +34,89 @@ def gateway_pin(gateway):
         )
     )
     return "pin-sha256:" + base64.b64encode(digest.finalize()).decode()
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(
+    os.name != "posix" or not shutil.which("openconnect"), reason="POSIX OpenConnect required"
+)
+@pytest.mark.parametrize("trusted_gateway", [True, False])
+def test_real_detached_pin_refresh_requires_trusted_tls(monkeypatch, trusted_gateway):
+    vault = {}
+    monkeypatch.setattr(token_cache.keyring, "get_password", lambda s, k: vault.get((s, k)))
+    monkeypatch.setattr(
+        token_cache.keyring, "set_password", lambda s, k, v: vault.__setitem__((s, k), v)
+    )
+    monkeypatch.setattr(
+        token_cache.keyring, "delete_password", lambda s, k: vault.pop((s, k), None)
+    )
+    monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1")
+    for name in ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"):
+        monkeypatch.delenv(name, raising=False)
+    sent = []
+
+    def reject_cookie(handler):
+        sent.append(handler.headers.get("Cookie"))
+        handler.send_response(401)
+        handler.send_header("Content-Length", "0")
+        handler.send_header("Connection", "close")
+        handler.end_headers()
+        handler.close_connection = True
+
+    monkeypatch.setattr(_Handler, "do_CONNECT", reject_cookie, raising=False)
+    monkeypatch.setattr(_Handler, "protocol_version", "HTTP/1.1")
+    with MockGateway(host="localhost") as gateway:
+        if trusted_gateway:
+            monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(gateway._cert_path))
+        monkeypatch.setattr(mock_saml_gateway, "CERT_HASH_PLACEHOLDER", gateway_pin(gateway))
+        target = config.HostProfile(gateway.url, "", "")
+        key = token_cache.cache_key(target)
+        cached = AuthCompleteResponse(
+            "success", "", "saved-cookie", "pin-sha256:" + base64.b64encode(bytes(32)).decode()
+        )
+        token_cache.save(key, cached, target)
+        options = create_argparser().parse_args(
+            [
+                "connect",
+                "--server",
+                gateway.url,
+                "--browser",
+                "chrome",
+                "--username-only",
+                "--detach",
+            ]
+        )
+        options._using_cached_token = True
+        options._token_cache_key = key
+        options._auth_profile = target
+        with (
+            patch.object(
+                Authenticator,
+                "_authenticate_in_browser",
+                AsyncMock(return_value=mock_saml_gateway.SSO_TOKEN),
+            ) as browser,
+            patch.object(app.config, "save"),
+        ):
+            result = app._connect_with_token_refresh(
+                options,
+                config.Config(username_only=True),
+                cached,
+                target,
+                no_sudo=True,
+                detach=True,
+                on_pid=None,
+            )
+    if trusted_gateway:
+        # The new pin passes native TLS; the mock rejects its fresh cookie.
+        assert result == 2
+        assert sent == ["webvpn=" + mock_saml_gateway.SESSION_TOKEN]
+        browser.assert_awaited_once()
+        assert token_cache.load(key) is None
+    else:
+        assert result == 1
+        assert sent == []
+        browser.assert_not_awaited()
+        assert token_cache.load(key).response.server_cert_hash == cached.server_cert_hash
 
 
 @pytest.mark.integration

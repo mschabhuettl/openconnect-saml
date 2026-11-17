@@ -70,7 +70,7 @@ def test_totp_with_corrupt_secret_in_memory():
 def test_totp_with_valid_secret():
     """Valid TOTP secret should return a code."""
     cred = Credentials("testuser")
-    cred._totp_secret = "JBSWY3DPEHPK3PXP"  # valid base32
+    cred._totp_secret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"  # 160-bit test secret
     result = cred.totp
     assert result is not None
     assert len(result) == 6

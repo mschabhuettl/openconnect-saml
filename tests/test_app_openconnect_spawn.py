@@ -56,14 +56,16 @@ class TestRunOpenconnectMissingBinary:
 
 @pytest.mark.skipif(os.name != "posix", reason="Native background mode is POSIX-only")
 @pytest.mark.parametrize(
-    "program, expected",
+    "program, expected, wait_seconds",
     [
-        ("import sys; print('startup failed', file=sys.stderr); sys.exit(7)", 7),
-        ("pass", 1),
-        ("import time; time.sleep(60)", 1),
+        ("import sys; print('startup failed', file=sys.stderr); sys.exit(7)", 7, 5),
+        ("pass", 1, 5),
+        ("import time; time.sleep(60)", 1, 0.2),
     ],
 )
-def test_detach_does_not_report_success_for_failed_or_incomplete_startup(program, expected):
+def test_detach_does_not_report_success_for_failed_or_incomplete_startup(
+    program, expected, wait_seconds
+):
     from openconnect_saml.app import run_openconnect
 
     auth, host = _auth_and_host()
@@ -84,11 +86,52 @@ def test_detach_does_not_report_success_for_failed_or_incomplete_startup(program
             [],
             no_sudo=True,
             detach=True,
-            wait_seconds=0.2,
+            wait_seconds=wait_seconds,
             on_pid=record,
         )
     assert rc == expected
     record.assert_not_called()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Native background mode is POSIX-only")
+@pytest.mark.parametrize(
+    "diagnostic, code, mismatch",
+    [
+        (
+            "None of the 1 fingerprint(s) specified via --servercert match server's "
+            "certificate: pin-sha256:changed",
+            1,
+            True,
+        ),
+        ("Server certificate verify failed: signer not found", 1, False),
+        ("Failed to connect: connection timed out", 1, False),
+        ("Cookie was rejected by server; exiting.", 2, False),
+    ],
+)
+def test_detach_reports_only_explicit_certificate_pin_mismatches(diagnostic, code, mismatch):
+    from openconnect_saml.app import run_openconnect
+
+    auth, host = _auth_and_host()
+    popen = subprocess.Popen
+    program = f"import sys; print({diagnostic!r}, file=sys.stderr); sys.exit({code})"
+
+    def launch(command, **options):
+        return popen([sys.executable, "-c", program], **options)
+
+    callback = MagicMock(return_value=True)
+    with patch("openconnect_saml.app.subprocess.Popen", side_effect=launch):
+        result = run_openconnect(
+            auth,
+            host,
+            None,
+            "version",
+            [],
+            detach=True,
+            no_sudo=True,
+            on_certificate_mismatch=callback,
+        )
+    assert result == code
+    assert callback.call_count == int(mismatch)
 
 
 @pytest.mark.parametrize("result", [0, 7])

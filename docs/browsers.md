@@ -133,6 +133,14 @@ before opening a browser or prompting for credentials. If the gateway rejects
 it, the entry is removed and browser SSO is attempted once. Network and local
 setup errors do not trigger a login. `--reconnect` also uses this behavior.
 
+On macOS/Linux, native detached startup also refreshes once if OpenConnect
+explicitly rejects the cached certificate fingerprint. This repeats SSO with
+normal TLS verification before replacing the saved pin. The fingerprint printed
+in an error is never accepted automatically. If certificate verification fails,
+the old cache entry is retained and connection stops. This certificate-change
+recovery is disabled with `--no-cert-check`. For a changed pin in foreground
+mode, use `--forget-token` to repeat authentication with TLS verification enabled.
+
 - `--forget-token`: delete the entry for this account/gateway and log in again.
 - `--no-token-cache`: skip cache reads and writes for this invocation.
 - `token_cache = false` in top-level config: disable caching persistently.

@@ -259,7 +259,19 @@ def run(args):
 
 
 def _connect_with_token_refresh(args, cfg, auth_response, selected_profile, **kwargs):
+    certificate_mismatch = False
+    refresh_certificate = bool(getattr(args, "_using_cached_token", False)) and not (
+        getattr(args, "no_cert_check", False) or kwargs.get("no_cert_check", False)
+    )
+
+    def certificate_changed():
+        nonlocal certificate_mismatch
+        certificate_mismatch = True
+        return refresh_certificate
+
     def connect(response, host):
+        nonlocal certificate_mismatch
+        certificate_mismatch = False
         options = dict(kwargs)
         profile_name = getattr(args, "profile_name", None)
         profile = cfg.get_profile(profile_name) if profile_name else None
@@ -276,6 +288,8 @@ def _connect_with_token_refresh(args, cfg, auth_response, selected_profile, **kw
         elevation = ""
         if options.get("detach") and os.name == "posix" and not options.get("no_sudo"):
             elevation = next((prog for prog in ("doas", "sudo") if shutil.which(prog)), "")
+        if options.get("detach") and os.name == "posix":
+            options["on_certificate_mismatch"] = certificate_changed
         options.setdefault(
             "on_pid",
             lambda pid: _record_session(
@@ -292,15 +306,20 @@ def _connect_with_token_refresh(args, cfg, auth_response, selected_profile, **kw
 
     rc = connect(auth_response, selected_profile)
     # OpenConnect maps -EPERM (cookie rejected by server) to exit status 2.
-    # Network, certificate and local setup errors should not trigger SSO.
-    if rc != 2:
+    # A known pin mismatch can also refresh through TLS-verified SSO. Generic
+    # I/O failures must not trigger a login, and the reported pin is never trusted.
+    if rc != 2 and not (certificate_mismatch and refresh_certificate):
         return rc
     key = getattr(args, "_token_cache_key", None)
-    if key:
+    if key and rc == 2:
         token_cache.delete(key)
     if not getattr(args, "_using_cached_token", False):
         return rc
-    logger.info("Saved VPN session rejected; refreshing SSO authentication")
+    logger.info(
+        "Saved certificate pin rejected; refreshing SSO with TLS verification"
+        if certificate_mismatch
+        else "Saved VPN session rejected; refreshing SSO authentication"
+    )
     try:
         response, host = asyncio.run(
             _run(args, cfg, force_auth=True, profile_override=getattr(args, "_auth_profile", None))
@@ -310,9 +329,10 @@ def _connect_with_token_refresh(args, cfg, auth_response, selected_profile, **kw
         raise
     except Exception as exc:
         logger.error("Could not refresh VPN authentication", error=type(exc).__name__)
-        return 2
+        return rc
+    refresh_certificate = False
     rc = connect(response, host)
-    if rc == 2 and getattr(args, "_token_cache_key", None):
+    if (rc == 2 or certificate_mismatch) and getattr(args, "_token_cache_key", None):
         token_cache.delete(args._token_cache_key)
     return rc
 
@@ -991,7 +1011,14 @@ def _wait_for_tunnel(deadline_seconds: float) -> bool:
 
 
 def _run_detached_openconnect(
-    command, cookie, *, on_pid=None, on_connect="", wait_seconds=0, elevation=""
+    command,
+    cookie,
+    *,
+    on_pid=None,
+    on_connect="",
+    wait_seconds=0,
+    elevation="",
+    on_certificate_mismatch=None,
 ):
     """Let OpenConnect background itself only after the tunnel is established.
 
@@ -1059,10 +1086,19 @@ def _run_detached_openconnect(
                 return 1
             if proc.returncode:
                 output.seek(0)
-                logger.error(
+                diagnostic = output.read().decode(errors="replace").strip()
+                retrying_certificate = (
+                    proc.returncode == 1
+                    and "fingerprint(s) specified via --servercert match server's certificate:"
+                    in diagnostic
+                    and on_certificate_mismatch is not None
+                    and on_certificate_mismatch()
+                )
+                log = logger.debug if retrying_certificate else logger.error
+                log(
                     "Detached VPN startup failed",
                     exit_code=proc.returncode,
-                    diagnostic=output.read().decode(errors="replace").strip(),
+                    diagnostic=diagnostic,
                 )
                 return proc.returncode if proc.returncode > 0 else 1
         try:
@@ -1105,6 +1141,7 @@ def run_openconnect(
     wait_seconds=0,
     no_cert_check=False,
     reuse_session=False,
+    on_certificate_mismatch=None,
 ):
     """Spawn the openconnect process.
 
@@ -1201,6 +1238,7 @@ def run_openconnect(
                 on_connect=on_connect,
                 wait_seconds=wait_seconds,
                 elevation=superuser_cmd or "",
+                on_certificate_mismatch=on_certificate_mismatch,
             )
         if reuse_session and os.name == "posix" and not detach:
             from openconnect_saml.tunnel import run as run_tunnel

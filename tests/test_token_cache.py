@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 import keyring.errors
 import pytest
+from requests.exceptions import SSLError
 
 from openconnect_saml import app, config, token_cache
 from openconnect_saml.authenticator import AuthCompleteResponse
@@ -206,6 +207,95 @@ def test_refresh_failure_does_not_retry_forever(vault):
             == 2
         )
     connect.assert_called_once()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Native detached startup is POSIX-only")
+@pytest.mark.parametrize("failure", [None, "untrusted", "second-mismatch"])
+def test_cached_pin_refresh_requires_verified_sso_and_runs_once(vault, failure):
+    target = host()
+    key = token_cache.cache_key(target)
+    options = args(
+        username_only=True,
+        _using_cached_token=True,
+        _token_cache_key=key,
+        _auth_profile=target,
+    )
+    cfg = config.Config(username_only=True)
+    old = response("old-cookie")
+    fresh = response("fresh-cookie")
+    fresh.server_cert_hash = "sha256:updated"
+    token_cache.save(key, old, target)
+    attempts = []
+
+    async def authenticate(*a, **kwargs):
+        assert kwargs["verify_tls"] is True
+        # Keep the trusted cached entry until new authentication succeeds.
+        assert token_cache.load(key).response.server_cert_hash == old.server_cert_hash
+        if failure == "untrusted":
+            raise SSLError("untrusted gateway")
+        return fresh
+
+    def connect(auth, host, *a, **kwargs):
+        attempts.append(auth)
+        if len(attempts) == 1:
+            assert kwargs["on_certificate_mismatch"]() is True
+            return 1
+        if failure == "second-mismatch":
+            assert kwargs["on_certificate_mismatch"]() is False
+            return 1
+        return 0
+
+    with (
+        patch.object(app, "run_openconnect", side_effect=connect),
+        patch.object(app, "authenticate_to", AsyncMock(side_effect=authenticate)) as login,
+        patch.object(app.config, "save"),
+    ):
+        result = app._connect_with_token_refresh(
+            options, cfg, old, target, detach=True, no_sudo=True
+        )
+
+    assert result == (0 if failure is None else 1)
+    login.assert_awaited_once()
+    assert len(attempts) == (1 if failure == "untrusted" else 2)
+    if failure is None:
+        assert token_cache.load(key).response.server_cert_hash == fresh.server_cert_hash
+        assert attempts == [old, fresh]
+    elif failure == "untrusted":
+        assert token_cache.load(key).response.server_cert_hash == old.server_cert_hash
+    else:
+        assert token_cache.load(key) is None
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Native detached startup is POSIX-only")
+@pytest.mark.parametrize("setting", ["args", "options", "fresh-authentication"])
+def test_pin_refresh_is_not_allowed_without_verified_cached_authentication(vault, setting):
+    options = args(
+        _using_cached_token=setting != "fresh-authentication",
+        _token_cache_key="key",
+        no_cert_check=setting == "args",
+    )
+    token_cache.save("key", response("old-cookie"), host())
+
+    def connect(*a, **kwargs):
+        assert kwargs["on_certificate_mismatch"]() is False
+        return 1
+
+    with (
+        patch.object(app, "run_openconnect", side_effect=connect),
+        patch.object(app, "_run", AsyncMock()) as login,
+    ):
+        result = app._connect_with_token_refresh(
+            options,
+            config.Config(),
+            response(),
+            host(),
+            detach=True,
+            no_sudo=True,
+            no_cert_check=setting == "options",
+        )
+    assert result == 1
+    login.assert_not_called()
+    assert token_cache.load("key").response.session_token == "old-cookie"
 
 
 def test_new_settings_config_roundtrip():
