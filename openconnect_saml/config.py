@@ -113,8 +113,7 @@ def save(config):
         _unreadable_path = None
     except Exception:
         logger.error("Could not save configuration file", path=path, exc_info=True)
-        with contextlib.suppress(OSError):
-            tmp.unlink()
+        tmp.unlink(missing_ok=True)
 
 
 @attr.s
