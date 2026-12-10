@@ -28,9 +28,10 @@ class TestRunOpenconnectMissingBinary:
         rc = run_openconnect(auth_info, host, None, "4.7.00136", [])
         assert rc == 20
 
+    @patch("openconnect_saml.app._elevates_without_terminal", return_value=True)
     @patch("openconnect_saml.app.shutil.which", return_value="/usr/bin/sudo")
     @patch("openconnect_saml.app.subprocess.Popen", side_effect=FileNotFoundError("openconnect"))
-    def test_detach_path_returns_20_when_binary_missing(self, mock_popen, mock_which):
+    def test_detach_path_returns_20_when_binary_missing(self, mock_popen, mock_which, mock_probe):
         from openconnect_saml.app import run_openconnect
 
         auth_info, host = _auth_and_host()
