@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Cookie values from the Qt browser are no longer written to the
+  DEBUG log.** With `--log-level DEBUG` every cookie the embedded
+  browser reported, including the SSO token cookie, was logged with its
+  value. Only the cookie name is logged now. If you shared a DEBUG log
+  of a Qt-browser login made with 0.25.0 or earlier, treat the session
+  it shows as exposed (it expires with the VPN session).
+- The VPN session token is no longer part of the printable form of the
+  authentication result, so it cannot end up in an error message or log
+  line if a gateway answers out of sequence.
+
 ### Added
 
 - **`--strap` (experimental): STRAP session key binding (#71).** Some
