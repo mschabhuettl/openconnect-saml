@@ -1,5 +1,5 @@
 """Security regression: auth request/response bodies must never be logged
-verbatim at DEBUG (audit SEC-01 / INFO-04).
+verbatim at DEBUG.
 
 The auth *finish* request embeds the SSO token and the finish response
 carries the VPN session token. Logging either body at --log-level DEBUG

@@ -121,7 +121,7 @@ class Authenticator:
         # Never log raw auth bodies at DEBUG: the request/response envelopes
         # carry SAML/auth material and (in the finish step) the VPN session
         # token. Logging them verbatim at --log-level DEBUG would write
-        # replayable secrets to stderr/log files (audit SEC-01 / INFO-04).
+        # replayable secrets to stderr/log files.
         # Log only a non-sensitive breadcrumb instead.
         logger.debug("Sending auth init request", request_bytes=len(request))
         response = self.session.post(self.host.vpn_url, request, timeout=self.timeout)
@@ -185,7 +185,7 @@ class Authenticator:
         )
         # The finish request embeds the SSO token and the finish response
         # carries the VPN *session token* — logging either verbatim at DEBUG
-        # leaks a replayable credential (audit SEC-01). Breadcrumb only.
+        # leaks a replayable credential. Breadcrumb only.
         logger.debug("Sending auth finish request", request_bytes=len(request))
         response = self.session.post(self.host.vpn_url, request, timeout=self.timeout)
         logger.debug(

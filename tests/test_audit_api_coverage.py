@@ -1,4 +1,4 @@
-"""Audit-driven tests: close coverage gaps & verify fixes from AUDIT.md.
+"""Coverage and regression tests for the API, auth and config modules.
 
 Covers:
 - fido2_auth.py  — authenticate() method, error paths
@@ -243,7 +243,7 @@ class TestFIDO2AuthenticatorAuthenticate:
 
 
 # ---------------------------------------------------------------------------
-# fido2_auth.py — base64 padding fix (SEC-03)
+# fido2_auth.py — base64 padding fix
 # ---------------------------------------------------------------------------
 
 
@@ -689,7 +689,7 @@ class TestAuthXMLBuilders:
 
 
 class TestConfigCmdImportValidation:
-    """BUG-01 fix: _cmd_import validates before writing."""
+    """_cmd_import validates before writing."""
 
     @pytest.fixture
     def tmp_cfg(self, tmp_path, monkeypatch):
@@ -932,12 +932,12 @@ class TestConfigCmdValidate:
 
 
 # ---------------------------------------------------------------------------
-# profiles.py — NM export (SEC-02 fix) and coverage
+# profiles.py — NM export and coverage
 # ---------------------------------------------------------------------------
 
 
 class TestProfileNMConnectionExport:
-    """SEC-02: Verify username sanitisation in NM connection file output."""
+    """Verify username sanitisation in NM connection file output."""
 
     def _make_profile(self, server, username="", user_group=""):
         from openconnect_saml.config import ProfileConfig
@@ -1188,12 +1188,12 @@ class TestProfileExportImport:
 
 
 # ---------------------------------------------------------------------------
-# history.py — _export_history OSError fix (BUG-02)
+# history.py — _export_history OSError fix
 # ---------------------------------------------------------------------------
 
 
 class TestHistoryExport:
-    """BUG-02 fix: _export_history handles OSError gracefully."""
+    """_export_history handles OSError gracefully."""
 
     def _make_history_path(self, tmp_path, entries=None):
         hp = tmp_path / "history.jsonl"

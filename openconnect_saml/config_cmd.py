@@ -355,7 +355,7 @@ def _cmd_import(other_path: str, *, merge: bool = True, force: bool = False) -> 
     merged = _merge_dicts(current, incoming, force=force) if merge else incoming
 
     # Validate the merged config before writing — prevent a corrupt import
-    # from silently overwriting the user's working config (BUG-01).
+    # from silently overwriting the user's working config.
     try:
         config.Config.from_dict(config._rename_toml_to_py(merged))
     except Exception as exc:  # noqa: BLE001

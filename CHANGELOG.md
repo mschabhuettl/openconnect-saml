@@ -15,8 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   finish response carries the VPN **session token**, so running with
   `--log-level DEBUG` (common when troubleshooting) wrote a replayable
   credential to stderr / log files. Both steps now log only a
-  non-sensitive breadcrumb (HTTP status + byte size). Found by the
-  API/auth audit (SEC-01, HIGH).
+  non-sensitive breadcrumb (HTTP status + byte size).
 
 ### Added
 
@@ -426,7 +425,7 @@ plumbing. No breaking changes.
   added in v0.22.2 caught the Windows matrix failure and held back
   every downstream job (`build`, `publish`, `Create GitHub Release`,
   `Trigger AUR update` all `skipped`). v0.22.3 is what actually
-  ships the v0.22.2 changes (issue #19 follow-up + the Copilot
+  ships the v0.22.2 changes (issue #19 follow-up + the
   coverage tests from PR #25) plus the four Windows-specific fixes
   above.
 
@@ -454,8 +453,7 @@ plumbing. No breaking changes.
 
 ### Tests
 
-- **+38 unit tests across 8 modules** (Copilot coverage analysis,
-  PR #25): `version`, `saml_authenticator`, `completion`,
+- **+38 unit tests across 8 modules** (PR #25): `version`, `saml_authenticator`, `completion`,
   `encrypted_backup`, `sessions`, `version_check`, `profile`, and
   `notify` are now at 100% line coverage. Overall coverage 59.5%
   → 61.1%; suite is at 750 tests (was 709).
