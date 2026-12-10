@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **A stored TOTP secret is no longer deleted when a code cannot be
+  computed (#70).** pyotp 2.12.0 to 2.12.2 reject secrets shorter than
+  112 bits, which includes the 16-character (80-bit) secrets Microsoft
+  Entra ID hands out. openconnect-saml treated that rejection as a
+  corrupt secret and removed it from the keyring, then pressed "Verify"
+  with an empty code. The secret now always stays in the keyring; an
+  unusable one is reported with an error and the login continues without
+  a code. Leaving the "TOTP secret" prompt empty still disables TOTP for
+  the account (`totp_source = "none"`), but no longer deletes anything.
+  **If your secret was deleted by 0.25.0 or earlier, run once with
+  `--totp-source local` and enter it again at the prompt**; it cannot
+  be recovered from the keyring.
+- TOTP codes are now computed by openconnect-saml itself (RFC 6238,
+  standard library), so secrets of any length the identity provider
+  issues keep working, and secrets pasted with spaces are accepted.
+
+### Changed
+
+- `pyotp` is no longer a runtime dependency. Packagers can drop it.
+
 ## [0.25.0] – 2026-05-26
 
 ### Security
