@@ -81,7 +81,9 @@ class StartupInfo:
 @attr.s
 class SetCookie:
     name = attr.ib()
-    value = attr.ib()
+    # Messages from the browser process are logged at DEBUG; the value may
+    # be the SSO token.
+    value = attr.ib(repr=False)
 
 
 class Process(multiprocessing.Process):
