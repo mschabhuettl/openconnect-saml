@@ -36,7 +36,7 @@ trailing-whitespace / EOL / merge-conflict-marker hygiene. If a
 hook auto-fixes something, `git add` the result and re-commit.
 
 Everything green? Push. CI re-runs the same matrix on
-`ubuntu-latest, 3.10/3.11/3.12/3.13` plus `windows-latest, 3.12`
+`ubuntu-latest`, Python 3.10 to 3.15, plus `windows-latest, 3.12`
 (see `.github/workflows/test.yml`).
 
 ## How to file a useful issue
