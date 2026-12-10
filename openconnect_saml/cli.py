@@ -374,6 +374,17 @@ def _add_connection_args(parser):
         ),
     )
     connection_group.add_argument(
+        "--strap",
+        dest="strap",
+        action="store_true",
+        default=False,
+        help=(
+            "Experimental: bind the VPN session to a client key (Cisco "
+            "STRAP), which some gateways such as Meraki MX require. Needs "
+            "openconnect 9.0 or newer and the 'cryptography' package."
+        ),
+    )
+    connection_group.add_argument(
         "--no-cert-check",
         dest="no_cert_check",
         action="store_true",
