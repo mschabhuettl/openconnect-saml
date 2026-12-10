@@ -538,7 +538,12 @@ def _check_saml_endpoint(host: str | None, timeout: float = 8.0) -> CheckResult:
             "SAML endpoint",
             STATUS_FAIL,
             f"TLS error: {exc}",
-            hint="Server certificate may be invalid or self-signed.",
+            hint=(
+                "Server certificate may be invalid or self-signed (try --no-cert-check)."
+                if "CERTIFICATE_VERIFY_FAILED" in str(exc)
+                else "The TLS handshake failed before any certificate was checked; "
+                "the gateway probably needs --ssl-legacy."
+            ),
         )
     except requests.exceptions.RequestException as exc:
         return CheckResult(

@@ -141,7 +141,7 @@ class HeadlessAuthenticator:
         if self.ssl_legacy:
             from openconnect_saml.authenticator import SSLLegacyAdapter
 
-            adapter = SSLLegacyAdapter()
+            adapter = SSLLegacyAdapter(verify_tls=self.verify_tls)
             session.mount("https://", adapter)
         session.verify = self.verify_tls
         if not self.verify_tls:
