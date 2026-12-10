@@ -169,8 +169,16 @@ def kill(profile: str, *, timeout: float = 10.0) -> bool:
         return False
     try:
         os.kill(sess.pid, signal.SIGTERM)
-    except (ProcessLookupError, PermissionError):
+    except ProcessLookupError:
         remove(profile)
+        return False
+    except PermissionError:
+        # The process belongs to root (openconnect that went to the
+        # background by itself). Keep the record: the VPN is still up.
+        logger.error(
+            f"Not allowed to stop the VPN process of '{profile}'. "
+            f"Stop it with: sudo kill {sess.pid}"
+        )
         return False
 
     deadline = time.monotonic() + timeout

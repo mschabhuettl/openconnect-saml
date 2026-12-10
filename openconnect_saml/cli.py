@@ -1190,6 +1190,9 @@ def _handle_disconnect_command(args):
     import difflib
 
     available = [s.profile for s in list_active()]
+    if profile in available:
+        print(f"Could not disconnect '{profile}'; it is still connected.")
+        return 1
     close = difflib.get_close_matches(profile, available, n=3, cutoff=0.6)
     print(f"No active session for profile '{profile}'.")
     if close:

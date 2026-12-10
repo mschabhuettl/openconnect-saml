@@ -59,6 +59,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The help text of `--ssl-legacy` claimed it was forwarded to
   `openconnect` as `--allow-insecure-crypto`. It never was; the text now
   says so and how to pass that option yourself.
+- **`--detach` no longer fails silently when `sudo` needs a password
+  (#62).** The detached `openconnect` was started in a new session with
+  its output discarded, where `sudo` has no terminal to ask on, so
+  `connect --detach` returned 0 without a tunnel. openconnect-saml now
+  checks first whether `sudo`/`doas` can start `openconnect` without a
+  password. If not, the password is asked for on the terminal,
+  `openconnect` goes to the background by itself once the tunnel is up,
+  and a failed start is reported with a non-zero exit code. Setups with
+  a `NOPASSWD` rule behave as before. A VPN started this way runs as
+  root, so `disconnect` cannot stop it and prints the `sudo kill PID`
+  command instead. The approach (`openconnect --background` without a
+  new session) is the one @universetraveller proposed in #69.
+- `disconnect` no longer forgets a session it is not allowed to stop
+  and no longer answers "No active session" in that case.
 
 ## [0.25.0] – 2026-05-26
 

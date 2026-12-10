@@ -9,6 +9,7 @@ import shutil
 import signal
 import subprocess  # nosec
 import sys
+import tempfile
 from pathlib import Path
 
 import structlog
@@ -965,6 +966,67 @@ def _apply_split_routes(openconnect_args, routes, no_routes) -> list[str]:
     return [*args, "--script", " ".join([*assignments, script])]
 
 
+def _elevates_without_terminal(superuser_cmd: str) -> bool:
+    """True if sudo/doas runs openconnect without asking for a password.
+
+    Asked from a new session, because that is where a detached openconnect
+    is started: with sudo's default ``tty_tickets`` a password typed in the
+    user's terminal does not count there.
+    """
+    probe = subprocess.run(  # nosec
+        [superuser_cmd, "-n", "openconnect", "--version"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    return probe.returncode == 0
+
+
+def _run_detached_after_prompt(superuser_cmd, command_line, session_token, on_pid, on_connect):
+    """Detach when sudo/doas has to ask for a password first.
+
+    openconnect is started attached to the terminal, so the password prompt
+    and any startup error are visible, and goes to the background by itself
+    (``--background``) once the tunnel is up. Its exit status therefore says
+    whether the connection was established.
+    """
+    logger.info(
+        f"{superuser_cmd} needs a password to start openconnect; "
+        "it will ask on this terminal before the VPN goes to the background"
+    )
+    with tempfile.TemporaryDirectory(prefix="openconnect-saml-") as tmp:
+        pid_file = Path(tmp) / "pid"
+        proc = subprocess.Popen(  # nosec
+            [*command_line, "--background", "--pid-file", str(pid_file), "--syslog"],
+            stdin=subprocess.PIPE,
+        )
+        try:
+            proc.stdin.write(session_token)
+            proc.stdin.close()
+        except BrokenPipeError:
+            pass
+        rc = proc.wait()
+        if rc != 0:
+            logger.error("openconnect did not start, no VPN connection was made", exit_code=rc)
+            return rc
+        try:
+            pid = int(pid_file.read_text().strip())
+        except (OSError, ValueError):
+            pid = None
+    if pid is None:
+        logger.warning("openconnect is running in the background, but its PID is unknown")
+    elif on_pid:
+        try:
+            on_pid(pid)
+        except Exception as exc:
+            logger.warning("on_pid callback raised", error=str(exc))
+    if on_connect:
+        handle_connect(on_connect)
+    logger.info("openconnect detached", pid=pid)
+    return 0
+
+
 def run_openconnect(
     auth_info,
     host,
@@ -1070,6 +1132,10 @@ def run_openconnect(
     # used above for "no superuser program found"). Mocked subprocess in
     # tests never raises this, so behaviour there is unchanged.
     try:
+        if detach and superuser_cmd and not _elevates_without_terminal(superuser_cmd):
+            return _run_detached_after_prompt(
+                superuser_cmd, command_line, session_token, on_pid, on_connect
+            )
         if detach:
             # Detach from the controlling terminal so the openconnect process
             # survives when openconnect-saml exits.
