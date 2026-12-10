@@ -34,6 +34,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `pyotp` is no longer a runtime dependency. Packagers can drop it.
+- **`--user` and a profile's own username are no longer overridden by
+  the top-level `[credentials]`.** If the configuration had a top-level
+  `[credentials]` section (the setup wizard writes one), its account was
+  used for every connection, so a profile for a second organisation
+  logged in with the first organisation's user name, password and TOTP.
+  The top-level account is now only used when no other user is given.
+  Connecting to a named profile also no longer replaces an existing top-level
+  `[credentials]` after a password prompt. If you relied on the old
+  behaviour, remove the `username` from the profile or drop `--user`.
 
 ### Fixed
 
