@@ -106,6 +106,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   settings.
 - The configuration file is written to a temporary file and moved into
   place, so an error while saving can no longer leave it truncated.
+- **`connect --detach` no longer tears the session down the moment it
+  returns.** With `--detach`, a kill switch enabled by `--kill-switch`
+  was removed again as soon as the VPN was in the background, the
+  `on_disconnect` hook and the "disconnected" notification fired at
+  connect time, and the history entry was closed. All of this is now
+  left alone while the detached VPN runs. Note: `disconnect` does not
+  remove a kill switch; run `openconnect-saml killswitch disable` after
+  disconnecting a detached session that was started with `--kill-switch`.
+  `on_disconnect` is not run for detached sessions.
 
 ## [0.25.0] – 2026-05-26
 
