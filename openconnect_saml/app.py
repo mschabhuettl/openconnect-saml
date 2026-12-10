@@ -636,6 +636,14 @@ def configure_totp_provider(args, cfg, credentials) -> None:
         logger.info("Using 2FAuth TOTP provider")
 
 
+def _select_credentials(cfg, user):
+    """The account to log in with: ``user`` (``--user`` or the profile's own
+    username) if given, else the top-level ``[credentials]``."""
+    if cfg.credentials and user in (None, "", cfg.credentials.username):
+        return cfg.credentials
+    return Credentials(user) if user else None
+
+
 def _ensure_totp_secret(credentials, totp_source, user) -> bool:
     """Ask for a TOTP secret when the local source has none on file.
 
@@ -678,21 +686,22 @@ async def _run(args, cfg):
             logger.error("--reset-credentials requires --user")
         raise ValueError("Credentials reset complete", 0)
 
-    credentials = None
-    if cfg.credentials:
-        credentials = cfg.credentials
-    elif args.user:
-        credentials = Credentials(args.user)
+    credentials = _select_credentials(cfg, args.user)
 
     if credentials and not credentials.password:
-        credentials.password = _read_password(prompt=f"Password ({args.user}): ")
-        cfg.credentials = credentials
+        credentials.password = _read_password(prompt=f"Password ({credentials.username}): ")
+        # A profile connect must not replace another account's top-level section.
+        if not getattr(args, "profile_name", None) or cfg.credentials is None:
+            cfg.credentials = credentials
 
     configure_totp_provider(args, cfg, credentials)
     totp_source = resolve_totp_source(args, credentials)
 
-    if _ensure_totp_secret(credentials, totp_source, args.user):
-        cfg.credentials = credentials
+    if _ensure_totp_secret(credentials, totp_source, credentials and credentials.username):
+        if credentials.totp_source == "none":
+            args.totp_source = "none"  # do not ask again when reconnecting
+        if not getattr(args, "profile_name", None) or cfg.credentials is None:
+            cfg.credentials = credentials
 
     if cfg.default_profile and not (args.use_profile_selector or args.server):
         selected_profile = cfg.default_profile
