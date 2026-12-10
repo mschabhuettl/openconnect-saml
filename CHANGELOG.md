@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   value. Only the cookie name is logged now. If you shared a DEBUG log
   of a Qt-browser login made with 0.25.0 or earlier, treat the session
   it shows as exposed (it expires with the VPN session).
+- The VPN session token is no longer part of the printable form of the
+  authentication result, so it cannot end up in an error message or log
+  line if a gateway answers out of sequence.
 
 ### Added
 

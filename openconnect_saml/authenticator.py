@@ -520,7 +520,8 @@ def parse_auth_complete_response(xml):
 class AuthCompleteResponse:
     auth_id = attr.ib(converter=str)
     auth_message = attr.ib(converter=str)
-    session_token = attr.ib(converter=str)
+    # Not in the repr: error paths log and raise this object.
+    session_token = attr.ib(converter=str, repr=False)
     server_cert_hash = attr.ib(converter=str)
 
 
