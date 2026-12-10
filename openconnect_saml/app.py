@@ -883,9 +883,14 @@ def _split_route_env(routes, no_routes) -> list[str]:
         nets = []
         for cidr in cidrs:
             try:
-                nets.append(ipaddress.ip_network(cidr, strict=False))
+                net = ipaddress.ip_network(cidr, strict=False)
             except ValueError as exc:
                 raise ValueError(f"Invalid network in --route/--no-route: {exc}") from None
+            # The values end up in a shell command line. A scope id
+            # ("fe80::%eth0") is free text, so it is not accepted.
+            if getattr(net.network_address, "scope_id", None):
+                raise ValueError(f"Invalid network in --route/--no-route: {cidr!r} has a scope id")
+            nets.append(net)
         v4 = [n for n in nets if n.version == 4]
         v6 = [n for n in nets if n.version == 6]
         # With include routes, both families get a count, also when it is 0:
@@ -934,7 +939,10 @@ def _apply_split_routes(openconnect_args, routes, no_routes) -> list[str]:
                 "`--script /path/to/vpnc-script`."
             )
         script = shlex.quote(located)
-    return [*args, "--script", " ".join([*env, script])]
+    assignments = [
+        f"{name}={shlex.quote(value)}" for name, _, value in (e.partition("=") for e in env)
+    ]
+    return [*args, "--script", " ".join([*assignments, script])]
 
 
 def run_openconnect(

@@ -139,7 +139,19 @@ class TestSplitRouteEnv:
         env = _split_route_env(None, ["192.168.0.0/16"])
         assert not any("_INC" in var for var in env)
 
-    @pytest.mark.parametrize("bad", ["not-a-network", "10.0.0.0/33", "10.0.0.0/8; reboot", ""])
+    @pytest.mark.parametrize(
+        "bad",
+        [
+            "not-a-network",
+            "10.0.0.0/33",
+            "10.0.0.0/8; reboot",
+            "",
+            "fe80::%a;touch${IFS}pwned;#/128",
+            "fe80::%$(id)/64",
+            "fe80::%`id`/64",
+            "fe80::%eth0/64",
+        ],
+    )
     def test_anything_but_a_network_is_rejected(self, bad):
         with pytest.raises(ValueError, match="Invalid network"):
             _split_route_env([bad], None)
