@@ -85,6 +85,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   new session) is the one @universetraveller proposed in #69.
 - `disconnect` no longer forgets a session it is not allowed to stop
   and no longer answers "No active session" in that case.
+- **A configuration file that cannot be read is no longer overwritten
+  without a trace.** If `config.toml` had a syntax error or a key this
+  version does not know (for example after a downgrade), it was ignored
+  and the next successful login replaced it with defaults, losing all
+  profiles. The file is now kept next to the new one as
+  `config.toml.unreadable`; fix it and move it back to restore your
+  settings.
+- The configuration file is written to a temporary file and moved into
+  place, so an error while saving can no longer leave it truncated.
 
 ## [0.25.0] – 2026-05-26
 

@@ -65,7 +65,13 @@ def config_path() -> Path:
     return Path(fallback) / APP_NAME / "config.toml"
 
 
+# Set by ``load`` when the config file exists but could not be read, so that
+# ``save`` keeps it as a backup instead of silently replacing it.
+_unreadable_path: Path | None = None
+
+
 def load():
+    global _unreadable_path
     path = _read_path()
     if path is None or not path.exists():
         return Config()
@@ -73,8 +79,11 @@ def load():
         try:
             return Config.from_dict(toml.load(config_file))
         except Exception:
+            _unreadable_path = path
             logger.error(
-                "Could not load configuration file, ignoring",
+                "Could not load configuration file, continuing without it. "
+                "The file is left untouched; if new settings are saved it is "
+                "kept next to them with the suffix .unreadable",
                 path=path,
                 exc_info=True,
             )
@@ -82,14 +91,30 @@ def load():
 
 
 def save(config):
-    path = _write_path()
+    """Write the configuration file, replacing it in one step.
+
+    The new content goes to a temporary file first, so a failure while
+    writing never leaves a truncated configuration behind.
+    """
+    global _unreadable_path
+    path = Path(os.path.realpath(_write_path()))  # keep a symlinked config a symlink
+    tmp = path.with_name(path.name + ".tmp")
     try:
-        path.touch(mode=0o600)
-        path.chmod(0o600)
-        with path.open("w") as config_file:
-            toml.dump(config.as_dict(), config_file)
+        content = toml.dumps(config.as_dict())
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as config_file:
+            config_file.write(content)
+        tmp.chmod(0o600)
+        if _unreadable_path is not None and path.exists() and path.samefile(_unreadable_path):
+            backup = path.with_name(path.name + ".unreadable")
+            os.replace(path, backup)
+            logger.warning("Kept the unreadable configuration file", backup=str(backup))
+        os.replace(tmp, path)
+        _unreadable_path = None
     except Exception:
         logger.error("Could not save configuration file", path=path, exc_info=True)
+        with contextlib.suppress(OSError):
+            tmp.unlink()
 
 
 @attr.s
