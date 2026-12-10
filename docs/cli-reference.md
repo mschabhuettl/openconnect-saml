@@ -150,6 +150,7 @@ your phone authenticator than persist a secret on the machine.
 --no-sudo                  Don't use sudo (e.g. with --script-tun)
 --csd-wrapper PATH         CSD/hostscan wrapper script
 --ssl-legacy               Allow legacy TLS renegotiation and cipher suites (auth phase)
+--strap                    Experimental: STRAP session key binding (Meraki MX)
 --no-cert-check            Skip TLS certificate verification during the SAML auth
                            phase. Also passed through to openconnect itself.
                            Bypasses REQUESTS_CA_BUNDLE / SSL_CERT_FILE env vars.

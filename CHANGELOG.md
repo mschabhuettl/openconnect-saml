@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`--strap` (experimental): STRAP session key binding (#71).** Some
+  gateways, Cisco Meraki MX among them, accept the SAML login and then
+  refuse the tunnel with `401 Unauthorized` / "Cookie was rejected by
+  server" unless the client proves possession of a key it announced
+  during login. With `--strap`, openconnect-saml creates that key,
+  announces it and passes it to `openconnect` (9.0 or newer), which
+  signs the tunnel request. Needs the `cryptography` package
+  (`pip install 'openconnect-saml[strap]'`). Off by default; tested
+  against `openconnect` only, not against a gateway that enforces STRAP.
+
 ### Changed
 
 - `pyotp` is no longer a runtime dependency. Packagers can drop it.

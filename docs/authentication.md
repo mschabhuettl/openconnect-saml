@@ -371,3 +371,30 @@ Anyone with write access to your config file could otherwise plant a
 script that runs under `sudo` during connect — the warning gives you
 a chance to notice. CLI-supplied paths skip the warning since they're
 an explicit one-shot opt-in.
+
+## STRAP session binding (experimental): `--strap`
+
+Some gateways, Cisco Meraki MX among them, bind the VPN session to a key
+the client presents during login (Cisco calls this STRAP). Without it
+the login succeeds, but opening the tunnel fails:
+
+```
+Got inappropriate HTTP CONNECT response: HTTP/1.1 401 Unauthorized
+Cookie was rejected by server; exiting.
+```
+
+With `--strap`, openconnect-saml creates a fresh P-256 key for each
+login, announces its public half to the gateway during authentication
+and hands the private half to `openconnect` together with the session
+token (on stdin, never on the command line). `openconnect` then signs
+the tunnel request with it.
+
+```bash
+pip install 'openconnect-saml[strap]'     # adds the cryptography package
+openconnect-saml --server vpn.example.com --strap
+```
+
+Requirements: `openconnect` 9.0 or newer, built with HPKE support (the
+distribution packages are). The option is off by default and marked
+experimental because it has only been tested against `openconnect`
+itself, not against a gateway that enforces STRAP. Reports are welcome.
