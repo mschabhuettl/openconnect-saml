@@ -252,7 +252,6 @@ def _check_python_deps() -> list[CheckResult]:
         ("attrs", "attrs"),
         ("keyring", "keyring"),
         ("lxml", "lxml"),
-        ("pyotp", "pyotp"),
         ("requests", "requests"),
         ("structlog", "structlog"),
         ("toml", "toml"),

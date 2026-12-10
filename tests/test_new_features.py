@@ -79,16 +79,15 @@ def test_totp_with_valid_secret():
 
 @patch("openconnect_saml.config.keyring")
 def test_totp_with_corrupt_secret_in_keyring(mock_keyring):
-    """Corrupt TOTP secret from keyring should return None and self-clean."""
+    """An undecodable TOTP secret in the keyring returns None and is left in place."""
     mock_keyring.get_password.return_value = "CORRUPT!!!"
     mock_keyring.errors = MagicMock()
     mock_keyring.errors.KeyringError = Exception
     cred = Credentials("testuser")
     result = cred.totp
     assert result is None
-    # Auto-purge: subsequent reads must not keep returning the corrupt value.
-    # The implementation calls keyring.delete_password to clean up.
-    assert mock_keyring.delete_password.call_count >= 1
+    # The stored secret must never be deleted because it could not be used (#70).
+    mock_keyring.delete_password.assert_not_called()
 
 
 # --- Invalid response type (#121) ---

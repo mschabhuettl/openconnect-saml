@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import binascii
-import contextlib
 import enum
 import os
 from collections.abc import Callable
@@ -12,10 +10,11 @@ from urllib.parse import urlparse, urlunparse
 import attr
 import keyring
 import keyring.errors
-import pyotp
 import structlog
 import toml
 import xdg.BaseDirectory
+
+from openconnect_saml.totp import totp_now
 
 logger = structlog.get_logger()
 
@@ -243,46 +242,41 @@ class Credentials(ConfigNode):
 
         if self._totp_secret:
             try:
-                return pyotp.TOTP(self._totp_secret).now()
-            except (binascii.Error, ValueError) as exc:
+                return totp_now(self._totp_secret)
+            except ValueError as exc:
                 logger.warning(
-                    "Corrupt TOTP secret in memory (#143), ignoring. "
-                    "You will be prompted to re-enter it.",
+                    "Invalid TOTP secret entered, ignoring. You will be prompted to re-enter it.",
                     error=str(exc),
                 )
                 self._totp_secret = None
                 return None
-            except Exception:
-                logger.warning("Invalid TOTP secret in memory, ignoring")
-                return None
 
         try:
             totpsecret = keyring.get_password(APP_NAME, "totp/" + self.username)
-            if totpsecret:
-                try:
-                    return pyotp.TOTP(totpsecret).now()
-                except (binascii.Error, ValueError) as exc:
-                    # Corrupt / non-base32 secret — auto-purge so subsequent
-                    # runs don't keep re-warning + re-prompting (the most
-                    # common cause is a previous empty-input prompt that
-                    # stored "" and now fails to decode).
-                    logger.warning(
-                        "Corrupt TOTP secret in keyring (#143), purging it. "
-                        "If you actually use TOTP, re-enter when next prompted.",
-                        error=str(exc),
-                    )
-                    with contextlib.suppress(keyring.errors.KeyringError):
-                        keyring.delete_password(APP_NAME, "totp/" + self.username)
-                    return None
-                except Exception:
-                    logger.warning("Invalid TOTP secret in keyring, purging it.")
-                    with contextlib.suppress(keyring.errors.KeyringError):
-                        keyring.delete_password(APP_NAME, "totp/" + self.username)
-                    return None
-            return None
         except keyring.errors.KeyringError:
             logger.info("Cannot retrieve saved totp info from keyring.")
             return ""
+        if not totpsecret:
+            return None
+        try:
+            return totp_now(totpsecret)
+        except ValueError as exc:
+            # Never delete the stored secret here: a secret that cannot be
+            # used right now is still the user's only copy.
+            logger.error(
+                "The TOTP secret stored in the keyring could not be used and was "
+                "left in place. Replace it with `--reset-credentials` followed by "
+                "a new login, or pick another `--totp-source`.",
+                error=str(exc),
+            )
+            return None
+
+    def has_stored_totp_secret(self):
+        """True if a non-empty TOTP secret is stored in the keyring."""
+        try:
+            return bool(keyring.get_password(APP_NAME, "totp/" + self.username))
+        except keyring.errors.KeyringError:
+            return False
 
     @totp.setter
     def totp(self, value):

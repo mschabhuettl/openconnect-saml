@@ -29,7 +29,7 @@ Exit codes:
 | 3 | `openconnect` binary | required to bring up the tunnel |
 | 4 | sudo / doas | needed to configure the tunnel device |
 | 5 | `/dev/net/tun` (Linux) | required device for the VPN tunnel |
-| 6 | Core Python deps | `attrs`, `keyring`, `lxml`, `pyotp`, `requests`, `structlog`, `toml` |
+| 6 | Core Python deps | `attrs`, `keyring`, `lxml`, `requests`, `structlog`, `toml` |
 | 7 | Optional Python deps | `[gui]`, `[chrome]`, `[fido2]`, `[tui]` extras |
 | 8 | Keyring backend | secure storage for passwords / TOTP secrets |
 | 9 | Config dir + permissions | `0600` mode on `config.toml` |

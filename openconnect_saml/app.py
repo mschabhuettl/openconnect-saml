@@ -601,6 +601,36 @@ def configure_totp_provider(args, cfg, credentials) -> None:
         logger.info("Using 2FAuth TOTP provider")
 
 
+def _ensure_totp_secret(credentials, totp_source, user) -> bool:
+    """Ask for a TOTP secret when the local source has none on file.
+
+    Empty input is remembered as an opt-out (``totp_source = "none"``) so
+    reconnects and later runs do not ask again. A secret that is stored but
+    cannot be used is never deleted or replaced here. Returns True if the
+    credentials were changed.
+    """
+    if (
+        not credentials
+        or totp_source
+        in ("none", "bitwarden", "1password", "pass", "2fauth", "keepassxc", "prompt")
+        or credentials.totp
+    ):
+        return False
+    if credentials.has_stored_totp_secret():
+        logger.error("Continuing without a TOTP code because the stored secret could not be used.")
+        return False
+    entered = _read_password(prompt=f"TOTP secret (leave blank if not required) ({user}): ")
+    if entered.strip():
+        credentials.totp = entered.strip()
+    else:
+        logger.info(
+            "Empty TOTP entered, disabling TOTP prompts for this account "
+            "(set --totp-source local manually to re-enable)."
+        )
+        credentials.totp_source = "none"
+    return True
+
+
 async def _run(args, cfg):
     # Handle --reset-credentials
     if getattr(args, "reset_credentials", False):
@@ -626,34 +656,7 @@ async def _run(args, cfg):
     configure_totp_provider(args, cfg, credentials)
     totp_source = resolve_totp_source(args, credentials)
 
-    # Catch-all: if no provider was configured and no TOTP secret is on file,
-    # ask for one (unless the user explicitly opted out via "none"). When the
-    # user responds with empty input, treat that as opting out so we don't
-    # prompt again on every reconnect / next run (#TOTP-loop).
-    if (
-        credentials
-        and totp_source
-        not in ("none", "bitwarden", "1password", "pass", "2fauth", "keepassxc", "prompt")
-        and not credentials.totp
-    ):
-        entered = _read_password(
-            prompt=f"TOTP secret (leave blank if not required) ({args.user}): "
-        )
-        if entered.strip():
-            credentials.totp = entered.strip()
-        else:
-            # Persist the opt-out so subsequent runs / reconnect cycles don't
-            # re-ask. Also clear any stale / corrupt secret previously stored
-            # in the keyring.
-            logger.info(
-                "Empty TOTP entered — disabling TOTP prompts for this account "
-                "(set --totp-source local manually to re-enable)."
-            )
-            try:
-                del credentials.totp
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("Could not clear stale TOTP from keyring", error=str(exc))
-            credentials.totp_source = "none"
+    if _ensure_totp_secret(credentials, totp_source, args.user):
         cfg.credentials = credentials
 
     if cfg.default_profile and not (args.use_profile_selector or args.server):
