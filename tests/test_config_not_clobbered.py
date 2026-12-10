@@ -95,3 +95,12 @@ def test_new_file_is_private_and_symlink_is_kept(tmp_path, monkeypatch):
     assert link.is_symlink()
     assert real.stat().st_mode & 0o777 == 0o600
     assert "schema_version" in real.read_text()
+
+
+def test_file_repaired_in_the_meantime_is_not_moved_aside(cfg_file):
+    cfg_file.write_text("this is not valid toml {{{{")
+    config.load()
+    cfg_file.write_text(GOOD)
+    config.save(config.load())
+    assert not cfg_file.with_name("config.toml.unreadable").exists()
+    assert "work" in toml.load(cfg_file)["profiles"]

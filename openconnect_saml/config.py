@@ -77,7 +77,9 @@ def load():
         return Config()
     with path.open() as config_file:
         try:
-            return Config.from_dict(toml.load(config_file))
+            loaded = Config.from_dict(toml.load(config_file))
+            _unreadable_path = None
+            return loaded
         except Exception:
             _unreadable_path = path
             logger.error(
@@ -101,7 +103,7 @@ def save(config):
     tmp = path.with_name(path.name + ".tmp")
     try:
         content = toml.dumps(config.as_dict())
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0), 0o600)
         with os.fdopen(fd, "w") as config_file:
             config_file.write(content)
         tmp.chmod(0o600)
