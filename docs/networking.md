@@ -27,6 +27,23 @@ no_routes = ["192.168.0.0/16"]
 
 CIDR validity is checked by `openconnect-saml config validate`.
 
+How it works: `openconnect` has no route options of its own. Routes are
+set up by the `vpnc-script` it runs, which reads them from
+`CISCO_SPLIT_INC_*` / `CISCO_SPLIT_EXC_*` variables. openconnect-saml
+passes `--script` with those variables in front of the script, so:
+
+- `--route` **replaces** the include list pushed by the gateway (only
+  the listed networks go through the tunnel), and `--no-route` replaces
+  the pushed exclude list. IPv4 and IPv6 networks are both accepted.
+  With `--route`, an address family you list no network for is not
+  routed through the tunnel at all.
+- The `vpnc-script` must be installed (package `vpnc-scripts`; Homebrew
+  installs it with `openconnect`). If it is somewhere unusual, pass it
+  yourself after the separator: `-- --script /path/to/vpnc-script`. A
+  `--script` of your own is kept and receives the same variables.
+- Not supported on Windows, where the options are ignored with a
+  warning.
+
 ## Kill-switch
 
 Blocks every outbound connection except to the VPN server, loopback,

@@ -36,6 +36,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   subprocess. All four now use the scoped names, which every supported
   PyQt6 (6.7 and newer) provides. Thanks to @salty-flower for the
   analysis.
+- **`--route` / `--no-route` (and `routes` / `no_routes` in profiles)
+  work now (#59).** They were passed to `openconnect` as `--route` and
+  `--no-route`, options it does not have, so every connection with
+  routes failed with "unrecognized option". Routes now reach the
+  `vpnc-script` through `openconnect --script`, as `CISCO_SPLIT_INC_*` /
+  `CISCO_SPLIT_EXC_*` variables. IPv6 networks are accepted, invalid
+  networks are rejected before `openconnect` starts, and a `--script`
+  you pass yourself is kept. Needs the `vpnc-script` to be installed;
+  not supported on Windows. See `docs/networking.md`.
 
 ## [0.25.0] – 2026-05-26
 
