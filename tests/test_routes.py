@@ -112,6 +112,7 @@ class TestSplitRouteEnv:
             "CISCO_SPLIT_INC_1_ADDR=172.16.0.0",
             "CISCO_SPLIT_INC_1_MASK=255.240.0.0",
             "CISCO_SPLIT_INC_1_MASKLEN=12",
+            "CISCO_IPV6_SPLIT_INC=0",
             "CISCO_SPLIT_EXC=1",
             "CISCO_SPLIT_EXC_0_ADDR=192.168.0.0",
             "CISCO_SPLIT_EXC_0_MASK=255.255.0.0",
@@ -129,6 +130,15 @@ class TestSplitRouteEnv:
             "CISCO_IPV6_SPLIT_INC_0_MASKLEN=8",
         ]
 
+    def test_include_routes_of_one_family_leave_no_default_route_for_the_other(self):
+        """A vpnc-script sets a default route for a family without a count."""
+        assert "CISCO_IPV6_SPLIT_INC=0" in _split_route_env(["10.0.0.0/8"], None)
+        assert "CISCO_SPLIT_INC=0" in _split_route_env(["fd00::/8"], None)
+
+    def test_exclude_routes_alone_keep_the_default_routes(self):
+        env = _split_route_env(None, ["192.168.0.0/16"])
+        assert not any("_INC" in var for var in env)
+
     @pytest.mark.parametrize("bad", ["not-a-network", "10.0.0.0/33", "10.0.0.0/8; reboot", ""])
     def test_anything_but_a_network_is_rejected(self, bad):
         with pytest.raises(ValueError, match="Invalid network"):
@@ -144,7 +154,7 @@ class TestApplySplitRoutes:
         assert args[3] == (
             "CISCO_SPLIT_INC=1 CISCO_SPLIT_INC_0_ADDR=10.0.0.0 "
             "CISCO_SPLIT_INC_0_MASK=255.0.0.0 CISCO_SPLIT_INC_0_MASKLEN=8 "
-            "'/usr/share/vpnc scripts/x'"
+            "CISCO_IPV6_SPLIT_INC=0 '/usr/share/vpnc scripts/x'"
         )
 
     @pytest.mark.parametrize(
@@ -194,6 +204,7 @@ class TestApplySplitRoutes:
             "CISCO_IPV6_SPLIT_EXC=1",
             "CISCO_IPV6_SPLIT_EXC_0_ADDR=fd00:1::",
             "CISCO_IPV6_SPLIT_EXC_0_MASKLEN=32",
+            "CISCO_IPV6_SPLIT_INC=0",
             "CISCO_SPLIT_INC=1",
             "CISCO_SPLIT_INC_0_ADDR=10.0.0.0",
             "CISCO_SPLIT_INC_0_MASK=255.0.0.0",

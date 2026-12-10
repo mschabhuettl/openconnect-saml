@@ -35,6 +35,8 @@ passes `--script` with those variables in front of the script, so:
 - `--route` **replaces** the include list pushed by the gateway (only
   the listed networks go through the tunnel), and `--no-route` replaces
   the pushed exclude list. IPv4 and IPv6 networks are both accepted.
+  With `--route`, an address family you list no network for is not
+  routed through the tunnel at all.
 - The `vpnc-script` must be installed (package `vpnc-scripts`; Homebrew
   installs it with `openconnect`). If it is somewhere unusual, pass it
   yourself after the separator: `-- --script /path/to/vpnc-script`. A

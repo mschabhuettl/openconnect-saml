@@ -888,13 +888,15 @@ def _split_route_env(routes, no_routes) -> list[str]:
                 raise ValueError(f"Invalid network in --route/--no-route: {exc}") from None
         v4 = [n for n in nets if n.version == 4]
         v6 = [n for n in nets if n.version == 6]
-        if v4:
+        # With include routes, both families get a count, also when it is 0:
+        # a family without one would keep its default route through the VPN.
+        if v4 or (kind == "INC" and v6):
             env.append(f"CISCO_SPLIT_{kind}={len(v4)}")
         for i, net in enumerate(v4):
             env.append(f"CISCO_SPLIT_{kind}_{i}_ADDR={net.network_address}")
             env.append(f"CISCO_SPLIT_{kind}_{i}_MASK={net.netmask}")
             env.append(f"CISCO_SPLIT_{kind}_{i}_MASKLEN={net.prefixlen}")
-        if v6:
+        if v6 or (kind == "INC" and v4):
             env.append(f"CISCO_IPV6_SPLIT_{kind}={len(v6)}")
         for i, net in enumerate(v6):
             env.append(f"CISCO_IPV6_SPLIT_{kind}_{i}_ADDR={net.network_address}")
