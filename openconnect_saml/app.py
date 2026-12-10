@@ -1,5 +1,6 @@
 import asyncio
 import getpass
+import ipaddress
 import json
 import logging
 import os
@@ -855,6 +856,85 @@ def _wait_for_tunnel(deadline_seconds: float) -> bool:
     return False
 
 
+# Where distributions install the vpnc-script that openconnect runs by default.
+_VPNC_SCRIPT_PATHS = (
+    "/usr/share/vpnc-scripts/vpnc-script",
+    "/etc/vpnc/vpnc-script",
+    "/usr/libexec/vpnc-scripts/vpnc-script",
+    "/usr/local/share/vpnc-scripts/vpnc-script",
+    "/usr/local/etc/vpnc/vpnc-script",
+    "/usr/local/etc/vpnc-script",
+    "/opt/homebrew/etc/vpnc/vpnc-script",
+    "/opt/homebrew/etc/vpnc-script",
+)
+
+
+def _locate_vpnc_script() -> str | None:
+    for path in _VPNC_SCRIPT_PATHS:
+        if os.path.isfile(path):
+            return path
+    return shutil.which("vpnc-script")
+
+
+def _split_route_env(routes, no_routes) -> list[str]:
+    """Translate CIDRs into the variables a vpnc-script reads its split routes from."""
+    env = []
+    for kind, cidrs in (("INC", routes or []), ("EXC", no_routes or [])):
+        nets = []
+        for cidr in cidrs:
+            try:
+                nets.append(ipaddress.ip_network(cidr, strict=False))
+            except ValueError as exc:
+                raise ValueError(f"Invalid network in --route/--no-route: {exc}") from None
+        v4 = [n for n in nets if n.version == 4]
+        v6 = [n for n in nets if n.version == 6]
+        if v4:
+            env.append(f"CISCO_SPLIT_{kind}={len(v4)}")
+        for i, net in enumerate(v4):
+            env.append(f"CISCO_SPLIT_{kind}_{i}_ADDR={net.network_address}")
+            env.append(f"CISCO_SPLIT_{kind}_{i}_MASK={net.netmask}")
+            env.append(f"CISCO_SPLIT_{kind}_{i}_MASKLEN={net.prefixlen}")
+        if v6:
+            env.append(f"CISCO_IPV6_SPLIT_{kind}={len(v6)}")
+        for i, net in enumerate(v6):
+            env.append(f"CISCO_IPV6_SPLIT_{kind}_{i}_ADDR={net.network_address}")
+            env.append(f"CISCO_IPV6_SPLIT_{kind}_{i}_MASKLEN={net.prefixlen}")
+    return env
+
+
+def _apply_split_routes(openconnect_args, routes, no_routes) -> list[str]:
+    """Return ``openconnect_args`` with ``--route`` / ``--no-route`` applied.
+
+    openconnect has no route options of its own: routes are set up by the
+    vpnc-script, which reads them from ``CISCO_SPLIT_*`` variables. Its
+    ``--script`` value is a shell command line, so the variables are put in
+    front of the script there. They replace the lists the gateway pushed.
+    A ``--script`` the user passed is kept and gets the same variables.
+    """
+    env = _split_route_env(routes, no_routes)
+    args = list(openconnect_args)
+    script = None
+    for i, arg in enumerate(args):
+        if arg in ("--script", "-s") and i + 1 < len(args):
+            script = args[i + 1]
+            del args[i : i + 2]
+            break
+        if arg.startswith("--script="):
+            script = arg.split("=", 1)[1]
+            del args[i]
+            break
+    if script is None:
+        located = _locate_vpnc_script()
+        if not located:
+            raise ValueError(
+                "--route/--no-route need the vpnc-script, which was not found. Install "
+                "the vpnc-scripts package or pass its location after `--` as "
+                "`--script /path/to/vpnc-script`."
+            )
+        script = shlex.quote(located)
+    return [*args, "--script", " ".join([*env, script])]
+
+
 def run_openconnect(
     auth_info,
     host,
@@ -934,12 +1014,15 @@ def run_openconnect(
         # for self-signed gateways: the hash binds to the actual certificate.
         openconnect_args.extend(["--no-system-trust"])
 
-    if routes:
-        for route in routes:
-            openconnect_args.extend(["--route", route])
-    if no_routes:
-        for no_route in no_routes:
-            openconnect_args.extend(["--no-route", no_route])
+    if routes or no_routes:
+        if os.name == "nt":
+            logger.warning("--route/--no-route are not supported on Windows, ignoring them")
+        else:
+            try:
+                openconnect_args = _apply_split_routes(openconnect_args, routes, no_routes)
+            except ValueError as exc:
+                logger.error(str(exc))
+                return 20
 
     if os.name == "nt":
         command_line = ["powershell.exe", "-Command", shlex.join(openconnect_args)]
