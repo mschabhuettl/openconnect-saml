@@ -45,6 +45,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   networks are rejected before `openconnect` starts, and a `--script`
   you pass yourself is kept. Needs the `vpnc-script` to be installed;
   not supported on Windows. See `docs/networking.md`.
+- **A failed TLS handshake is no longer reported as a certificate
+  problem (#63).** `SSLV3_ALERT_HANDSHAKE_FAILURE` and similar errors
+  were answered with the advice to use `--no-cert-check`, which cannot
+  help. The message now names `--ssl-legacy`, and `doctor` gives the
+  same hint.
+- **`--ssl-legacy` now also allows legacy cipher suites** (RSA key
+  exchange, SHA-1 MACs) during the SAML auth phase, not only legacy
+  renegotiation. Gateways that offer nothing else failed the handshake
+  even with the option set.
+- `--ssl-legacy` together with `--no-cert-check` no longer crashes with
+  "Cannot set verify_mode to CERT_NONE when check_hostname is enabled".
+- The help text of `--ssl-legacy` claimed it was forwarded to
+  `openconnect` as `--allow-insecure-crypto`. It never was; the text now
+  says so and how to pass that option yourself.
 
 ## [0.25.0] – 2026-05-26
 
