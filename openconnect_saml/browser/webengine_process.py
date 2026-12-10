@@ -129,9 +129,9 @@ class Process(multiprocessing.Process):
         if self.proxy:
             parsed = urlparse(self.proxy)
             if parsed.scheme.startswith("socks5"):
-                proxy_type = QNetworkProxy.Socks5Proxy
+                proxy_type = QNetworkProxy.ProxyType.Socks5Proxy
             elif parsed.scheme.startswith("http"):
-                proxy_type = QNetworkProxy.HttpProxy
+                proxy_type = QNetworkProxy.ProxyType.HttpProxy
             else:
                 raise ValueError("Unsupported proxy type", parsed.scheme)
             proxy = QNetworkProxy(proxy_type, parsed.hostname, parsed.port)
@@ -392,7 +392,7 @@ class WebBrowser(QWebEngineView):
             request.cancel()
 
     def createWindow(self, type):
-        if type == QWebEnginePage.WebDialog:
+        if type == QWebEnginePage.WebWindowType.WebDialog:
             self._popupWindow = WebPopupWindow(self.page().profile())
             return self._popupWindow.view()
 
@@ -444,7 +444,7 @@ class WebPopupWindow(QWidget):
         self._view = QWebEngineView(self)
 
         super().setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        super().setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Minimum)
+        super().setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Minimum)
 
         layout = QVBoxLayout()
         super().setLayout(layout)
