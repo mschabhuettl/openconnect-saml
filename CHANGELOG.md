@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `pyotp` is no longer a runtime dependency. Packagers can drop it.
+
 ### Fixed
 
 - **A stored TOTP secret is no longer deleted when a code cannot be
@@ -24,10 +28,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - TOTP codes are now computed by openconnect-saml itself (RFC 6238,
   standard library), so secrets of any length the identity provider
   issues keep working, and secrets pasted with spaces are accepted.
-
-### Changed
-
-- `pyotp` is no longer a runtime dependency. Packagers can drop it.
+- **Qt browser no longer crashes with `--proxy` or when the identity
+  provider opens a popup window (#58).** PyQt6 only exposes enum members
+  under their enum type; `QNetworkProxy.HttpProxy`,
+  `QNetworkProxy.Socks5Proxy`, `QWebEnginePage.WebDialog` and
+  `QSizePolicy.Minimum` raised `AttributeError` in the browser
+  subprocess. All four now use the scoped names, which every supported
+  PyQt6 (6.7 and newer) provides. Thanks to @salty-flower for the
+  analysis.
 
 ## [0.25.0] – 2026-05-26
 
