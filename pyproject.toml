@@ -34,7 +34,6 @@ dependencies = [
     "keyring",
     "lxml",
     "prompt-toolkit",
-    "pyotp",
     "pysocks",
     "pyxdg",
     "requests>=2.33.0",
@@ -58,6 +57,8 @@ tui = [
 ]
 dev = [
     "pytest>=8.0",
+    # Only used by the tests to cross-check the built-in TOTP implementation.
+    "pyotp",
     "pytest-asyncio>=1.0",
     "pytest-cov>=5.0",
     "pytest-httpserver>=1.0",
