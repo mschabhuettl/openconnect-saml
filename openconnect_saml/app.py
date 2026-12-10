@@ -196,6 +196,12 @@ def run(args):
             user=username,
         )
 
+    cert = getattr(args, "cert", None)
+    cert_key = getattr(args, "cert_key", None)
+    if profile is not None:
+        cert = cert or profile.cert
+        cert_key = cert_key or profile.cert_key
+
     if reconnect:
         return _run_with_reconnect(
             args,
@@ -208,6 +214,8 @@ def run(args):
             no_routes=no_routes,
             killswitch=killswitch,
             tracker=tracker,
+            cert=cert,
+            cert_key=cert_key,
         )
 
     if notify:
@@ -234,12 +242,6 @@ def run(args):
                 parent_pid=os.getpid(),
             )
         )
-
-    cert = getattr(args, "cert", None)
-    cert_key = getattr(args, "cert_key", None)
-    if profile is not None:
-        cert = cert or profile.cert
-        cert_key = cert_key or profile.cert_key
 
     detached = False
     try:
@@ -355,6 +357,8 @@ def _run_with_reconnect(
     no_routes=None,
     killswitch=None,
     tracker=None,
+    cert=None,
+    cert_key=None,
 ):
     """Run openconnect with automatic reconnection on failure."""
     import time
@@ -388,6 +392,9 @@ def _run_with_reconnect(
                     routes=routes,
                     no_routes=no_routes,
                     useragent=getattr(args, "useragent", None),
+                    cert=cert,
+                    cert_key=cert_key,
+                    no_cert_check=getattr(args, "no_cert_check", False),
                 )
             except KeyboardInterrupt:
                 logger.warning("CTRL-C pressed, stopping reconnect loop")
