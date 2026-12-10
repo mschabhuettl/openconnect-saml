@@ -77,9 +77,19 @@ username, openconnect pid, start timestamp — never any secrets.
 both surface the same view regardless of whether you're attached to
 the connect process or not.
 
-> **Note**: `--detach` works best when sudo is already cached or set
-> to `NOPASSWD` for `openconnect`. Otherwise the password prompt
-> appears after the supervisor has already exited.
+**`--detach` and the sudo password.** If `sudo` (or `doas`) can start
+`openconnect` without a password (a `NOPASSWD` rule), the VPN is started
+in a session of its own and `disconnect` stops it.
+
+If a password is needed, it is asked for on your terminal first. A
+password you typed for `sudo` a moment ago does not count: with sudo's
+default `tty_tickets` it is only valid in the terminal session it was
+typed in. `openconnect` then goes to the background by itself once the
+tunnel is up, so `connect --detach` only returns 0 when the VPN is
+connected, and reports the error otherwise. Such a VPN process belongs
+to root: `openconnect-saml disconnect` cannot stop it and prints the
+`sudo kill PID` command to use instead. Its later messages go to the
+system log (`journalctl -t openconnect`).
 
 ## Auto-reconnect
 
