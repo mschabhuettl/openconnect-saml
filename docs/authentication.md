@@ -389,6 +389,10 @@ and hands the private half to `openconnect` together with the session
 token (on stdin, never on the command line). `openconnect` then signs
 the tunnel request with it.
 
+With `--authenticate`, the printed cookie has the form
+`openconnect_strapkey=...; webvpn=...` and so contains that private key.
+Treat it like the session token.
+
 ```bash
 pip install 'openconnect-saml[strap]'     # adds the cryptography package
 openconnect-saml --server vpn.example.com --strap
