@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.0] – 2026-12-10
+
 ### Security
 
 - **Cookie values from the Qt browser are no longer written to the
@@ -133,6 +135,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a second, so a code could not be typed by hand.
 
 ## [0.25.0] – 2026-05-26
+
+Tagged but never published to PyPI or the AUR. Use 0.26.0.
 
 ### Security
 
