@@ -241,6 +241,7 @@ def run(args):
         cert = cert or profile.cert
         cert_key = cert_key or profile.cert_key
 
+    detached = False
     try:
         rc = run_openconnect(
             auth_response,
@@ -261,33 +262,37 @@ def run(args):
             wait_seconds=getattr(args, "wait_seconds", 0),
             no_cert_check=getattr(args, "no_cert_check", False),
         )
+        detached = detach and rc == 0
         return rc
     except KeyboardInterrupt:
         logger.warning("CTRL-C pressed, exiting")
         return 0
     finally:
-        if notify:
-            from openconnect_saml.notify import notify_disconnected
+        # A detached VPN is still up when we return: its kill switch,
+        # history entry and disconnect hook must not be ended here.
+        if not detached:
+            if notify:
+                from openconnect_saml.notify import notify_disconnected
 
-            notify_disconnected(selected_profile.vpn_url)
-        if tracker:
-            tracker.stop()
-        if not detach:
-            # In foreground mode, remove the session record on exit so
-            # status / sessions list stay accurate. Detached sessions are
-            # cleaned up by `disconnect` or the next `sessions list` (which
-            # prunes stale records).
-            from openconnect_saml.sessions import remove
+                notify_disconnected(selected_profile.vpn_url)
+            if tracker:
+                tracker.stop()
+            if not detach:
+                # In foreground mode, remove the session record on exit so
+                # status / sessions list stay accurate. Detached sessions are
+                # cleaned up by `disconnect` or the next `sessions list` (which
+                # prunes stale records).
+                from openconnect_saml.sessions import remove
 
-            remove(session_profile_name)
-        # Only auto-disable kill-switch if it was a CLI-session enablement.
-        # If the user persisted it in config, keep it active.
-        if killswitch and ks_cli_enabled and not ks_persisted:
-            try:
-                killswitch.disable()
-            except Exception as exc:
-                logger.warning("Could not disable kill-switch on exit", error=str(exc))
-        handle_disconnect(cfg.on_disconnect)
+                remove(session_profile_name)
+            # Only auto-disable kill-switch if it was a CLI-session enablement.
+            # If the user persisted it in config, keep it active.
+            if killswitch and ks_cli_enabled and not ks_persisted:
+                try:
+                    killswitch.disable()
+                except Exception as exc:
+                    logger.warning("Could not disable kill-switch on exit", error=str(exc))
+            handle_disconnect(cfg.on_disconnect)
 
 
 def _setup_killswitch(args, cfg, selected_profile):
