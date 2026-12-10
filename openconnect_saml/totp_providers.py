@@ -16,7 +16,6 @@ Providers:
 from __future__ import annotations
 
 import abc
-import binascii
 import os
 import shutil
 import subprocess  # nosec
@@ -24,9 +23,10 @@ from urllib.parse import urlparse
 
 import keyring
 import keyring.errors
-import pyotp
 import requests
 import structlog
+
+from openconnect_saml.totp import totp_now
 
 logger = structlog.get_logger()
 
@@ -47,7 +47,7 @@ class TotpProvider(abc.ABC):
 
 
 # ---------------------------------------------------------------------------
-# Local provider (pyotp + keyring) — mirrors the old Credentials.totp logic
+# Local provider (stored secret + keyring) — mirrors the old Credentials.totp logic
 # ---------------------------------------------------------------------------
 
 
@@ -108,16 +108,10 @@ class LocalTotpProvider(TotpProvider):
             return None
 
         try:
-            return pyotp.TOTP(secret).now()
-        except (binascii.Error, ValueError) as exc:
-            logger.warning(
-                "Corrupt TOTP secret (#143), ignoring.",
-                error=str(exc),
-            )
+            return totp_now(secret)
+        except ValueError as exc:
+            logger.warning("TOTP secret could not be used, ignoring.", error=str(exc))
             self._totp_secret = None
-            return None
-        except Exception:
-            logger.warning("Invalid TOTP secret, ignoring")
             return None
 
 
