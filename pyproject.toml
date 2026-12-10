@@ -55,6 +55,9 @@ fido2 = [
 tui = [
     "rich>=13.0",
 ]
+strap = [
+    "cryptography",
+]
 dev = [
     "pytest>=8.0",
     # Only used by the tests to cross-check the built-in TOTP implementation.

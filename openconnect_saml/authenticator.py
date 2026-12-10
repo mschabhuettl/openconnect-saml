@@ -1,3 +1,4 @@
+import base64
 import socket
 import ssl
 from urllib.parse import urljoin
@@ -35,6 +36,7 @@ class Authenticator:
         auth_script=None,
         chrome_channel=None,
         chrome_executable=None,
+        strap=False,
     ):
         self.host = host
         self.proxy = proxy
@@ -52,6 +54,15 @@ class Authenticator:
         self.session = create_http_session(
             proxy, version, ssl_legacy=ssl_legacy, verify_tls=verify_tls
         )
+        self._strap_private_key = None
+        if strap:
+            self._strap_private_key, public_key, dh_public_key = generate_strap_keys()
+            self.session.headers.update(
+                {
+                    "X-AnyConnect-STRAP-Pubkey": public_key,
+                    "X-AnyConnect-STRAP-DH-Pubkey": dh_public_key,
+                }
+            )
 
     async def authenticate(self, display_mode):
         self._detect_authentication_target_url()
@@ -101,6 +112,12 @@ class Authenticator:
             )
             raise AuthenticationError(response)
 
+        if self._strap_private_key:
+            # The form openconnect itself prints with --authenticate: it
+            # reads the key back from the cookie and signs the tunnel request.
+            response.session_token = (
+                f"openconnect_strapkey={self._strap_private_key}; webvpn={response.session_token}"
+            )
         return response
 
     def _detect_authentication_target_url(self):
@@ -202,6 +219,34 @@ class AuthenticationError(Exception):
 
 class AuthResponseError(AuthenticationError):
     pass
+
+
+def generate_strap_keys():
+    """Create the client keys for Cisco's STRAP session binding.
+
+    Returns ``(private_key, public_key, dh_public_key)``, each Base64 of
+    the DER encoding, in the formats openconnect uses: the gateway binds
+    the session to ``public_key`` and openconnect proves possession of
+    ``private_key`` when it opens the tunnel. The second key pair is only
+    announced; it serves the external-browser flow, which is not used here.
+    """
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    def public_b64(key):
+        der = key.public_key().public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+        return base64.b64encode(der).decode("ascii")
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    private_der = key.private_bytes(
+        serialization.Encoding.DER,
+        serialization.PrivateFormat.TraditionalOpenSSL,
+        serialization.NoEncryption(),
+    )
+    dh_key = ec.generate_private_key(ec.SECP256R1())
+    return base64.b64encode(private_der).decode("ascii"), public_b64(key), public_b64(dh_key)
 
 
 class SSLLegacyAdapter(requests.adapters.HTTPAdapter):

@@ -1,5 +1,6 @@
 import asyncio
 import getpass
+import importlib.util
 import ipaddress
 import json
 import logging
@@ -762,6 +763,12 @@ async def _run(args, cfg):
                 profile=getattr(args, "profile_name", None),
             )
 
+    strap = getattr(args, "strap", False)
+    if strap and importlib.util.find_spec("cryptography") is None:
+        raise ValueError(
+            "--strap needs the 'cryptography' package: pip install 'openconnect-saml[strap]'", 21
+        )
+
     auth_response = await authenticate_to(
         selected_profile,
         args.proxy,
@@ -777,6 +784,7 @@ async def _run(args, cfg):
         auth_script=auth_script,
         chrome_channel=getattr(args, "chrome_channel", None),
         chrome_executable=getattr(args, "chrome_executable", None),
+        strap=strap,
     )
 
     if credentials:
@@ -831,6 +839,7 @@ def authenticate_to(
     auth_script=None,
     chrome_channel=None,
     chrome_executable=None,
+    strap=False,
 ):
     logger.info("Authenticating to VPN endpoint", name=host.name, address=host.address)
     return Authenticator(
@@ -847,6 +856,7 @@ def authenticate_to(
         auth_script=auth_script,
         chrome_channel=chrome_channel,
         chrome_executable=chrome_executable,
+        strap=strap,
     ).authenticate(display_mode)
 
 
