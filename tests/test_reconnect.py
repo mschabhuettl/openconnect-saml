@@ -150,3 +150,18 @@ class TestRunWithReconnect:
         _run_with_reconnect(args, cfg, MagicMock(), MagicMock(), max_retries=3)
         # After first failure + reauth failure, continues to try again
         assert mock_sleep.call_count >= 1
+
+
+class TestReconnectKeepsConnectionOptions:
+    @patch("openconnect_saml.app.handle_disconnect")
+    @patch("openconnect_saml.app.run_openconnect", return_value=0)
+    def test_client_certificate_and_cert_check_are_passed_on(self, mock_run, mock_disconnect):
+        args = MagicMock(no_cert_check=True)
+        cfg = MagicMock()
+        _run_with_reconnect(
+            args, cfg, MagicMock(), MagicMock(), cert="/c/client.pem", cert_key="/c/client.key"
+        )
+        kwargs = mock_run.call_args.kwargs
+        assert kwargs["cert"] == "/c/client.pem"
+        assert kwargs["cert_key"] == "/c/client.key"
+        assert kwargs["no_cert_check"] is True

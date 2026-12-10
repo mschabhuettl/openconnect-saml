@@ -115,6 +115,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   remove a kill switch; run `openconnect-saml killswitch disable` after
   disconnecting a detached session that was started with `--kill-switch`.
   `on_disconnect` is not run for detached sessions.
+- `--reconnect` now passes the client certificate (`--cert`,
+  `--cert-key`, or the profile's) and `--no-cert-check` on to
+  `openconnect`. Profiles that need a client certificate failed in
+  reconnect mode, which the systemd service always uses.
+- Qt browser: when no TOTP code (or other credential) is available, the
+  login field is left alone. It was overwritten with an empty value once
+  a second, so a code could not be typed by hand.
 
 ## [0.25.0] – 2026-05-26
 
