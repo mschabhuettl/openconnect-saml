@@ -205,20 +205,34 @@ class AuthResponseError(AuthenticationError):
 
 
 class SSLLegacyAdapter(requests.adapters.HTTPAdapter):
-    """HTTP adapter that enables legacy SSL renegotiation (#81).
+    """HTTP adapter for old VPN appliances that current TLS defaults refuse (#81).
 
-    Some older VPN appliances require unsafe legacy renegotiation.
-    This adapter creates an SSL context with ``OP_LEGACY_SERVER_CONNECT``
-    so that ``requests`` can talk to those servers.
+    Allows unsafe legacy renegotiation (``OP_LEGACY_SERVER_CONNECT``) and
+    the cipher suites Python leaves out by default: RSA key exchange and
+    SHA-1 MACs, which is all some older gateways offer. Without them the
+    handshake ends in ``SSLV3_ALERT_HANDSHAKE_FAILURE``.
     """
+
+    def __init__(self, *args, verify_tls=True, **kwargs):
+        self._verify_tls = verify_tls
+        super().__init__(*args, **kwargs)
 
     def init_poolmanager(self, *args, **kwargs):
         ctx = ssl.create_default_context()
+        if not self._verify_tls:
+            # requests cannot switch verification off on a context that
+            # still checks host names; it raises ValueError instead.
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
         try:
             ctx.options |= ssl.OP_LEGACY_SERVER_CONNECT  # type: ignore[attr-defined]
         except AttributeError:
             # OP_LEGACY_SERVER_CONNECT not available on older Python/OpenSSL
             logger.warning("ssl.OP_LEGACY_SERVER_CONNECT not available, skipping")
+        try:
+            ctx.set_ciphers("DEFAULT:@SECLEVEL=0")
+        except ssl.SSLError:
+            logger.warning("Legacy TLS cipher suites not available, skipping")
         kwargs["ssl_context"] = ctx
         return super().init_poolmanager(*args, **kwargs)
 
@@ -260,7 +274,7 @@ def create_http_session(proxy, version, ssl_legacy=False, verify_tls=True):
         )
     if ssl_legacy:
         logger.info("Enabling SSL legacy renegotiation support")
-        adapter = SSLLegacyAdapter()
+        adapter = SSLLegacyAdapter(verify_tls=verify_tls)
         session.mount("https://", adapter)
     return session
 
@@ -275,7 +289,7 @@ def create_probe_session(proxy, ssl_legacy=False, verify_tls=True):
         session.trust_env = False
     if ssl_legacy:
         logger.info("Enabling SSL legacy renegotiation support")
-        adapter = SSLLegacyAdapter()
+        adapter = SSLLegacyAdapter(verify_tls=verify_tls)
         session.mount("https://", adapter)
     return session
 

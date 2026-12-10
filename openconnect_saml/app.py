@@ -68,6 +68,37 @@ def _read_password(prompt: str) -> str:
     return line.rstrip("\r\n")
 
 
+def _tls_error_message(exc, ssl_legacy: bool) -> str:
+    """Explain a TLS failure of the SAML auth phase and name the option that helps."""
+    if "CERTIFICATE_VERIFY_FAILED" in str(exc):
+        # Most users hit this with self-signed corporate gateways. Point
+        # them at the wrapper-only flag rather than letting the bare
+        # SSLError trail off into "unable to get local issuer certificate".
+        return (
+            "TLS verification failed against the gateway during the SAML "
+            "auth phase. If the gateway uses a self-signed or "
+            "internal-CA certificate, retry with `--no-cert-check` "
+            "(BEFORE any `--` separator). The cert hash is still pinned "
+            "via openconnect's `--servercert` so the bypass only affects "
+            "the requests-side SAML handshake."
+        )
+    if ssl_legacy:
+        return (
+            "The TLS handshake with the gateway failed during the SAML auth "
+            "phase, even with `--ssl-legacy`. This is not a certificate "
+            "problem, so `--no-cert-check` will not help. Run `openssl "
+            "s_client -connect HOST:443` to see which protocol versions and "
+            "ciphers the gateway offers."
+        )
+    return (
+        "The TLS handshake with the gateway failed during the SAML auth "
+        "phase. This is not a certificate problem, so `--no-cert-check` "
+        "will not help. The gateway probably only offers ciphers or "
+        "renegotiation that Python refuses by default: retry with "
+        "`--ssl-legacy` (BEFORE any `--` separator)."
+    )
+
+
 def run(args):
     configure_logger(logging.getLogger(), args.log_level)
 
@@ -99,18 +130,7 @@ def run(args):
         )
         return _bail(3)
     except SSLError as exc:
-        # Most users hit this with self-signed corporate gateways. Point
-        # them at the wrapper-only flag rather than letting the bare
-        # SSLError trail off into "unable to get local issuer certificate".
-        logger.error(
-            "TLS verification failed against the gateway during the SAML "
-            "auth phase. If the gateway uses a self-signed or "
-            "internal-CA certificate, retry with `--no-cert-check` "
-            "(BEFORE any `--` separator). The cert hash is still pinned "
-            "via openconnect's `--servercert` so the bypass only affects "
-            "the requests-side SAML handshake.",
-            error=str(exc),
-        )
+        logger.error(_tls_error_message(exc, getattr(args, "ssl_legacy", False)), error=str(exc))
         return _bail(4)
     except HTTPError as exc:
         logger.error(f"Request error: {exc}")
