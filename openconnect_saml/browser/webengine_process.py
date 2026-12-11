@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import json
 import multiprocessing
+import os
 import signal
 import sys
 from importlib import resources
@@ -126,6 +127,11 @@ class Process(multiprocessing.Process):
         argv = sys.argv.copy()
         if self.display_mode == config.DisplayMode.HIDDEN:
             argv += ["-platform", "minimal"]
+            # Nothing is drawn, but Chromium still tries GPU compositing
+            # against the minimal platform and logs D3D/Skia errors per frame.
+            os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (
+                os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "") + " --disable-gpu"
+            ).strip()
         app = QApplication(argv)
         profile = QWebEngineProfile("openconnect-saml")
 
