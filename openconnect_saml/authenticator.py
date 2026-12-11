@@ -124,15 +124,19 @@ class Authenticator:
 
     def _detect_authentication_target_url(self):
         # Follow possible redirects in a GET request
-        # Authentication will occur using a POST request on the final URL
-        response = create_probe_session(
+        # Authentication will occur using a POST request on the final URL.
+        # stream=True: only the final URL matters, never the body. Some
+        # gateways (Meraki MX) answer GET / with headers and a body that
+        # never ends, which would hang a full read until timeout.
+        with create_probe_session(
             self.proxy, ssl_legacy=self.ssl_legacy, verify_tls=self.verify_tls
         ).get(
             self.host.vpn_url,
             timeout=self.timeout,
-        )
-        response.raise_for_status()
-        self.host.address = response.url
+            stream=True,
+        ) as response:
+            response.raise_for_status()
+            self.host.address = response.url
         logger.debug("Auth target url", url=self.host.vpn_url)
 
     def _start_authentication(self, no_cert=False):

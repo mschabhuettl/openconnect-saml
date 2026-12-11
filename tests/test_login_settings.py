@@ -36,6 +36,7 @@ def test_detect_authentication_target_url_uses_plain_probe_session():
     redirected_response = MagicMock()
     redirected_response.url = "https://entry29-vpn.example.com/group"
     redirected_response.raise_for_status.return_value = None
+    redirected_response.__enter__.return_value = redirected_response
 
     probe_session = MagicMock()
     probe_session.get.return_value = redirected_response
@@ -50,8 +51,39 @@ def test_detect_authentication_target_url_uses_plain_probe_session():
     ):
         auth._detect_authentication_target_url()
 
-    probe_session.get.assert_called_once_with(original_url, timeout=auth.timeout)
+    probe_session.get.assert_called_once_with(original_url, timeout=auth.timeout, stream=True)
     assert auth.host.address == redirected_response.url
+
+
+def test_detect_authentication_target_url_does_not_read_endless_body():
+    """Meraki MX answers GET / with headers, then a body that never ends."""
+    import socket
+    import threading
+
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    port = srv.getsockname()[1]
+    done = threading.Event()
+
+    def serve():
+        conn, _ = srv.accept()
+        conn.recv(4096)
+        conn.sendall(
+            b"HTTP/1.0 200 OK\r\nContent-Type: text/html\r\nConnection: Keep-Alive\r\n\r\n"
+        )
+        done.wait(10)  # hold the body open
+        conn.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    try:
+        host = HostProfile(f"http://127.0.0.1:{port}/", "", "")
+        auth = Authenticator(host, version="4.7.00136", timeout=2)
+        auth._detect_authentication_target_url()  # read timeout here before the fix
+        assert auth.host.address == f"http://127.0.0.1:{port}/"
+    finally:
+        done.set()
+        srv.close()
 
 
 # TOTP binascii.Error
