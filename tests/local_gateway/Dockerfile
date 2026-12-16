@@ -1,5 +1,5 @@
 # A local test gateway: ocserv, openconnect and ocproxy in one container.
-FROM debian:13-slim
+FROM public.ecr.aws/docker/library/debian:13-slim
 RUN apt-get update -qq && apt-get install -y -qq ocserv openconnect ocproxy openssl iptables \
     iproute2 procps dnsmasq-base python3-pytest python3-attr python3-colorama python3-keyring \
     python3-lxml python3-prompt-toolkit python3-requests python3-socks python3-structlog \
