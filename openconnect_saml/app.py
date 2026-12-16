@@ -1356,7 +1356,8 @@ def run_openconnect(
             return _wait_for_openconnect(proc)
 
         proc = subprocess.Popen(command_line, stdin=subprocess.PIPE)  # nosec
-        with contextlib.suppress(BrokenPipeError):
+        # It has ended already. Windows reports that as EINVAL.
+        with contextlib.suppress(OSError):
             proc.stdin.write(session_token)
             proc.stdin.close()
         if on_pid:

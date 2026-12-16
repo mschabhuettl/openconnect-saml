@@ -8,6 +8,8 @@ in handle_connect / handle_disconnect / handle_error.
 
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 
 def _auth_and_host():
     auth_info = MagicMock()
@@ -48,3 +50,14 @@ class TestRunOpenconnectMissingBinary:
         auth_info, host = _auth_and_host()
         rc = run_openconnect(auth_info, host, None, "4.7.00136", [])
         assert rc == 0
+
+    @pytest.mark.parametrize("error", [BrokenPipeError(), OSError(22, "Invalid argument")])
+    @patch("openconnect_saml.app.shutil.which", return_value="/usr/bin/sudo")
+    @patch("openconnect_saml.app.subprocess.Popen")
+    def test_exit_code_is_returned_if_openconnect_ends_at_once(self, mock_popen, mock_which, error):
+        from openconnect_saml.app import run_openconnect
+
+        mock_popen.return_value.stdin.write.side_effect = error
+        mock_popen.return_value.wait.return_value = 1
+        auth_info, host = _auth_and_host()
+        assert run_openconnect(auth_info, host, None, "4.7.00136", []) == 1
