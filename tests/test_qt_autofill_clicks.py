@@ -31,15 +31,22 @@ PAGES = {
             }} else if (password.isConnected) {{ log.push(password.value); password.remove(); }}
             return false;
         }};</script>""",
-    "stay signed in": f"""<input type=checkbox id=KmsiCheckboxField>
+    "stay signed in": """<input type=checkbox id=KmsiCheckboxField>
         <input type=submit id=idSIButton9><script>
         var [box, button] = document.querySelectorAll("input");
-        button.onclick = () => {{ log.push(box.checked); button.remove(); return false; }};
+        button.onclick = () => { log.push(box.checked); button.remove(); return false; };
         </script>""",
     "one-time code": f"""<input id=idTxtBx_SAOTCC_OTC>{BUTTON}<script>
         var [code, button] = document.querySelectorAll("input");
         button.onclick = () => {{ log.push(code.value); button.remove(); return false; }};
         </script>""",
+    "button drawn again after input": f"""<input id=idTxtBx_SAOTCC_OTC><span id=b></span><script>
+        var code = document.querySelector("input");
+        function draw() {{
+            b.innerHTML = '{BUTTON}';
+            b.firstChild.onclick = () => {{ log.push(code.value); b.remove(); return false; }};
+        }}
+        draw(); code.oninput = draw;</script>""",
     "wrong password": f"""<div id=passwordError></div><input name=passwd>{BUTTON}<script>
         document.querySelectorAll("input")[1].onclick = () => {{ log.push("click"); return false; }};
         </script>""",
@@ -99,5 +106,6 @@ def test_clicks_on_login_pages():
         "one button for two steps": ["user", "secret"],
         "stay signed in": [True],
         "one-time code": ["123456"],
+        "button drawn again after input": ["123456"],
         "wrong password": [],
     }

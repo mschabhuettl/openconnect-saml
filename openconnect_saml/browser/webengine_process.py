@@ -495,7 +495,9 @@ function clickOne() {
         state.clicked = new WeakMap();
     }
     if (now - state.last < 5000) { return; }
-    var elem = clicks.find(e => now - (state.clicked.get(e) ?? -Infinity) >= 15000);
+    // Only now, because filling a field can make the page draw its buttons again.
+    var elem = clicks.map(selector => document.querySelector(selector))
+        .find(e => e && now - (state.clicked.get(e) ?? -Infinity) >= 15000);
     if (!elem) { return; }
     state.last = now;
     state.clicked.set(elem, now);
@@ -528,7 +530,7 @@ def get_selectors(rules, credentials):
                 )
         elif rule.action == "click":
             statements.append(
-                f"""var elem = document.querySelector({selector}); if (elem) {{ clicks.push(elem); }}"""
+                f"""var elem = document.querySelector({selector}); if (elem) {{ clicks.push({selector}); }}"""
             )
     statements.append("clickOne();")
     return "\n".join(statements)
