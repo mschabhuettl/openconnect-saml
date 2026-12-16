@@ -194,3 +194,17 @@ class TestReadPassword:
             patch("sys.stdin.readline", return_value=""),
         ):
             assert app._read_password("Password: ") == ""
+
+
+@pytest.mark.parametrize("server", ["127.0.0.1:1", "https://*.example.com"])
+def test_unreachable_or_invalid_gateway_exits_with_4(server, tmp_path, monkeypatch, capfd):
+    from openconnect_saml import cli
+
+    monkeypatch.setenv("OPENCONNECT_SAML_CONFIG", str(tmp_path / "config.toml"))
+    monkeypatch.setattr("openconnect_saml.config.keyring.get_password", lambda *_: "pw")
+    argv = ["--server", server, "--user", "u", "--no-totp", "--authenticate", "json"]
+    monkeypatch.setattr("sys.argv", ["openconnect-saml", *argv])
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", root.handlers[:])
+    assert cli.main() == 4
+    assert "Traceback" not in capfd.readouterr().err

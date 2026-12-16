@@ -352,8 +352,13 @@ def _cmd_import(other_path: str, *, merge: bool = True, force: bool = False) -> 
     if target_path.exists():
         try:
             current = toml.loads(target_path.read_text())
-        except Exception:  # noqa: BLE001
-            current = {}
+        except Exception as exc:  # noqa: BLE001
+            print(
+                f"Error: the active config {target_path} cannot be read and was left "
+                f"unchanged: {describe_config_error(exc)}",
+                file=sys.stderr,
+            )
+            return 1
 
     merged = _merge_dicts(current, incoming, force=force) if merge else incoming
 
