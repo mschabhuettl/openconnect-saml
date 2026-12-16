@@ -1,15 +1,15 @@
-"""TOTP provider abstraction — local, 2FAuth, Bitwarden, 1Password, and ``pass``.
+"""TOTP provider abstraction - local, 2FAuth, Bitwarden, 1Password, and ``pass``.
 
 Providers:
-- :class:`LocalTotpProvider` — generates TOTP locally from a secret stored in
+- :class:`LocalTotpProvider` - generates TOTP locally from a secret stored in
   keyring or memory (the original behaviour).
-- :class:`TwoFAuthProvider` — fetches a one-time password from a
+- :class:`TwoFAuthProvider` - fetches a one-time password from a
   `2FAuth <https://docs.2fauth.app/>`_ instance via its REST API.
-- :class:`BitwardenProvider` — fetches a TOTP code from Bitwarden via the
+- :class:`BitwardenProvider` - fetches a TOTP code from Bitwarden via the
   ``bw`` CLI.
-- :class:`OnePasswordProvider` — fetches a TOTP code from 1Password via the
+- :class:`OnePasswordProvider` - fetches a TOTP code from 1Password via the
   ``op`` CLI.
-- :class:`PassProvider` — fetches a TOTP code from
+- :class:`PassProvider` - fetches a TOTP code from
   `pass <https://www.passwordstore.org/>`_ via the ``pass otp`` extension.
 """
 
@@ -33,9 +33,7 @@ logger = structlog.get_logger()
 APP_NAME = "openconnect-saml"
 
 
-# ---------------------------------------------------------------------------
 # Base class
-# ---------------------------------------------------------------------------
 
 
 class TotpProvider(abc.ABC):
@@ -46,15 +44,13 @@ class TotpProvider(abc.ABC):
         """Return a current TOTP code, or *None* on failure."""
 
 
-# ---------------------------------------------------------------------------
-# Local provider (stored secret + keyring) — mirrors the old Credentials.totp logic
-# ---------------------------------------------------------------------------
+# Local provider (stored secret + keyring) - mirrors the old Credentials.totp logic
 
 
 class PromptTotpProvider(TotpProvider):
     """Interactively ask the user for a 6-digit TOTP code at auth time.
 
-    Nothing is stored — each call to :meth:`get_totp` prompts the user
+    Nothing is stored - each call to :meth:`get_totp` prompts the user
     again. Use this when you'd rather type the code from your phone's
     authenticator app every connect than persist a TOTP secret in the
     keyring.
@@ -66,7 +62,7 @@ class PromptTotpProvider(TotpProvider):
 
     def get_totp(self) -> str | None:
         try:
-            # Plain input() — TOTP codes are 6 digits and short-lived,
+            # Plain input() - TOTP codes are 6 digits and short-lived,
             # showing them while typing helps spot fat-fingers (no
             # security gain from hiding a code that expires in 30 s).
             code = input("TOTP code (6 digits): ").strip()
@@ -74,7 +70,7 @@ class PromptTotpProvider(TotpProvider):
             logger.info("TOTP prompt aborted by user")
             return None
         if not code:
-            logger.info("Empty TOTP code entered — skipping")
+            logger.info("Empty TOTP code entered - skipping")
             return None
         return code
 
@@ -115,9 +111,7 @@ class LocalTotpProvider(TotpProvider):
             return None
 
 
-# ---------------------------------------------------------------------------
 # 2FAuth remote provider
-# ---------------------------------------------------------------------------
 
 
 class TwoFAuthError(Exception):
@@ -156,7 +150,7 @@ class TwoFAuthProvider(TotpProvider):
         parsed = urlparse(self.url)
         if parsed.scheme != "https":
             logger.warning(
-                "2FAuth URL uses insecure HTTP — tokens are sent in plain text!",
+                "2FAuth URL uses insecure HTTP - tokens are sent in plain text!",
                 url=self.url,
             )
 
@@ -181,7 +175,7 @@ class TwoFAuthProvider(TotpProvider):
             return None
 
         if resp.status_code == 401:
-            logger.error("2FAuth authentication failed — check your Personal Access Token")
+            logger.error("2FAuth authentication failed - check your Personal Access Token")
             return None
         if resp.status_code == 404:
             logger.error(
@@ -211,9 +205,7 @@ class TwoFAuthProvider(TotpProvider):
         return str(otp)
 
 
-# ---------------------------------------------------------------------------
 # Bitwarden CLI provider
-# ---------------------------------------------------------------------------
 
 
 class BitwardenError(Exception):
@@ -295,9 +287,7 @@ class BitwardenProvider(TotpProvider):
         return otp
 
 
-# ---------------------------------------------------------------------------
 # 1Password CLI provider
-# ---------------------------------------------------------------------------
 
 
 class OnePasswordError(Exception):
@@ -314,7 +304,7 @@ class OnePasswordProvider(TotpProvider):
     Parameters
     ----------
     item : str
-        Item identifier — UUID, name, or the share URL of a 1Password item
+        Item identifier - UUID, name, or the share URL of a 1Password item
         that has a One-Time Password field.
     vault : str or None
         Optional vault name or UUID. If ``None``, searches all vaults.
@@ -405,9 +395,7 @@ class OnePasswordProvider(TotpProvider):
         return otp
 
 
-# ---------------------------------------------------------------------------
 # pass (password-store) TOTP provider
-# ---------------------------------------------------------------------------
 
 
 class PassError(Exception):
@@ -453,7 +441,7 @@ class PassProvider(TotpProvider):
             )
         except subprocess.TimeoutExpired:
             logger.error(
-                "pass otp timed out — is the GPG agent unlocked?",
+                "pass otp timed out - is the GPG agent unlocked?",
                 timeout=self.timeout,
             )
             return None
@@ -470,7 +458,7 @@ class PassProvider(TotpProvider):
             if "is not in the password store" in lowered or "not found" in lowered:
                 logger.error("pass entry not found", entry=self.entry)
             elif "command not found" in lowered or "usage" in lowered:
-                logger.error("pass-otp extension not installed — install 'pass-otp' package")
+                logger.error("pass-otp extension not installed - install 'pass-otp' package")
             elif "no otp secret" in lowered:
                 logger.error(
                     "pass entry has no OTP secret (needs a totp:// URI)",
@@ -565,7 +553,7 @@ class KeePassXCProvider(TotpProvider):
             )
         except subprocess.TimeoutExpired:
             logger.error(
-                "keepassxc-cli timed out — DB may be very large or password wrong",
+                "keepassxc-cli timed out - DB may be very large or password wrong",
                 timeout=self.timeout,
             )
             return None

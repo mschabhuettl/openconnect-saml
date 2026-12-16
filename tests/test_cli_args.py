@@ -1,4 +1,4 @@
-"""Tests for CLI argument parsing — all flags including new ones."""
+"""Tests for CLI argument parsing - all flags including new ones."""
 
 import pytest
 
@@ -281,7 +281,7 @@ class TestQuietFlag:
 
         args = SimpleNamespace(quiet=True, log_level=LogLevel.ERROR)
         _apply_quiet_flag(args)
-        # ERROR is higher than WARNING — quiet shouldn't downgrade it
+        # ERROR is higher than WARNING - quiet shouldn't downgrade it
         assert args.log_level == LogLevel.ERROR
 
 

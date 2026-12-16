@@ -178,7 +178,7 @@ def run(args):
         if not no_routes and profile.no_routes:
             no_routes = profile.no_routes
 
-    # Kill-switch — resolve CLI > per-profile > top-level config
+    # Kill-switch - resolve CLI > per-profile > top-level config
     ks_cli_enabled = getattr(args, "kill_switch", False)
     ks_cfg = profile.kill_switch if profile and profile.kill_switch else cfg.kill_switch
     ks_persisted = ks_cfg.enabled if ks_cfg else False
@@ -334,7 +334,7 @@ def _setup_killswitch(args, cfg, selected_profile):
     try:
         ks = KillSwitch(ks_config)
         ks.enable()
-        logger.info("Kill-switch active — traffic locked to VPN")
+        logger.info("Kill-switch active - traffic locked to VPN")
         return ks
     except KillSwitchNotSupported as exc:
         logger.warning("Kill-switch not supported on this platform", error=str(exc))
@@ -466,7 +466,7 @@ def _run_with_reconnect(
                     tracker.error(f"re-auth failed: {exc}")
                 continue
     finally:
-        # Only clear transient kill-switch — persistent ones stay.
+        # Only clear transient kill-switch - persistent ones stay.
         if (
             killswitch
             and getattr(args, "kill_switch", False)
@@ -501,7 +501,7 @@ def resolve_totp_source(args, credentials) -> str:
     """Return the effective TOTP source name from CLI flags + saved credentials.
 
     Precedence: ``--no-totp`` > ``--totp-source`` > saved-credentials default
-    > ``"local"``. Pure function — no side effects, no logging.
+    > ``"local"``. Pure function - no side effects, no logging.
     """
     if getattr(args, "no_totp", False):
         return "none"
@@ -771,7 +771,7 @@ async def _run(args, cfg):
     auth_script = getattr(args, "auth_script", None)
     if auth_script is None and selected_profile is not None:
         # ``selected_profile`` is a ``HostProfile`` (parsed from the
-        # AnyConnect XML profile), not a ``ProfileConfig`` — only the
+        # AnyConnect XML profile), not a ``ProfileConfig`` - only the
         # latter exposes ``auth_script``. The CLI / setup-wizard ones
         # are ``ProfileConfig``, which is why ``getattr`` is the safe
         # access pattern here.
@@ -886,7 +886,7 @@ def authenticate_to(
 def _wait_for_tunnel(deadline_seconds: float) -> bool:
     """Block until a ``tun*``/``utun*`` interface appears, or timeout.
 
-    Uses ``ip link show`` (Linux) or ``ifconfig`` (macOS) — best-effort,
+    Uses ``ip link show`` (Linux) or ``ifconfig`` (macOS) - best-effort,
     failure is silent. Returns True if a tunnel was observed.
     """
     import time as _time
@@ -1221,7 +1221,7 @@ def run_openconnect(
         return subprocess.run(command_line, input=session_token).returncode  # nosec
     except FileNotFoundError:
         logger.error(
-            "Could not execute the VPN client — binary not found. Install "
+            "Could not execute the VPN client - binary not found. Install "
             "OpenConnect and ensure it is on your PATH (e.g. 'apt install "
             "openconnect', 'brew install openconnect', 'pacman -S openconnect').",
             command=command_line[0] if command_line else "openconnect",

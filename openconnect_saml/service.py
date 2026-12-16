@@ -143,7 +143,7 @@ def install(
     """Install a systemd unit for the given server.
 
     When ``user_mode`` is True the unit goes under
-    ``~/.config/systemd/user/`` and is managed via ``systemctl --user`` —
+    ``~/.config/systemd/user/`` and is managed via ``systemctl --user`` -
     no sudo needed, but the service stops on logout (use
     ``loginctl enable-linger`` to keep it running across sessions).
     """
@@ -198,7 +198,7 @@ def install(
 
 def _resolve_unit_mode(server: str, user_mode: bool) -> bool:
     """Pick user_mode automatically when False but only the user-mode unit
-    file exists (a usability win — users don't have to type --user twice)."""
+    file exists (a usability win - users don't have to type --user twice)."""
     if user_mode:
         return True
     if (UNIT_DIR / _unit_name(server)).exists():

@@ -107,7 +107,7 @@ class FIDO2Authenticator:
         # User interaction handler
         class CliInteraction(UserInteraction):
             def prompt_up(self):
-                print("\n🔑 Touch your security key...", file=sys.stderr, flush=True)
+                print("\nTouch your security key...", file=sys.stderr, flush=True)
 
             def request_pin(self, permissions, rd_id):
                 from getpass import getpass

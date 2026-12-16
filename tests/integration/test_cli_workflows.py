@@ -1,6 +1,6 @@
 """End-to-end workflow tests: real subprocess invocations against an
 isolated config dir. These exercise full CLI flows that pure-unit tests
-would over-mock — profile add → connect/auth → history → sessions etc.
+would over-mock - profile add → connect/auth → history → sessions etc.
 """
 
 from __future__ import annotations
@@ -149,7 +149,7 @@ class TestQuietAndVerbose:
         # Add a profile, then check that --quiet status doesn't emit info-level
         _cli("profiles", "add", "work", "--server", "vpn.example.com")
         r = _cli("--quiet", "status")
-        # Status without an active VPN exits non-zero (1) — that's fine.
+        # Status without an active VPN exits non-zero (1) - that's fine.
         # We just verify no info-level chatter (no "info" text).
         assert "[info" not in r.stderr.lower()
 

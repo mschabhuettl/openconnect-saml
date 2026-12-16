@@ -1,4 +1,4 @@
-"""Tests for profile XML parsing — valid, invalid, edge cases."""
+"""Tests for profile XML parsing - valid, invalid, edge cases."""
 
 import pytest
 

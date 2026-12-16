@@ -14,7 +14,7 @@ def _result(stdout="", stderr="", returncode=0):
     return MagicMock(stdout=stdout, stderr=stderr, returncode=returncode)
 
 
-# ---------------------------------------------------------------- happy path
+# happy path
 
 
 class TestKeePassXCHappyPath:
@@ -51,7 +51,7 @@ class TestKeePassXCHappyPath:
         assert "/tmp/key" in argv
 
 
-# ---------------------------------------------------------------- error paths
+# error paths
 
 
 class TestKeePassXCErrors:
@@ -103,7 +103,7 @@ class TestKeePassXCErrors:
         assert p.get_totp() is None
 
 
-# ---------------------------------------------------------------- CLI + config wiring
+# CLI + config wiring
 
 
 class TestKeePassXCWiring:

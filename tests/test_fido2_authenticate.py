@@ -9,7 +9,7 @@ import pytest
 
 
 class TestFIDO2AuthenticatorAuthenticate:
-    """Tests for the FIDO2Authenticator.authenticate() method (59% coverage)."""
+    """Tests for the FIDO2Authenticator.authenticate() method."""
 
     def _make_fido2_mocks(self):
         """Return (mock_client_cls, mock_interaction_cls, mock_result)."""

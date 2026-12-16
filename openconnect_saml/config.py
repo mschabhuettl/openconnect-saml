@@ -440,7 +440,7 @@ class ProfileConfig(ConfigNode):
     on_disconnect = attr.ib(default=None, converter=_convert_optional_str)
     kill_switch = attr.ib(default=None, converter=_convert_killswitch)
     # Client-cert auth (v0.14.0+). Both files are passed to openconnect
-    # as --certificate / --sslkey — tilde expansion happens at use time.
+    # as --certificate / --sslkey - tilde expansion happens at use time.
     cert = attr.ib(default=None, converter=_convert_optional_str)
     cert_key = attr.ib(default=None, converter=_convert_optional_str)
     # External authentication script (v0.23.0+). When set, runs instead of

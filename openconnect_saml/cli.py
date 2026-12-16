@@ -158,7 +158,7 @@ def _add_connection_args(parser):
         choices=LogLevel.choices(),
         default=LogLevel.INFO,
     )
-    # ``openconnect_args`` is no longer a REMAINDER positional — argparse's
+    # ``openconnect_args`` is no longer a REMAINDER positional - argparse's
     # REMAINDER greedily eats every flag after the profile name (including
     # known ones like ``--reconnect``), so ``connect uni --reconnect`` ended
     # up forwarding ``--reconnect`` to openconnect, which prefix-matched it
@@ -348,7 +348,7 @@ def _add_connection_args(parser):
         default=False,
         help=(
             "Run openconnect directly without prepending sudo/doas. "
-            "Use this when openconnect doesn't need root — e.g. with "
+            "Use this when openconnect doesn't need root - e.g. with "
             "openconnect's --script-tun, where the script handles the "
             "tunnel and no kernel TUN device is created."
         ),
@@ -414,14 +414,14 @@ def _add_connection_args(parser):
         dest="cert",
         default=None,
         metavar="FILE",
-        help="Path to a client certificate (PEM) — passed to openconnect as --certificate",
+        help="Path to a client certificate (PEM) - passed to openconnect as --certificate",
     )
     cert_group.add_argument(
         "--cert-key",
         dest="cert_key",
         default=None,
         metavar="FILE",
-        help="Path to the client cert's private key (PEM) — passed as --sslkey",
+        help="Path to the client cert's private key (PEM) - passed as --sslkey",
     )
     connection_group.add_argument("--timeout", dest="timeout", type=int, default=None)
     connection_group.add_argument(
@@ -701,7 +701,7 @@ def create_argparser():
     # tui
     subparsers.add_parser("tui", help="Interactive terminal UI (rich-based)")
 
-    # run — connect, run a command, disconnect on exit
+    # run - connect, run a command, disconnect on exit
     run_parser = subparsers.add_parser(
         "run",
         help="Connect to a profile, run a command, then disconnect (transient session)",
@@ -930,7 +930,7 @@ def _recover_connect_options_from_remainder(args):
 
     1. Cover legacy callers that build ``args.openconnect_args`` manually.
     2. Hoist wrapper-only flags that the user mistakenly placed after a
-       ``--`` separator (e.g. ``connect work -- --no-cert-check`` — the
+       ``--`` separator (e.g. ``connect work -- --no-cert-check`` - the
        ``--`` tells argparse to stop parsing, so ``--no-cert-check`` ends
        up forwarded to ``openconnect`` instead of activating wrapper-side
        TLS bypass). When we recognise such a flag, we hoist it back onto
@@ -942,7 +942,7 @@ def _recover_connect_options_from_remainder(args):
         return
 
     # Wrapper-only flags that don't exist in openconnect's own argv vocabulary.
-    # Putting them after ``--`` is almost always a user mistake — they expected
+    # Putting them after ``--`` is almost always a user mistake - they expected
     # the wrapper to act on them but the ``--`` makes argparse skip past.
     bool_flags = {
         "--no-cert-check": "no_cert_check",
@@ -1469,7 +1469,7 @@ def _maybe_first_run_hint(argv) -> None:
     if cfg.profiles or cfg.default_profile:
         return
     print(
-        "👋 Looks like this is your first run — no profiles configured yet.",
+        "Looks like this is your first run - no profiles configured yet.",
         file=sys.stderr,
     )
     print(

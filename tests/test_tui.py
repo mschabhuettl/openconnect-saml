@@ -186,7 +186,7 @@ class TestFormatRate:
         from openconnect_saml.tui import _format_rate
 
         # None is rendered as an em-dash in the live status panel.
-        assert _format_rate(None) == "—"
+        assert _format_rate(None) == "-"
 
     def test_bytes_per_second(self):
         from openconnect_saml.tui import _format_rate
@@ -216,7 +216,7 @@ class TestAugmentWithRate:
 
         status = {"tx": 1000, "rx": 2000, "_sampled_at": 100.0}
         _augment_with_rate(status, None)
-        # No prior sample — rates left None.
+        # No prior sample - rates left None.
         assert status.get("tx_rate") is None
         assert status.get("rx_rate") is None
 
@@ -237,7 +237,7 @@ class TestAugmentWithRate:
 
         prev = {"tx": 100, "rx": 200, "_sampled_at": 100.0, "interface": "tun0"}
         cur = {"tx": 500, "rx": 800, "_sampled_at": 100.0, "interface": "tun0"}
-        # Same timestamp — function must not raise.
+        # Same timestamp - function must not raise.
         _augment_with_rate(cur, prev)
         # And tx_rate / rx_rate are not set (dt <= 0 short-circuits).
         assert "tx_rate" not in cur or cur.get("tx_rate") is None
@@ -359,7 +359,7 @@ class TestCheckKillswitchActive:
         from openconnect_saml.tui import _check_killswitch_active
 
         # Either the function shells out and parses output, or it
-        # checks a marker file. Whichever — calling with subprocess
+        # checks a marker file. Whichever - calling with subprocess
         # patched and a representative successful return shouldn't
         # crash and must return a bool.
         mock_run.return_value = MagicMock(returncode=0, stdout="openconnect-saml-killswitch")
@@ -391,7 +391,7 @@ class TestGetReconnectCount:
     def test_returns_zero(self):
         from openconnect_saml.tui import _get_reconnect_count
 
-        # Hard-coded placeholder — there's no per-connection counter
+        # Hard-coded placeholder - there's no per-connection counter
         # without a state file. Documenting the contract here so a
         # future change has to update the test alongside the code.
         assert _get_reconnect_count() == 0
@@ -404,7 +404,7 @@ class TestGetProcessStartTime:
     def test_invalid_pid_returns_none(self):
         from openconnect_saml.tui import _get_process_start_time
 
-        # /proc/0/stat doesn't exist — function returns None.
+        # /proc/0/stat doesn't exist - function returns None.
         assert _get_process_start_time(0) is None
 
     def test_handles_oserror(self):

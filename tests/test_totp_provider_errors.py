@@ -54,7 +54,7 @@ class TestLocalTotpProviderEdgeCases:
 
 
 class TestKeePassXCProviderEdgeCases:
-    """KeePassXCProvider branches that need coverage."""
+    """Error handling of KeePassXCProvider."""
 
     @pytest.fixture
     def provider(self):

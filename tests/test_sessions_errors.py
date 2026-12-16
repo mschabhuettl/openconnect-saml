@@ -70,7 +70,7 @@ class TestSessionsExtras:
 
         def raise_lookup(pid, sig):
             if sig == 0:
-                # liveness probe — pretend it's alive so load() succeeds
+                # liveness probe - pretend it's alive so load() succeeds
                 return
             raise ProcessLookupError
 

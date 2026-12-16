@@ -80,7 +80,7 @@ class Authenticator:
                 extra["raw_preview"] = response.raw_content[:500].decode("utf-8", errors="replace")
             logger.error(
                 "Could not start authentication. Invalid response type in current state. "
-                "If this happens after 2FA, your server may use an unsupported auth flow (#121)",
+                "If this happens after 2FA, your server may use an unsupported auth flow",
                 response=response,
                 **extra,
             )
@@ -106,7 +106,7 @@ class Authenticator:
                 extra["raw_preview"] = response.raw_content[:500].decode("utf-8", errors="replace")
             logger.error(
                 "Could not finish authentication. Invalid response type in current state. "
-                "If this happens after 2FA, your server may use an unsupported auth flow (#121)",
+                "If this happens after 2FA, your server may use an unsupported auth flow",
                 response=response,
                 **extra,
             )
@@ -201,7 +201,7 @@ class Authenticator:
             self.host, auth_request_response, sso_token, self.version
         )
         # The finish request embeds the SSO token and the finish response
-        # carries the VPN *session token* — logging either verbatim at DEBUG
+        # carries the VPN *session token* - logging either verbatim at DEBUG
         # leaks a replayable credential. Breadcrumb only.
         logger.debug("Sending auth finish request", request_bytes=len(request))
         response = self.session.post(self.host.vpn_url, request, timeout=self.timeout)
@@ -250,7 +250,7 @@ def generate_strap_keys():
 
 
 class SSLLegacyAdapter(requests.adapters.HTTPAdapter):
-    """HTTP adapter for old VPN appliances that current TLS defaults refuse (#81).
+    """HTTP adapter for old VPN appliances that current TLS defaults refuse.
 
     Allows unsafe legacy renegotiation (``OP_LEGACY_SERVER_CONNECT``) and
     the cipher suites Python leaves out by default: RSA key exchange and
@@ -314,7 +314,7 @@ def create_http_session(proxy, version, ssl_legacy=False, verify_tls=True):
         except Exception:  # noqa: BLE001
             pass
         logger.warning(
-            "TLS certificate verification disabled — only do this for "
+            "TLS certificate verification disabled - only do this for "
             "self-signed corporate gateways you trust."
         )
     if ssl_legacy:
@@ -488,7 +488,7 @@ class CertRequestResponse:
 
 @attr.s
 class UnexpectedResponse:
-    """Returned when the server sends an unrecognised response type (#121)."""
+    """Returned when the server sends an unrecognised response type."""
 
     response_type = attr.ib(default=None)
     raw_content = attr.ib(default=b"", repr=False)

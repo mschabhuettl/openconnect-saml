@@ -1,9 +1,4 @@
-"""Tests for openconnect_saml.app helper functions.
-
-Targets the small leaf functions that don't need an event loop or
-the full ``_run`` orchestrator: validators, hook handlers, helpers.
-Improves the app.py coverage from ~35% upward.
-"""
+"""Tests for openconnect_saml.app helper functions."""
 
 from __future__ import annotations
 
@@ -13,7 +8,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-# ---------------------------------------------------------------- _validate_hook_command
+# _validate_hook_command
 
 
 class TestValidateHookCommand:
@@ -41,7 +36,7 @@ class TestValidateHookCommand:
         assert _validate_hook_command(f"echo a{metachar}b") is False
 
 
-# ---------------------------------------------------------------- handle_connect / handle_disconnect / handle_error
+# handle_connect / handle_disconnect / handle_error
 
 
 class TestHandleConnect:
@@ -111,7 +106,7 @@ class TestHandleError:
         handle_error("", exit_code=1)
 
 
-# ---------------------------------------------------------------- configure_logger
+# configure_logger
 
 
 class TestConfigureLogger:
@@ -129,7 +124,7 @@ class TestConfigureLogger:
             root.level = original
 
 
-# ---------------------------------------------------------------- _wait_for_tunnel
+# _wait_for_tunnel
 
 
 class TestWaitForTunnel:
@@ -149,7 +144,7 @@ class TestWaitForTunnel:
     def test_swallows_exceptions_and_keeps_polling(self):
         from openconnect_saml.app import _wait_for_tunnel
 
-        # First call raises, second returns interface — we should
+        # First call raises, second returns interface - we should
         # still see True.
         attempts = {"n": 0}
 
@@ -164,7 +159,7 @@ class TestWaitForTunnel:
         assert attempts["n"] >= 2
 
 
-# ---------------------------------------------------------------- _read_password
+# _read_password
 
 
 class TestReadPassword:

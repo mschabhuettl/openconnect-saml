@@ -32,7 +32,7 @@ class TestNotifyExtras:
 
         mock_run.return_value = MagicMock(returncode=0)
         assert _notify_macos('Hello "World"', "Back\\slash") is True
-        # Inspect the AppleScript built — must escape both characters
+        # Inspect the AppleScript built - must escape both characters
         script = mock_run.call_args[0][0][2]
         assert '\\"World\\"' in script
         assert "Back\\\\slash" in script

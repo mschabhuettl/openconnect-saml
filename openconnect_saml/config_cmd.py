@@ -1,11 +1,11 @@
-"""`config` subcommand — inspect and validate the config file.
+"""`config` subcommand - inspect and validate the config file.
 
 Provides:
 
-- ``config show`` — print the current configuration (with secrets redacted)
-- ``config path`` — print the config file path
-- ``config validate`` — syntactically and semantically check the config
-- ``config edit`` — open the config file in ``$EDITOR``
+- ``config show`` - print the current configuration (with secrets redacted)
+- ``config path`` - print the config file path
+- ``config validate`` - syntactically and semantically check the config
+- ``config edit`` - open the config file in ``$EDITOR``
 
 Does not reinvent TOML editing; ``edit`` just launches the user's editor.
 """
@@ -28,9 +28,7 @@ from openconnect_saml.redact import describe_config_error
 APP_NAME = "openconnect-saml"
 
 
-# ---------------------------------------------------------------------------
 # Path helpers
-# ---------------------------------------------------------------------------
 
 
 def resolve_config_path(create: bool = False) -> Path:
@@ -49,9 +47,7 @@ def resolve_config_path(create: bool = False) -> Path:
     return Path(base) / "config.toml"
 
 
-# ---------------------------------------------------------------------------
 # Secret redaction
-# ---------------------------------------------------------------------------
 
 
 # Keys whose values should be redacted when shown. Matched case-insensitively
@@ -80,9 +76,7 @@ def _redact(data):
     return data
 
 
-# ---------------------------------------------------------------------------
 # Validation
-# ---------------------------------------------------------------------------
 
 
 def validate_config(path: Path) -> list[tuple[str, str]]:
@@ -118,7 +112,7 @@ def validate_config(path: Path) -> list[tuple[str, str]]:
         issues.append(("error", f"Cannot read config file: {exc}"))
         return issues
 
-    # Load via Config — this catches schema errors
+    # Load via Config - this catches schema errors
     try:
         cfg = config.Config.from_dict(raw)
     except Exception as exc:
@@ -176,7 +170,7 @@ def validate_config(path: Path) -> list[tuple[str, str]]:
     if "timeout" in raw and not (isinstance(raw["timeout"], int) and raw["timeout"] > 0):
         issues.append(("error", "'timeout' must be a positive integer"))
 
-    # Routes format — simple CIDR-ish check
+    # Routes format - simple CIDR-ish check
     for name, prof in profiles.items() if isinstance(profiles, dict) else []:
         if not isinstance(prof, dict):
             continue
@@ -220,7 +214,7 @@ def validate_config(path: Path) -> list[tuple[str, str]]:
                 issues.append(
                     (
                         "warning",
-                        f"{why} but '{binary}' is not on PATH — install it or switch totp_source",
+                        f"{why} but '{binary}' is not on PATH - install it or switch totp_source",
                     )
                 )
 
@@ -228,9 +222,7 @@ def validate_config(path: Path) -> list[tuple[str, str]]:
     return issues
 
 
-# ---------------------------------------------------------------------------
 # CLI handlers
-# ---------------------------------------------------------------------------
 
 
 def _cmd_path() -> int:
@@ -362,7 +354,7 @@ def _cmd_import(other_path: str, *, merge: bool = True, force: bool = False) -> 
 
     merged = _merge_dicts(current, incoming, force=force) if merge else incoming
 
-    # Validate the merged config before writing — prevent a corrupt import
+    # Validate the merged config before writing - prevent a corrupt import
     # from silently overwriting the user's working config.
     try:
         config.Config.from_dict(config._rename_toml_to_py(merged))

@@ -11,7 +11,7 @@ File layout (UTF-8 lines):
 
 The salt + iteration count are encoded in the file so the decoder doesn't
 need any out-of-band metadata. The passphrase is taken from stdin or a
-prompt — it is never persisted anywhere.
+prompt - it is never persisted anywhere.
 
 Why Fernet vs. age/openssl: Fernet ships with the ``cryptography`` package
 which is already a transitive dependency via ``keyring`` →
@@ -130,9 +130,7 @@ def import_encrypted(source: Path, passphrase: str | None = None) -> dict:
     return json.loads(raw.decode("utf-8"))
 
 
-# ---------------------------------------------------------------------------
 # Helpers
-# ---------------------------------------------------------------------------
 
 
 def _suppress_chmod_error():

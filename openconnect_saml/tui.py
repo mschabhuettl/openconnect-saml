@@ -141,7 +141,7 @@ def _format_bytes(b):
 def _format_rate(bps):
     """Format bytes/sec as a human-readable rate string."""
     if bps is None:
-        return "—"
+        return "-"
     if bps < 1024:
         return f"{bps:.0f} B/s"
     if bps < 1024 * 1024:
@@ -280,8 +280,8 @@ def _plain_output() -> bool:
 def _print_status_plain(status):
     """Print status without rich (fallback)."""
     plain = _plain_output()
-    disconnected_glyph = "[Disconnected]" if plain else "❌ openconnect-saml — Disconnected"
-    connected_glyph = "[Connected]" if plain else "🔐 openconnect-saml — Connected"
+    disconnected_glyph = "[Disconnected]" if plain else "❌ openconnect-saml - Disconnected"
+    connected_glyph = "[Connected]" if plain else "openconnect-saml - Connected"
     if not status:
         print(disconnected_glyph)
         print("No active VPN connection found.")
@@ -305,7 +305,7 @@ def _print_status_plain(status):
         print(f"  Rate (↑/↓):   {tx_rate} / {rx_rate}")
     print(f"  Reconnects:   {status['reconnects']}")
     if status.get("kill_switch"):
-        print("  Kill-switch:  ACTIVE — non-VPN traffic is blocked")
+        print("  Kill-switch:  ACTIVE - non-VPN traffic is blocked")
 
 
 def _print_status_rich(status):
@@ -320,12 +320,12 @@ def _print_status_rich(status):
     console = Console()
 
     if not status:
-        console.print("[bold red]❌ openconnect-saml — Disconnected[/]")
+        console.print("[bold red]❌ openconnect-saml - Disconnected[/]")
         console.print("No active VPN connection found.")
         console.print("[dim]Start a connection with: openconnect-saml connect <profile>[/]")
         return
 
-    console.print("[bold green]🔐 openconnect-saml — Connected[/]")
+    console.print("[bold green]openconnect-saml - Connected[/]")
 
     table = Table(show_header=False, box=None, padding=(0, 2))
     table.add_column("Key", style="bold cyan", min_width=14)
@@ -345,7 +345,7 @@ def _print_status_rich(status):
         table.add_row("Rate (↑/↓)", rate_str)
     table.add_row("Reconnects", str(status["reconnects"]))
     if status.get("kill_switch"):
-        table.add_row("Kill-switch", "[bold red]ACTIVE — non-VPN traffic is blocked[/]")
+        table.add_row("Kill-switch", "[bold red]ACTIVE - non-VPN traffic is blocked[/]")
 
     console.print(table)
 

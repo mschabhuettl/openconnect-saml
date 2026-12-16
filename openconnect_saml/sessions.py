@@ -8,13 +8,13 @@ specific one without grepping the process list.
 State lives in ``$XDG_STATE_HOME/openconnect-saml/sessions/<profile>.json``,
 mode 0600. Each file contains:
 
-- ``profile`` — profile name (or ``"default"``)
-- ``server`` — VPN gateway URL / host
-- ``user`` — username (no secrets ever)
-- ``pid`` — pid of the openconnect process
-- ``started_at`` — ISO 8601 UTC timestamp
-- ``interface`` — tunnel interface name when known (filled in best-effort)
-- ``parent_pid`` — pid of the openconnect-saml supervisor (if detached)
+- ``profile`` - profile name (or ``"default"``)
+- ``server`` - VPN gateway URL / host
+- ``user`` - username (no secrets ever)
+- ``pid`` - pid of the openconnect process
+- ``started_at`` - ISO 8601 UTC timestamp
+- ``interface`` - tunnel interface name when known (filled in best-effort)
+- ``parent_pid`` - pid of the openconnect-saml supervisor (if detached)
 
 Stale records (pid no longer running) are pruned on read.
 """
@@ -84,7 +84,7 @@ def _pid_alive(pid: int) -> bool:
     except ProcessLookupError:
         return False
     except PermissionError:
-        # Another user's process — still considered alive
+        # Another user's process - still considered alive
         return True
     except OSError:
         # Windows: ``os.kill(missing_pid, 0)`` raises a generic
@@ -121,7 +121,7 @@ def load(profile: str) -> Session | None:
         return None
     sess = Session.from_dict(data)
     if not _pid_alive(sess.pid):
-        # Stale — clean up
+        # Stale - clean up
         with contextlib.suppress(OSError):
             path.unlink()
         return None
@@ -186,7 +186,7 @@ def kill(profile: str, *, timeout: float = 10.0) -> bool:
         time.sleep(0.1)
 
     if _pid_alive(sess.pid):
-        # Still alive — escalate to SIGKILL on POSIX. On Windows ``signal``
+        # Still alive - escalate to SIGKILL on POSIX. On Windows ``signal``
         # has no ``SIGKILL`` and ``os.kill(pid, SIGTERM)`` is already an
         # unconditional ``TerminateProcess``, so the escalation step is a
         # no-op there. We just skip it instead of crashing on the missing

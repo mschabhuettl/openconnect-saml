@@ -42,7 +42,7 @@ class TestRedact:
     def test_empty_value_not_redacted(self):
         data = {"password": "", "token": None}
         out = config_cmd._redact(data)
-        # Empty / None — leave as-is (don't write "***")
+        # Empty / None - leave as-is (don't write "***")
         assert out["password"] == ""
         assert out["token"] is None
 

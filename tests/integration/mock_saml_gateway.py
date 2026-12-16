@@ -101,13 +101,13 @@ class _Handler(BaseHTTPRequestHandler):
     server_owner: MockGateway = None  # type: ignore[assignment]
 
     def log_message(self, fmt, *args):  # noqa: D401
-        # Quiet by default — tests can opt into verbose logging via the parent.
+        # Quiet by default - tests can opt into verbose logging via the parent.
         if self.server_owner and self.server_owner.verbose:
             super().log_message(fmt, *args)
 
     # -- gateway endpoints ------------------------------------------------
 
-    def do_POST(self):  # noqa: N802 — http.server convention
+    def do_POST(self):  # noqa: N802 - http.server convention
         length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length) if length else b""
         self.server_owner.request_log.append({"method": "POST", "path": self.path, "body": body})
@@ -180,7 +180,7 @@ class _Handler(BaseHTTPRequestHandler):
         self._respond(400, "text/plain", b"unknown config-auth type")
 
     def _serve_login_form(self):
-        """Mock IdP login page — minimal HTML form openconnect-saml's headless
+        """Mock IdP login page - minimal HTML form openconnect-saml's headless
         auto-fill recognises (input[type=email] + input[name=passwd])."""
         action = f"{self.server_owner.url}/+CSCOE+/saml/sp/acs"
         html = f"""<!doctype html>
@@ -195,7 +195,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _handle_saml_acs(self, body: bytes):
         """Receive the IdP form post (or GET redirect) → set the webvpn cookie."""
-        # Parse the body if it's a form post — surface the credentials in the
+        # Parse the body if it's a form post - surface the credentials in the
         # request log so tests can verify the auto-fill plumbed them through.
         if body:
             try:
