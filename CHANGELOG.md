@@ -25,6 +25,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `disconnect`. It is now refused with exit code 1. To connect again, run
   `disconnect` first. (Found by @universetraveller)
 
+### Changed
+
+- The declared licence is now `GPL-3.0-only` instead of `GPL-3.0-or-later`.
+  The projects this one descends from, `openconnect-sso` and
+  `openconnect-lite`, are `GPL-3.0-only`, so the earlier statement was
+  inaccurate. What you may do under version 3 stays the same.
+
 ### Known problems
 
 - On Windows `disconnect` may only end the PowerShell process around

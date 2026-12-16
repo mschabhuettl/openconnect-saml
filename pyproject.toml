@@ -7,7 +7,7 @@ name = "openconnect-saml"
 version = "0.26.2"
 description = "OpenConnect wrapper with Azure AD (SAML) SSO support for Cisco SSL-VPNs"
 readme = "README.md"
-license = "GPL-3.0-or-later"
+license = "GPL-3.0-only"
 requires-python = ">=3.10"
 authors = [
     { name = "Matthias Schabhüttl" },
