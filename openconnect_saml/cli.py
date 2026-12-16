@@ -297,7 +297,7 @@ def _add_connection_args(parser):
         default=False,
     )
 
-    ks_group = parser.add_argument_group("Kill-switch (Linux only)")
+    ks_group = parser.add_argument_group("Kill-switch (Linux; experimental on macOS)")
     ks_group.add_argument(
         "--kill-switch",
         dest="kill_switch",
@@ -383,7 +383,8 @@ def _add_connection_args(parser):
         help=(
             "Experimental: bind the VPN session to a client key (Cisco "
             "STRAP), which some gateways such as Meraki MX require. Needs "
-            "openconnect 9.0 or newer and the 'cryptography' package."
+            "openconnect 9.0 or newer (9.20 or newer for gateways with "
+            "TLS 1.3) and the 'cryptography' package."
         ),
     )
     connection_group.add_argument(
@@ -434,7 +435,12 @@ def _add_connection_args(parser):
 
     ui_group = parser.add_argument_group("UI options")
     ui_group.add_argument("--window-size", dest="window_size", default=None)
-    ui_group.add_argument("--useragent", dest="useragent", default=None)
+    ui_group.add_argument(
+        "--useragent",
+        dest="useragent",
+        default=None,
+        help="User agent openconnect sends to the gateway (not used during the login)",
+    )
     return parser
 
 
@@ -453,7 +459,7 @@ def _add_global_args(parser):
         dest="quiet",
         action="store_true",
         default=False,
-        help="Suppress informational output; only errors are printed",
+        help="Print only warnings and errors",
     )
 
 

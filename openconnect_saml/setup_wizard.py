@@ -133,7 +133,7 @@ def _maybe_offer_xml_import() -> bool:
             imported += 1
     if imported:
         _config.save(cfg)
-        print(f"\n✅ Imported {imported} profile(s).")
+        print(f"\n✓ Imported {imported} profile(s).")
         return True
     print("Nothing new to import.")
     return False
@@ -247,8 +247,8 @@ def run_setup_wizard(advanced: bool = False) -> int:
     # 5. Browser mode
     print()
     print("Step 5/7 - Browser mode")
-    print("  headless = Playwright-driven headless Chromium (recommended, ~150 MB download)")
-    print("  chrome   = Use an installed Chrome/Chromium via Playwright (no download)")
+    print("  headless = No browser; forms are filled in over HTTPS")
+    print("  chrome   = Chromium via Playwright (needed for security keys)")
     print("  qt       = Embedded Qt WebEngine browser (requires PyQt6-WebEngine)")
     browser_mode = _prompt_choice(
         "Browser mode",
@@ -380,7 +380,7 @@ def run_setup_wizard(advanced: bool = False) -> int:
     config.save(cfg)
 
     print()
-    print("✅ Configuration saved!")
+    print("✓ Configuration saved!")
     print()
     print("Connect with:")
     cmd = f"  openconnect-saml connect {profile_name}"
