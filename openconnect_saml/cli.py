@@ -1428,6 +1428,23 @@ _GLOBAL_FLAGS: dict[str, int] = {
 }
 
 
+def _subcommand_first(argv):
+    """Move a subcommand that follows options of ``connect`` to the front.
+
+    ``--no-totp connect work`` becomes ``connect work --no-totp``.
+    """
+    if not _is_legacy_invocation(argv):
+        return argv
+    end = argv.index("--") if "--" in argv else len(argv)
+    for i, token in enumerate(argv[:end]):
+        if token in _KNOWN_SUBCOMMANDS:
+            # Is it a word of its own, or the value of the option before it?
+            _, unknown = create_legacy_argparser().parse_known_args([*argv[:i], "word"])
+            if unknown == ["word"]:
+                return [token, *argv[i + 1 : end], *argv[:i], *argv[end:]]
+    return argv
+
+
 def _is_legacy_invocation(argv):
     """Check if the invocation uses legacy (no-subcommand) style.
 
@@ -1562,7 +1579,7 @@ def _force_utf8_streams() -> None:
 def main():
     _force_utf8_streams()
     _configure_default_logging()
-    argv = sys.argv[1:]
+    argv = _subcommand_first(sys.argv[1:])
 
     # 'service' has its own parser because it conflicts with the main one
     if len(argv) > 0 and argv[0] == "service":
