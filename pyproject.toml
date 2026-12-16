@@ -98,6 +98,7 @@ known-first-party = ["openconnect_saml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
 markers = [
     "integration: end-to-end tests that spawn subprocesses + mock servers",
 ]

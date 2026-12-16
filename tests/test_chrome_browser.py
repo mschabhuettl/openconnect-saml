@@ -70,6 +70,14 @@ class TestChromeBrowser:
             "https://login.example.com/saml", "https://login.example.com/other"
         )
 
+    @staticmethod
+    def _browser():
+        """A browser whose page has the synchronous set_default_timeout()."""
+        browser = AsyncMock()
+        page = browser.new_context.return_value.new_page.return_value
+        page.set_default_timeout = MagicMock()
+        return browser
+
     @patch("openconnect_saml.browser.chrome.ChromeBrowser.spawn", new_callable=AsyncMock)
     @patch("openconnect_saml.browser.chrome.ChromeBrowser.close", new_callable=AsyncMock)
     def test_context_manager(self, mock_close, mock_spawn):
@@ -93,7 +101,7 @@ class TestChromeBrowser:
             browser = ChromeBrowser(channel="chrome")
 
             mock_chromium = MagicMock()
-            mock_chromium.launch = AsyncMock()
+            mock_chromium.launch = AsyncMock(return_value=self._browser())
             mock_pw = MagicMock()
             mock_pw.chromium = mock_chromium
             mock_pw.stop = AsyncMock()
@@ -120,7 +128,7 @@ class TestChromeBrowser:
             browser = ChromeBrowser()  # channel defaults to None
 
             mock_chromium = MagicMock()
-            mock_chromium.launch = AsyncMock()
+            mock_chromium.launch = AsyncMock(return_value=self._browser())
             mock_pw = MagicMock()
             mock_pw.chromium = mock_chromium
             mock_pw.stop = AsyncMock()
@@ -156,7 +164,7 @@ class TestChromeBrowser:
             browser = ChromeBrowser(executable_path=str(fake_bin))
 
             mock_chromium = MagicMock()
-            mock_chromium.launch = AsyncMock()
+            mock_chromium.launch = AsyncMock(return_value=self._browser())
             mock_pw = MagicMock()
             mock_pw.chromium = mock_chromium
             mock_pw.stop = AsyncMock()
@@ -184,7 +192,7 @@ class TestChromeBrowser:
             browser = ChromeBrowser(executable_path=str(fake_bin), channel="chrome")
 
             mock_chromium = MagicMock()
-            mock_chromium.launch = AsyncMock()
+            mock_chromium.launch = AsyncMock(return_value=self._browser())
             mock_pw = MagicMock()
             mock_pw.chromium = mock_chromium
             mock_pw.stop = AsyncMock()

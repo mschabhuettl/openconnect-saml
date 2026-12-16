@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import logging
+from unittest.mock import MagicMock
 
 import pytest
 import requests
 import toml
 
-from openconnect_saml import cli, config
+from openconnect_saml import app, cli, config, totp_providers
 from openconnect_saml.redact import command_for_log, url_for_log
 
 TOP_TOKEN = "canary-top-2fauth"
@@ -78,6 +79,8 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENCONNECT_SAML_CONFIG", str(path))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setattr("openconnect_saml.config.keyring.get_password", lambda *_: PASSWORD)
+    # A VPN may be running on the computer.
+    monkeypatch.setattr("openconnect_saml.tui._find_vpn_process", lambda: None)
     root = logging.getLogger()
     handlers, level = root.handlers[:], root.level
     yield tmp_path
@@ -164,3 +167,38 @@ def test_command_for_log():
         "***@proxy:8080",
         "--proxy=***@proxy:8080",
     ]
+
+
+@pytest.mark.parametrize("command", [f"missing-hook --token {PASSWORD}", f"x {PASSWORD}; y"])
+def test_hook_arguments_are_not_logged(capfd, command):
+    app.handle_connect(command)
+    app.handle_disconnect(command)
+    app.handle_error(command, 1)
+    out, err = capfd.readouterr()
+    assert command.split()[0] in out + err
+    assert PASSWORD not in out + err
+
+
+def test_hook_with_unbalanced_quote_gives_an_error():
+    assert app.handle_connect("hook 'x") == 1
+
+
+@pytest.mark.parametrize(
+    "provider",
+    [
+        totp_providers.BitwardenProvider("item"),
+        totp_providers.OnePasswordProvider("item"),
+        totp_providers.PassProvider("entry"),
+        totp_providers.KeePassXCProvider("db.kdbx", "entry"),
+    ],
+    ids=lambda provider: type(provider).__name__,
+)
+def test_password_manager_errors_are_not_passed_on(capfd, monkeypatch, provider):
+    result = MagicMock(returncode=1, stdout="", stderr=f"unexpected: {TOTP_SECRET}")
+    monkeypatch.setattr(totp_providers.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(totp_providers.subprocess, "run", lambda *a, **k: result)
+    monkeypatch.setattr("getpass.getpass", lambda *a, **k: "x")
+    assert provider.get_totp() is None
+    out, err = capfd.readouterr()
+    assert "to see it" in out + err
+    assert TOTP_SECRET not in out + err

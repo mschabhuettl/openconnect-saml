@@ -16,6 +16,7 @@ import asyncio
 import html
 import re
 import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -75,6 +76,10 @@ _ENTRA_HEADLESS_HINT = (
 
 class HeadlessAuthError(Exception):
     """Raised when headless authentication fails."""
+
+
+class EntraAuthError(HeadlessAuthError):
+    """Raised when the scripted Microsoft Entra ID login fails."""
 
 
 class HeadlessAuthenticator:
@@ -248,7 +253,7 @@ class HeadlessAuthenticator:
                     # tenant, federated tenant, ...) and append the
                     # ``--browser chrome`` hint so users have both the
                     # diagnosis and the next step in one message.
-                    raise HeadlessAuthError(f"{exc}\n\n{_ENTRA_HEADLESS_HINT}") from exc
+                    raise EntraAuthError(f"{exc}\n\n{_ENTRA_HEADLESS_HINT}") from exc
             else:
                 logger.info("Attempting automatic headless authentication")
                 try:
@@ -261,6 +266,8 @@ class HeadlessAuthenticator:
                     )
                     if token:
                         return token
+                except EntraAuthError:
+                    raise
                 except HeadlessAuthError as exc:
                     logger.warning(
                         "Automatic headless auth failed, falling back to callback server",
@@ -313,6 +320,20 @@ class HeadlessAuthenticator:
                     f"Refusing to follow redirect to {urlparse(current_url).hostname!r} "
                     "(not in allowed_hosts whitelist)"
                 )
+
+            # Gateways usually give out a login URL of their own that redirects
+            # to the IdP, so Entra ID may only become visible here.
+            if (
+                _is_ms_entra_idp(current_url)
+                and "$Config" in resp.text
+                and self.credentials.password
+            ):
+                try:
+                    return self._auto_authenticate_entra(
+                        current_url, login_final_url, token_cookie_name, resp=resp
+                    )
+                except Exception as exc:
+                    raise EntraAuthError(f"{exc}\n\n{_ENTRA_HEADLESS_HINT}") from exc
 
             # Check if we've reached the final URL
             if self._url_matches(current_url, login_final_url):
@@ -425,7 +446,7 @@ class HeadlessAuthenticator:
     # script (FIDO2, push, certificate auth). When something doesn't
     # match, we raise ``HeadlessAuthError`` so ``authenticate()`` can
     # surface the ``--browser chrome`` hint.
-    def _auto_authenticate_entra(self, login_url, login_final_url, token_cookie_name):
+    def _auto_authenticate_entra(self, login_url, login_final_url, token_cookie_name, resp=None):
         from lxml import html as lxml_html
 
         # Auto-extend the whitelist with login_url / login_final_url /
@@ -450,7 +471,8 @@ class HeadlessAuthenticator:
         totp = self.credentials.totp  # may be None - only required if MFA
 
         # 1. Initial GET - extract $Config{urlPost, sCtx, sFT, canary, ...}
-        resp = self.session.get(login_url, timeout=self.timeout, allow_redirects=True)
+        if resp is None:
+            resp = self.session.get(login_url, timeout=self.timeout, allow_redirects=True)
         resp.raise_for_status()
         if not self._host_allowed(resp.url):
             raise HeadlessAuthError(
@@ -1157,18 +1179,21 @@ class HeadlessAuthenticator:
         server_ready.set()
         callback_url = f"http://127.0.0.1:{self.callback_port}/callback"
 
-        # Print the URL for the user
+        # Show the URL on stderr, stdout may be read by a script (--authenticate)
         separator = "=" * 70
-        print(f"\n{separator}")
-        print("HEADLESS AUTHENTICATION - Browser Required")
-        print(separator)
-        print("\n  Open this URL in your browser:\n")
-        print(f"  {login_url}")
-        print("\n  After authenticating, you will be redirected.")
-        print("  If prompted for a callback URL, use:\n")
-        print(f"  {callback_url}")
-        print(f"\n  Waiting for authentication (timeout: {self.callback_timeout}s)...")
-        print(f"{separator}\n")
+        print(f"\n{separator}", file=sys.stderr)
+        print("HEADLESS AUTHENTICATION - Browser Required", file=sys.stderr)
+        print(separator, file=sys.stderr)
+        print("\n  Open this URL in your browser:\n", file=sys.stderr)
+        print(f"  {login_url}", file=sys.stderr)
+        print("\n  After authenticating, you will be redirected.", file=sys.stderr)
+        print("  If prompted for a callback URL, use:\n", file=sys.stderr)
+        print(f"  {callback_url}", file=sys.stderr)
+        print(
+            f"\n  Waiting for authentication (timeout: {self.callback_timeout}s)...",
+            file=sys.stderr,
+        )
+        print(f"{separator}\n", file=sys.stderr)
 
         # Run server with timeout
         server.timeout = 1  # Check every second

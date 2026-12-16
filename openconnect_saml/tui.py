@@ -21,7 +21,7 @@ def _find_vpn_process():
     """Find running openconnect process and return (pid, cmdline) or None."""
     try:
         result = subprocess.run(  # nosec
-            ["pgrep", "-a", "openconnect"],
+            ["pgrep", "-x", "-a", "openconnect"],
             capture_output=True,
             text=True,
             timeout=5,

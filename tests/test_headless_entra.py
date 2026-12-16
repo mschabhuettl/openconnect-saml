@@ -11,6 +11,7 @@ real Entra tenant.
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import MagicMock
 
 import pytest
@@ -525,3 +526,93 @@ class TestWsTrustRestrictions:
         auth.session.post.side_effect = _sequence(redirect)
         with pytest.raises(HeadlessAuthError, match="redirect"):
             auth._authenticate_via_ws_trust(username="x", password="y", user_realm_login="x")
+
+
+# the gateway's own login URL redirects to Entra ID (#19)
+
+GATEWAY_LOGIN = "https://vpn.example.com/+CSCOE+/saml/sp/login?tgname=work"
+NOSCRIPT = (
+    '<noscript><meta http-equiv="Refresh" '
+    'content="0; URL=https://login.microsoftonline.com/jsdisabled" /></noscript>'
+)
+
+
+def _html(*args, **kwargs):
+    response = _resp(*args, **kwargs)
+    response.headers = {"content-type": "text/html; charset=utf-8"}
+    return response
+
+
+def _request():
+    return MagicMock(
+        login_url=GATEWAY_LOGIN, login_final_url=FINAL_URL, token_cookie_name=COOKIE_NAME
+    )
+
+
+def _login_page():
+    return _html(
+        _config_html(extra=NOSCRIPT),
+        url="https://login.microsoftonline.com/tenant/saml2?SAMLRequest=abc",
+    )
+
+
+def _authenticator(**kwargs):
+    auth = _make_authenticator(**kwargs)
+    auth.session.cookies = {}
+    auth._callback_authenticate = MagicMock(return_value="from-callback")
+    return auth
+
+
+def test_redirect_to_entra_uses_the_entra_login():
+    auth = _authenticator()
+    auth.session.get.side_effect = [_login_page()]
+    auth.session.post.side_effect = [
+        _html(json_body={"Credentials": {"HasPassword": True}, "FlowToken": "F2"}),
+        _html(_saml_form_html()),
+        _html("<html/>", url=FINAL_URL, cookies={COOKIE_NAME: "TOKEN"}),
+    ]
+
+    assert asyncio.run(auth.authenticate(_request())) == "TOKEN"
+    auth._callback_authenticate.assert_not_called()
+    # The page is used as received: a second GET would lose a POSTed SAMLRequest.
+    assert auth.session.get.call_count == 1
+
+
+def test_wrong_password_is_reported_and_sent_once():
+    auth = _authenticator()
+    auth.session.get.side_effect = [_login_page()]
+    auth.session.post.side_effect = [
+        _html(json_body={"Credentials": {"HasPassword": True}}),
+        _html(_config_html(extra="Your account or password is incorrect")),
+    ]
+
+    with pytest.raises(HeadlessAuthError, match="(?s)rejected the credentials.*--browser chrome"):
+        asyncio.run(auth.authenticate(_request()))
+    auth._callback_authenticate.assert_not_called()
+    assert auth.session.post.call_count == 2
+
+
+def test_entra_host_outside_allowed_hosts_gets_no_credentials():
+    auth = _authenticator(allowed_hosts=["vpn.example.com"])
+    auth.session.get.side_effect = [_login_page()]
+
+    asyncio.run(auth.authenticate(_request()))
+    auth.session.post.assert_not_called()
+
+
+def test_without_password_the_browser_fallback_stays():
+    auth = _authenticator(with_password=False)
+    auth.session.get.side_effect = [_login_page(), _html("<html><body>No JS</body></html>")]
+
+    assert asyncio.run(auth.authenticate(_request())) == "from-callback"
+
+
+def test_fallback_text_goes_to_stderr(capsys):
+    auth = HeadlessAuthenticator(timeout=5)
+    auth.callback_port = 0
+    auth.callback_timeout = 0
+    with pytest.raises(HeadlessAuthError):
+        auth._callback_authenticate(GATEWAY_LOGIN, FINAL_URL, COOKIE_NAME)
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert GATEWAY_LOGIN in err

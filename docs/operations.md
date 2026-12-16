@@ -105,8 +105,9 @@ openconnect-saml connect work \
 | `--on-error` | 10 seconds. `RC` contains the [exit code](diagnostics.md#exit-codes). |
 
 Hooks are commands, not shell lines: `;`, `|`, `&&` and the like are
-refused. Put more complex things into a script. The command line appears in
-the log, so do not put passwords or tokens into it.
+refused. Put more complex things into a script. The log shows only the
+name of the program, but other users of the computer can see the whole
+command line while it runs, so do not put passwords or tokens into it.
 
 ## History
 

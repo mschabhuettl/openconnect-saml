@@ -17,7 +17,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Python traceback.
 - Help texts of `--useragent`, `--strap`, `--quiet`, the kill-switch and
   the browser step of `setup` said something other than what happens.
+- `status` said "connected" when no VPN was running, because it took its
+  own process for the VPN. Scripts that read `status --json` got the same
+  wrong answer.
+- `--headless` with Microsoft Entra ID: the login with user name, password
+  and TOTP code now also starts when the gateway's own login address
+  redirects to Microsoft. Before, it ended at a page saying that
+  JavaScript is required (#19). If Microsoft refuses the login, the
+  program now stops with the reason instead of waiting for a browser.
+- The text of `--headless` with the address to open in a browser goes to
+  stderr, so it no longer breaks `--authenticate json`.
+- A hook with an unbalanced quote gives an error instead of a traceback.
 - The descriptions of the optional packages in the AUR were cut off.
+
+### Changed
+
+- The log names only the program of a hook, not its arguments, which may
+  contain secrets.
+- Unexpected error output of `bw`, `op`, `pass` and `keepassxc-cli` is no
+  longer copied into the log. The message names the command that shows it.
 
 ### Documentation
 
