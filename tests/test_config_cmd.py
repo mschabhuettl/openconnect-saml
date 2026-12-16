@@ -331,3 +331,22 @@ class TestHandler:
 
         rc = config_cmd.handle_config_command(Args())
         assert rc == 1
+
+
+def test_config_commands_honour_the_path_override(tmp_path, monkeypatch, capsys):
+    active = tmp_path / "custom" / "my.toml"
+    incoming = tmp_path / "incoming.toml"
+    incoming.write_text('[profiles.work]\nserver = "vpn.example.com"\n')
+    monkeypatch.setenv("OPENCONNECT_SAML_CONFIG", str(active))
+    assert config_cmd._cmd_import(str(incoming)) == 0
+    assert "vpn.example.com" in active.read_text()
+    assert config_cmd._cmd_show() == 0
+    assert str(active) in capsys.readouterr().out
+
+
+def test_config_edit_creates_the_directory_of_the_path_override(tmp_path, monkeypatch):
+    active = tmp_path / "custom" / "my.toml"
+    monkeypatch.setenv("OPENCONNECT_SAML_CONFIG", str(active))
+    monkeypatch.setenv("EDITOR", "true")
+    assert config_cmd._cmd_edit() == 0
+    assert active.exists()

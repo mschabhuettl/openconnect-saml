@@ -22,6 +22,7 @@ import uuid as _uuid
 from pathlib import Path
 
 from openconnect_saml import config
+from openconnect_saml.redact import describe_config_error
 
 
 def _prompt_for_decrypt_passphrase() -> str:
@@ -871,7 +872,7 @@ def _import_profile(args):
             imported += 1
             print(f"  ✓ imported '{name}'")
         except Exception as exc:
-            print(f"  ✗ failed to import '{name}': {exc}", file=sys.stderr)
+            print(f"  ✗ failed to import '{name}': {describe_config_error(exc)}", file=sys.stderr)
             skipped += 1
 
     if imported > 0:

@@ -14,6 +14,7 @@ import structlog
 import toml
 import xdg.BaseDirectory
 
+from openconnect_saml.redact import describe_config_error
 from openconnect_saml.totp import totp_now
 
 logger = structlog.get_logger()
@@ -80,16 +81,19 @@ def load():
             loaded = Config.from_dict(toml.load(config_file))
             _unreadable_path = None
             return loaded
-        except Exception:
+        except Exception as exc:
             _unreadable_path = path
-            logger.error(
-                "Could not load configuration file, continuing without it. "
-                "The file is left untouched; if new settings are saved it is "
-                "kept next to them with the suffix .unreadable",
-                path=path,
-                exc_info=True,
-            )
-            return Config()
+            reason = describe_config_error(exc)
+    # Outside the except block, so that the original error, which can quote
+    # values from the file, is not attached to the log record.
+    logger.error(
+        "Could not load configuration file, continuing without it. "
+        "The file is left untouched; if new settings are saved it is "
+        "kept next to them with the suffix .unreadable",
+        path=str(path),
+        error=reason,
+    )
+    return Config()
 
 
 def save(config):
@@ -113,8 +117,12 @@ def save(config):
             logger.warning("Kept the unreadable configuration file", backup=str(backup))
         os.replace(tmp, path)
         _unreadable_path = None
-    except Exception:
-        logger.error("Could not save configuration file", path=path, exc_info=True)
+    except Exception as exc:
+        logger.error(
+            "Could not save configuration file",
+            path=str(path),
+            error=describe_config_error(exc),
+        )
         tmp.unlink(missing_ok=True)
 
 

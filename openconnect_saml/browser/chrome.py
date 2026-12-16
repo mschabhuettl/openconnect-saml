@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING
 
 import structlog
 
+from openconnect_saml.redact import url_for_log
+
 if TYPE_CHECKING:
     from openconnect_saml.config import Credentials
 
@@ -235,14 +237,14 @@ class ChromeBrowser:
         if not self._page:
             raise RuntimeError("Browser not started. Call spawn() first.")
 
-        logger.info("Chrome: navigating to login URL", url=url)
+        logger.info("Chrome: navigating to login URL", url=url_for_log(url))
         await self._page.goto(url, wait_until="domcontentloaded")
 
         max_steps = 30
         clicked_selectors: set[str] = set()
         for step in range(max_steps):
             current_url = self._page.url
-            logger.debug("Chrome: auth step", step=step, url=current_url)
+            logger.debug("Chrome: auth step", step=step, url=url_for_log(current_url))
 
             # Check if we reached the final URL
             if final_url and self._url_matches(current_url, final_url):

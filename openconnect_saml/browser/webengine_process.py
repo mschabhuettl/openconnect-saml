@@ -34,6 +34,7 @@ except ImportError:  # pragma: no cover - depends on Qt build
     _HAS_WEBAUTHN_UX = False
 
 from openconnect_saml import config
+from openconnect_saml.redact import url_for_log
 
 app = None
 profile = None
@@ -269,7 +270,7 @@ class WebBrowser(QWebEngineView):
             page.featurePermissionRequested.connect(
                 lambda url, feat: logger.debug(
                     "Feature permission probed by IdP",
-                    url=url.toString(),
+                    url=url_for_log(url.toString()),
                     feature=int(feat),
                 )
             )
@@ -284,7 +285,9 @@ class WebBrowser(QWebEngineView):
         # the WebAuthn redirect happens via a hash fragment that
         # ``loadFinished`` alone misses.
         if hasattr(page, "urlChanged"):
-            page.urlChanged.connect(lambda url: logger.debug("URL changed", url=url.toString()))
+            page.urlChanged.connect(
+                lambda url: logger.debug("URL changed", url=url_for_log(url.toString()))
+            )
 
         self._log_libfido2_availability()
 
@@ -435,7 +438,7 @@ autoFill();
 
     def _on_load_finished(self, success):
         url = self.page().url().toString()
-        logger.debug("Page loaded", url=url)
+        logger.debug("Page loaded", url=url_for_log(url))
 
         self._on_update(Url(url))
 

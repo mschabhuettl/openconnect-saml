@@ -25,6 +25,8 @@ from urllib.parse import parse_qs, quote_plus, urljoin, urlparse
 import requests
 import structlog
 
+from openconnect_saml.redact import url_for_log
+
 if TYPE_CHECKING:
     pass
 
@@ -305,7 +307,7 @@ class HeadlessAuthenticator:
         max_steps = 20
         for step in range(max_steps):
             current_url = resp.url
-            logger.debug("Headless auth step", step=step, url=current_url)
+            logger.debug("Headless auth step", step=step, url=url_for_log(current_url))
             if not self._host_allowed(current_url):
                 raise HeadlessAuthError(
                     f"Refusing to follow redirect to {urlparse(current_url).hostname!r} "
@@ -381,7 +383,10 @@ class HeadlessAuthenticator:
                     logger.debug("No credential fields found to fill, submitting as-is")
 
             logger.debug(
-                "Submitting form", action=action, method=method, fields=list(form_data.keys())
+                "Submitting form",
+                action=url_for_log(action),
+                method=method,
+                fields=list(form_data.keys()),
             )
 
             if method == "GET":
