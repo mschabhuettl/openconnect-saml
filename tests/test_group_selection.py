@@ -191,3 +191,11 @@ def test_prompt_does_not_write_to_stdout(monkeypatch, capsys):
 def test_groups_with_control_characters_are_ignored():
     xml = GROUP_LIST_XML.replace(b"4 Q.A.", "4 \x9b2J".encode())
     assert parse_response(_resp(xml)).groups == GROUPS[:3]
+
+
+def test_certificate_request_after_the_group_was_selected():
+    request = b"""<config-auth type="auth-request"><client-cert-request/></config-auth>"""
+    auth = _make_auth("3 engineering", [GROUP_LIST_XML, request, SSO_XML])
+    result, _ = _run(auth)
+    assert result.session_token == "tok"
+    assert b"client-cert-fail" in auth.session.post.call_args_list[-1].args[1]

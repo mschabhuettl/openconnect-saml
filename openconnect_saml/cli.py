@@ -1429,9 +1429,9 @@ _GLOBAL_FLAGS: dict[str, int] = {
 
 
 def _subcommand_first(argv):
-    """Move a subcommand that follows options of ``connect`` to the front.
+    """Accept options of ``connect`` before the word itself.
 
-    ``--no-totp connect work`` becomes ``connect work --no-totp``.
+    ``--no-totp connect work`` becomes ``connect --no-totp work``.
     """
     if not _is_legacy_invocation(argv):
         return argv
@@ -1439,9 +1439,22 @@ def _subcommand_first(argv):
     for i, token in enumerate(argv[:end]):
         if token in _KNOWN_SUBCOMMANDS:
             # Is it a word of its own, or the value of the option before it?
-            _, unknown = create_legacy_argparser().parse_known_args([*argv[:i], "word"])
-            if unknown == ["word"]:
-                return [token, *argv[i + 1 : end], *argv[:i], *argv[end:]]
+            parser = create_legacy_argparser()
+            _, unknown = parser.parse_known_args([*argv[:i], "word"])
+            if unknown != ["word"]:
+                continue
+            if token != "connect":
+                parser.error(f"{token!r} must come before its options")
+            # --config and --quiet belong to the main parser.
+            main, rest = [], argv[:i]
+            for flag, values in _GLOBAL_FLAGS.items():
+                while flag in rest:
+                    at = rest.index(flag)
+                    main += rest[at : at + 1 + values]
+                    del rest[at : at + 1 + values]
+            main += [word for word in rest if word.startswith("--config=")]
+            rest = [word for word in rest if not word.startswith("--config=")]
+            return [*main, token, *rest, *argv[i + 1 :]]
     return argv
 
 

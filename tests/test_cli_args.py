@@ -679,15 +679,24 @@ class TestOpenConnectArgs:
 @pytest.mark.parametrize(
     ("argv", "expected"),
     [
-        (["--no-totp", "connect", "work"], ["connect", "work", "--no-totp"]),
-        (["-l", "INFO", "status", "--json"], ["status", "--json", "-l", "INFO"]),
+        (["--no-totp", "connect", "work"], ["connect", "--no-totp", "work"]),
         (
             ["--no-totp", "connect", "work", "--", "--no-dtls"],
-            ["connect", "work", "--no-totp", "--", "--no-dtls"],
+            ["connect", "--no-totp", "work", "--", "--no-dtls"],
         ),
+        # The last one wins, so the order stays.
+        (
+            ["--user", "a", "connect", "work", "--user", "b"],
+            ["connect", "--user", "a", "work", "--user", "b"],
+        ),
+        (
+            ["--no-totp", "--config", "c", "-q", "connect", "work"],
+            ["--config", "c", "-q", "connect", "--no-totp", "work"],
+        ),
+        (["--no-totp", "--config=c", "connect"], ["--config=c", "connect", "--no-totp"]),
         # The name of an option value is not a subcommand.
         (["--server", "x", "--user", "status"], None),
-        (["--user", "connect", "connect", "work"], ["connect", "work", "--user", "connect"]),
+        (["--user", "connect", "connect", "work"], ["connect", "--user", "connect", "work"]),
         # Nor is an option of openconnect that this program does not know.
         (["--server", "x", "--script", "run"], None),
         (["--server", "x", "--", "status"], None),
@@ -696,7 +705,16 @@ class TestOpenConnectArgs:
         ([], None),
     ],
 )
-def test_subcommand_after_options_is_moved_to_the_front(argv, expected):
+def test_options_before_connect(argv, expected):
     from openconnect_saml import cli
 
     assert cli._subcommand_first(argv) == (argv if expected is None else expected)
+
+
+def test_options_before_another_subcommand_are_refused(capsys):
+    from openconnect_saml import cli
+
+    with pytest.raises(SystemExit) as exc:
+        cli._subcommand_first(["-l", "INFO", "status", "--json"])
+    assert exc.value.code == 2
+    assert "'status' must come before its options" in capsys.readouterr().err
