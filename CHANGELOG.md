@@ -31,6 +31,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   record of the first VPN, which could then no longer be ended with
   `disconnect`. It is now refused with exit code 1. To connect again, run
   `disconnect` first. (Found by @universetraveller)
+- The login no longer hangs at gateways that never finish their start page,
+  such as Meraki MX. (Chase Sterling, @gazpachoking)
+- If the login group is unknown to the gateway and it answers with a list
+  of groups, the program now selects the matching one or asks. Without a
+  terminal it stops with exit code 3 and names the groups.
+  (Stan Dragnev, @sdragnev)
+- `--browser chrome` took a placeholder that some gateways set on the login
+  page for the finished login. (Found by @gazpachoking)
+- Microsoft Authenticator with `--browser chrome`: the number to enter is
+  now shown in the terminal, which matters if the browser has no window.
+  Tested with a copy of the page only. (Idea: @salty-flower)
+- Options before the subcommand, as in `--no-totp connect work`, no longer
+  send `connect work` to `openconnect`. (Found by @sdragnev)
+- The hidden Qt window no longer uses the GPU, which filled the log with
+  errors on Windows. (Chase Sterling, @gazpachoking)
 
 ### Changed
 
