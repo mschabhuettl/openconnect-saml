@@ -76,7 +76,7 @@ jobs:
           pkgdesc='OpenConnect wrapper with Azure AD (SAML) SSO support for Cisco SSL-VPNs'
           arch=('any')
           url='https://github.com/mschabhuettl/openconnect-saml'
-          license=('GPL-3.0-or-later')
+          license=('GPL-3.0-only')
           depends=(
             'python>=3.10'
             'openconnect'
@@ -128,7 +128,7 @@ jobs:
             echo "	pkgrel = 1"
             echo "	url = https://github.com/mschabhuettl/openconnect-saml"
             echo "	arch = any"
-            echo "	license = GPL-3.0-or-later"
+            echo "	license = GPL-3.0-only"
             echo "	depends = python>=3.10"
             echo "	depends = openconnect"
             echo "	depends = python-attrs"
