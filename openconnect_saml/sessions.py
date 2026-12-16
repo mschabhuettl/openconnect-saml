@@ -66,6 +66,8 @@ class Session:
     parent_pid: int = 0
     interface: str = ""
     started_at: str = field(default_factory=lambda: datetime.now(tz=timezone.utc).isoformat())
+    # Local mode: {"mode": "local", "socks": port, "forwards": [...]}
+    local: dict = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, d: dict) -> Session:
@@ -78,6 +80,7 @@ class Session:
             parent_pid=int(d.get("parent_pid", 0)),
             interface=str(d.get("interface", "")),
             started_at=str(d.get("started_at", "")),
+            local=d.get("local") or {},
         )
 
 

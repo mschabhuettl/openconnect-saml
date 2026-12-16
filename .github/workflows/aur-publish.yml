@@ -94,6 +94,7 @@ jobs:
             'python-toml'
           )
           optdepends=(
+            'ocproxy: VPN without root (--socks, --forward)'
             'python-rich: interactive terminal interface and nicer status output'
             'python-playwright: login in Chromium (--browser chrome)'
             'python-cryptography: STRAP session binding (--strap) and encrypted profile exports'
@@ -143,6 +144,7 @@ jobs:
             echo "	depends = python-requests"
             echo "	depends = python-structlog"
             echo "	depends = python-toml"
+            echo "	optdepends = ocproxy: VPN without root (--socks, --forward)"
             echo "	optdepends = python-rich: interactive terminal interface and nicer status output"
             echo "	optdepends = python-playwright: login in Chromium (--browser chrome)"
             echo "	optdepends = python-cryptography: STRAP session binding (--strap) and encrypted profile exports"

@@ -99,6 +99,18 @@ See [One-time codes](authentication.md#one-time-codes-totp).
 | `--csd-wrapper PATH` | Script for the host scan some gateways demand, passed to `openconnect` |
 | `--useragent TEXT` | User agent `openconnect` sends. The login does not use it. |
 
+### Local mode
+
+See [VPN without root](local-mode.md).
+
+| Option | Meaning |
+|---|---|
+| `--socks PORT` | Open a SOCKS5 proxy into the VPN on this computer |
+| `--forward PORT:HOST:PORT` | Forward a port of this computer to a server in the VPN. Can be repeated. |
+| `--json` | Report ports and state as JSON |
+
+`auto` as the first port picks a free one.
+
 ### Messages and hooks
 
 | Option | Meaning |

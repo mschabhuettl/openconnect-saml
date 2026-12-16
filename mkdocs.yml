@@ -63,6 +63,8 @@ nav:
   - Browsers: browsers.md
   - Profiles: profiles.md
   - Networking: networking.md
+  - VPN without root: local-mode.md
+  - "VPN without root": local-mode.md
   - Operations: operations.md
   - Configuration: configuration.md
   - Diagnostics: diagnostics.md

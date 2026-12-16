@@ -88,6 +88,13 @@ def _check_python_version() -> CheckResult:
     )
 
 
+def _check_ocproxy() -> CheckResult:
+    path = shutil.which("ocproxy")
+    if path:
+        return CheckResult("ocproxy", STATUS_OK, path)
+    return CheckResult("ocproxy", STATUS_SKIP, "not found, only needed for --socks and --forward")
+
+
 def _check_openconnect() -> CheckResult:
     path = shutil.which("openconnect")
     if not path:
@@ -649,6 +656,7 @@ def run_all(server: str | None = None) -> list[CheckResult]:
     results.append(CheckResult("Platform", STATUS_OK, f"{platform.system()} {platform.release()}"))
     results.append(_check_python_version())
     results.append(_check_openconnect())
+    results.append(_check_ocproxy())
     results.append(_check_system_browser())
     results.append(_check_sudo())
     results.append(_check_tun_device())
