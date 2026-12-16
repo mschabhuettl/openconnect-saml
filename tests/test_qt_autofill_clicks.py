@@ -53,15 +53,17 @@ PAGES = {
 }
 
 PROGRAM = """
-import json, sys
+import json, sys, time
 from types import SimpleNamespace
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWebEngineWidgets import QWebEngineView
 from PyQt6.QtWidgets import QApplication
+from openconnect_saml.browser import webengine_process
 from openconnect_saml.browser.webengine_process import get_selectors
 from openconnect_saml.config import AutoFillRule, get_default_auto_fill_rules
 
 rules = [AutoFillRule(**rule) for rule in get_default_auto_fill_rules()["https://*"]]
+webengine_process.code_expires = lambda: time.time() + 60
 user = SimpleNamespace(username="user", password="secret", totp="123456")
 script = "function fill() {" + get_selectors(rules, user) + "} fill(); setInterval(fill, 1000);"
 app = QApplication(sys.argv)
