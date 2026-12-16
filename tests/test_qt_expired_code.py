@@ -14,14 +14,18 @@ pytest.importorskip("PyQt6.QtWebEngineWidgets", exc_type=ImportError)
 PROGRAM = """
 import json, sys, threading, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from types import SimpleNamespace
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWebEngineCore import QWebEngineProfile
 from PyQt6.QtWidgets import QApplication
 from openconnect_saml.browser import webengine_process
 from openconnect_saml.config import AutoFillRule, get_default_auto_fill_rules
 
+code_expires = webengine_process.code_expires
 codes = json.loads(sys.argv[1])
 asked = []
+# One second before a code expires, and ahead of the clock in the page.
+now = [time.time() // 30 * 30 + 3629]
 
 class User:
     username = "user"
@@ -30,7 +34,10 @@ class User:
     @property
     def totp(self):
         asked.append(1)
-        return codes.pop(0)
+        code = codes.pop(0)
+        if code == "slow":
+            now[0] += 2  # The code expires before it arrives.
+        return code
 
 PAGE = b'''<input id=idTxtBx_SAOTCC_OTC><input type=submit id=idSIButton9><script>
 var [code, button] = document.querySelectorAll("input");
@@ -56,9 +63,10 @@ rules = [AutoFillRule(**rule) for rule in get_default_auto_fill_rules()["https:/
 web = webengine_process.WebBrowser({"http://127.0.0.1*": rules}, lambda update: None, profile)
 web.resize(400, 300)
 web.show()
-webengine_process.code_expires = lambda: int(time.time()) - 1  # The code from the start is old.
+webengine_process.code_expires = lambda: 0  # The code from the start is old.
 web.authenticate_at(f"http://127.0.0.1:{server.server_port}/", User())
-webengine_process.code_expires = lambda: int(time.time()) + 60
+webengine_process.code_expires = code_expires
+webengine_process.time = SimpleNamespace(time=lambda: now[0])
 
 def collect():
     web.page().runJavaScript("document.title + '|' + code.value", done)
@@ -76,6 +84,7 @@ app.exec()
     "codes, expected",
     [
         (["111111", "222222"], ["222222;|222222", 2]),
+        (["111111", "slow", "333333"], ["333333;|333333", 3]),
         # Without a new code, the field is left to the user and nothing is submitted.
         (["111111", None], ["|", 2]),
     ],
