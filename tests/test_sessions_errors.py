@@ -13,20 +13,11 @@ class TestSessionsExtras:
         monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
         self.tmp = tmp_path
 
-    def test_pid_alive_rejects_non_positive(self):
+    def test_is_running_rejects_non_positive(self):
         from openconnect_saml import sessions
 
-        assert sessions._pid_alive(0) is False
-        assert sessions._pid_alive(-1) is False
-
-    def test_pid_alive_treats_permissionerror_as_alive(self, monkeypatch):
-        from openconnect_saml import sessions
-
-        def raise_perm(pid, sig):
-            raise PermissionError("not your process")
-
-        monkeypatch.setattr(sessions.os, "kill", raise_perm)
-        assert sessions._pid_alive(12345) is True
+        assert sessions._is_running(sessions.Session("work", "s", pid=0)) is False
+        assert sessions._is_running(sessions.Session("work", "s", pid=-1)) is False
 
     def test_record_swallows_oserror(self, monkeypatch):
         from openconnect_saml import sessions

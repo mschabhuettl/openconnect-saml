@@ -19,6 +19,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (#67). Before, the option had no effect there. If the display is
   missing, the error message now says so.
 
+### Fixed
+
+- `disconnect` could end another program of the same user: if the VPN had
+  ended uncleanly and its process number was in use again, that process
+  got the signal. The start time of the process is now recorded and
+  compared.
+- A second `connect` for a profile that is already connected took over the
+  record of the first VPN, which could then no longer be ended with
+  `disconnect`. It is now refused with exit code 1. To connect again, run
+  `disconnect` first. (Found by @universetraveller)
+
+### Known problems
+
+- On Windows `disconnect` may only end the PowerShell process around
+  `openconnect`. This is untested; reports are welcome.
+
 ## [0.26.2] – 2026-12-16
 
 ### Fixed

@@ -12,6 +12,7 @@ mode 0600. Each file contains:
 - ``server`` - VPN gateway URL / host
 - ``user`` - username (no secrets ever)
 - ``pid`` - pid of the openconnect process
+- ``identity`` - start of that process, because its pid can be reused later
 - ``started_at`` - ISO 8601 UTC timestamp
 - ``interface`` - tunnel interface name when known (filled in best-effort)
 - ``parent_pid`` - pid of the openconnect-saml supervisor (if detached)
@@ -26,6 +27,8 @@ import json
 import os
 import re
 import signal
+import subprocess  # nosec
+import sys
 import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -59,6 +62,7 @@ class Session:
     server: str
     user: str = ""
     pid: int = 0
+    identity: str = ""
     parent_pid: int = 0
     interface: str = ""
     started_at: str = field(default_factory=lambda: datetime.now(tz=timezone.utc).isoformat())
@@ -72,6 +76,7 @@ class Session:
             server=str(d.get("server", "")),
             user=str(d.get("user", "")),
             pid=int(d.get("pid", 0)),
+            identity=str(d.get("identity", "")),
             parent_pid=int(d.get("parent_pid", 0)),
             interface=str(d.get("interface", "")),
             started_at=str(d.get("started_at", "")),
@@ -79,28 +84,82 @@ class Session:
         )
 
 
-def _pid_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
+def _identity(pid: int) -> str:
+    """When the process started, or "" if it is gone or cannot be inspected."""
+    if os.name == "nt":
+        return _windows_start_time(pid)
+    if sys.platform == "linux":
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text()
+            boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+        except OSError:
+            return ""
+        # The name in parentheses may contain spaces. State and start follow it.
+        fields = stat.rpartition(")")[2].split()
+        return "" if fields[0] in "ZX" else f"{boot}:{fields[19]}"
+    return _ps(pid, "lstart=")
+
+
+def _ps(pid: int, column: str) -> str:
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
+        return subprocess.run(  # nosec
+            ["ps", "-o", column, "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            env={**os.environ, "LC_ALL": "C", "TZ": "UTC"},
+        ).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def _windows_start_time(pid: int) -> str:
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    process = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not process:
+        return ""
+    handle = wintypes.HANDLE(process)
+    try:
+        code = wintypes.DWORD()
+        times = [wintypes.FILETIME() for _ in range(4)]
+        kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+        known = kernel32.GetProcessTimes(handle, *(ctypes.byref(t) for t in times))
+        if not known or code.value != 259:  # STILL_ACTIVE
+            return ""
+        return f"{times[0].dwHighDateTime}:{times[0].dwLowDateTime}"
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def _is_running(session: Session) -> bool:
+    """True if the recorded process still runs, not just one with the same pid."""
+    now = _identity(session.pid) if session.pid > 0 else ""
+    if now and session.identity:
+        return now == session.identity
+    if os.name == "nt":
         return False
+    if now:
+        # Recorded by a version before 0.27.0.
+        command = _ps(session.pid, "args=").split()[:4]
+        return any(os.path.basename(word) == "openconnect" for word in command)
+    # Gone, or a process of root that this user may not inspect nor signal.
+    try:
+        os.kill(session.pid, 0)
     except PermissionError:
-        # Another user's process - still considered alive
-        return True
+        return session.pid > 0
     except OSError:
-        # Windows: ``os.kill(missing_pid, 0)`` raises a generic
-        # ``OSError: [WinError 87] The parameter is incorrect`` rather
-        # than ``ProcessLookupError``. Treat that as "not alive" so
-        # session records for stale PIDs get pruned instead of
-        # propagating a confusing error.
-        return False
-    return True
+        pass
+    return False
 
 
 def record(session: Session) -> Path:
     """Persist a session record. Creates the state directory if needed."""
+    session.identity = _identity(session.pid)
     state_dir = _state_dir()
     state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     path = session_file(session.profile)
@@ -123,7 +182,7 @@ def load(profile: str) -> Session | None:
     except (OSError, json.JSONDecodeError):
         return None
     sess = Session.from_dict(data)
-    if not _pid_alive(sess.pid):
+    if not _is_running(sess):
         # Stale - clean up
         with contextlib.suppress(OSError):
             path.unlink()
@@ -143,7 +202,7 @@ def list_active() -> list[Session]:
         except (OSError, json.JSONDecodeError):
             continue
         sess = Session.from_dict(data)
-        if _pid_alive(sess.pid):
+        if _is_running(sess):
             sessions.append(sess)
         else:
             with contextlib.suppress(OSError):
@@ -185,10 +244,10 @@ def kill(profile: str, *, timeout: float = 10.0) -> bool:
         return False
 
     deadline = time.monotonic() + timeout
-    while _pid_alive(sess.pid) and time.monotonic() < deadline:
+    while _is_running(sess) and time.monotonic() < deadline:
         time.sleep(0.1)
 
-    if _pid_alive(sess.pid):
+    if _is_running(sess):
         # Still alive - escalate to SIGKILL on POSIX. On Windows ``signal``
         # has no ``SIGKILL`` and ``os.kill(pid, SIGTERM)`` is already an
         # unconditional ``TerminateProcess``, so the escalation step is a

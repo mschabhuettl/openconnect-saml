@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 from pathlib import Path
+from urllib.parse import urlparse
 
 import structlog
 from prompt_toolkit import HTML
@@ -105,6 +106,23 @@ def _tls_error_message(exc, ssl_legacy: bool) -> str:
     )
 
 
+def _running_session(args):
+    """The running VPN whose record this connection would overwrite."""
+    from openconnect_saml.sessions import load
+
+    name = getattr(args, "profile_name", None)
+    session = load(name or "default")
+    # Without a profile, connections to different servers share one record.
+    if session and not name and urlparse(session.server).hostname != _hostname(args.server):
+        return None
+    return session
+
+
+def _hostname(server):
+    server = server or ""
+    return urlparse(server if "://" in server else f"https://{server}").hostname
+
+
 def run(args):
     configure_logger(logging.getLogger(), args.log_level)
 
@@ -116,6 +134,14 @@ def run(args):
         if on_error_cmd:
             handle_error(on_error_cmd, rc)
         return rc
+
+    connects = not (args.authenticate or getattr(args, "reset_credentials", False))
+    if connects and (running := _running_session(args)):
+        logger.error(
+            f"'{running.profile}' is already connected (process {running.pid}). End it first "
+            f"with: openconnect-saml disconnect {shlex.quote(running.profile)}"
+        )
+        return _bail(1)
 
     try:
         # Before the login, so that a port in use is reported right away.

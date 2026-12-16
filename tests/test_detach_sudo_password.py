@@ -113,6 +113,8 @@ class TestDisconnectWithoutPermission:
     @pytest.fixture(autouse=True)
     def _state(self, tmp_path, monkeypatch):
         monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+        # A process that runs, on every system.
+        monkeypatch.setattr(sessions, "_identity", lambda pid: "start")
 
     def test_record_is_kept_when_the_process_cannot_be_signalled(self, monkeypatch):
         sessions.record(sessions.Session(profile="work", server="vpn.example.com", pid=4242))
