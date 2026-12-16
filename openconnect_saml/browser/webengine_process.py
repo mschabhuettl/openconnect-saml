@@ -482,20 +482,43 @@ def to_str(qval):
     return bytes(qval).decode()
 
 
+# Runs once a second. A click ends the round, and the next one has to wait: a
+# second click while the page still works on the first breaks logins at Entra.
+# The same element gets another one if other fields are visible now, or much later.
+CLICK_SCRIPT = """
+var state = window.autoFillState ??= {last: -Infinity};
+var clicks = [], visible = [];
+function clickOne() {
+    var now = performance.now();
+    if (visible.join() !== state.visible) {
+        state.visible = visible.join();
+        state.clicked = new WeakMap();
+    }
+    if (now - state.last < 5000) { return; }
+    var elem = clicks.find(e => now - (state.clicked.get(e) ?? -Infinity) >= 15000);
+    if (!elem) { return; }
+    state.last = now;
+    state.clicked.set(elem, now);
+    elem.dispatchEvent(new Event("focus"));
+    elem.click();
+}
+"""
+
+
 def get_selectors(rules, credentials):
-    statements = []
+    statements = [CLICK_SCRIPT]
     for rule in rules:
         selector = json.dumps(rule.selector)
         if rule.action == "stop":
             statements.append(
-                f"""var elem = document.querySelector({selector}); if (elem) {{ return; }}"""
+                f"""var elem = document.querySelector({selector}); if (elem) {{ clickOne(); return; }}"""
             )
         elif rule.fill:
             value = getattr(credentials, rule.fill, None)
             if value:
                 value = json.dumps(value)
                 statements.append(
-                    f"""var elem = document.querySelector({selector}); if (elem) {{ elem.dispatchEvent(new Event("focus")); elem.value = {value}; elem.dispatchEvent(new Event("change", {{bubbles: true}})); elem.dispatchEvent(new Event("input", {{bubbles: true}})); elem.dispatchEvent(new Event("blur")); }}"""
+                    f"""var elem = document.querySelector({selector}); if (elem) {{ if (elem.getClientRects().length) {{ visible.push({selector}); }} elem.dispatchEvent(new Event("focus")); elem.value = {value}; elem.dispatchEvent(new Event("change", {{bubbles: true}})); elem.dispatchEvent(new Event("input", {{bubbles: true}})); elem.dispatchEvent(new Event("blur")); }}"""
                 )
             else:
                 logger.warning(
@@ -505,6 +528,7 @@ def get_selectors(rules, credentials):
                 )
         elif rule.action == "click":
             statements.append(
-                f"""var elem = document.querySelector({selector}); if (elem) {{ elem.dispatchEvent(new Event("focus")); elem.click(); }}"""
+                f"""var elem = document.querySelector({selector}); if (elem) {{ clicks.push(elem); }}"""
             )
+    statements.append("clickOne();")
     return "\n".join(statements)
