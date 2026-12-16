@@ -42,8 +42,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Microsoft Authenticator with `--browser chrome`: the number to enter is
   now shown in the terminal, which matters if the browser has no window.
   Tested with a copy of the page only. (Idea: @salty-flower)
-- Options before the subcommand, as in `--no-totp connect work`, no longer
-  send `connect work` to `openconnect`. (Found by @sdragnev)
+- Options before `connect`, as in `--no-totp connect work`, no longer send
+  `connect work` to `openconnect`. Before another subcommand they now give
+  an error. (Found by @sdragnev)
 - The hidden Qt window no longer uses the GPU, which filled the log with
   errors on Windows. (Chase Sterling, @gazpachoking)
 

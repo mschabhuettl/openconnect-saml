@@ -204,6 +204,9 @@ class Authenticator:
             logger.info("Selecting VPN group", group=choice)
             self.auth_group = choice
             response = self._start_authentication(no_cert=no_cert)
+            if isinstance(response, CertRequestResponse) and not no_cert:
+                no_cert = True
+                response = self._start_authentication(no_cert=True)
         return response
 
     def _start_authentication(self, no_cert=False):
