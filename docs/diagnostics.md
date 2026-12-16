@@ -1,141 +1,71 @@
-# Diagnostics & troubleshooting
-
-## `doctor` command
+# Diagnostics
 
 ```bash
-openconnect-saml doctor                          # local checks only
-openconnect-saml doctor --server vpn.example.com # also probe DNS / TCP / HTTPS
-openconnect-saml doctor --json                   # machine-readable
-openconnect-saml doctor --server vpn --json      # combine
+openconnect-saml doctor
+openconnect-saml doctor --server vpn.example.com
+openconnect-saml doctor --json
 ```
 
-The JSON variant emits one object with `server`, `summary`
-(per-status counts), and a `checks` list of ``{name, status, message,
-hint, details}`` records, suitable for monitoring scripts and CI
-gates.
+`doctor` checks Python and its packages, `openconnect`, `sudo` or `doas`,
+the tunnel device, browsers, the keyring, the config file, running sessions
+and the kill-switch. With `--server` it also checks whether the gateway can
+be reached. It exits with 0 if all is well, 1 if a check failed and 2 if
+there are only warnings.
 
-Exit codes:
-
-- `0` — every check passed
-- `1` — at least one check failed
-- `2` — at least one check warned (non-fatal)
-
-### Checks performed
-
-| # | Check | Why |
-|---|---|---|
-| 1 | Platform | sanity context for the rest of the report |
-| 2 | Python ≥ 3.10 | minimum supported runtime |
-| 3 | `openconnect` binary | required to bring up the tunnel |
-| 4 | sudo / doas | needed to configure the tunnel device |
-| 5 | `/dev/net/tun` (Linux) | required device for the VPN tunnel |
-| 6 | Core Python deps | `attrs`, `keyring`, `lxml`, `requests`, `structlog`, `toml` |
-| 7 | Optional Python deps | `[gui]`, `[chrome]`, `[fido2]`, `[tui]` extras |
-| 8 | Keyring backend | secure storage for passwords / TOTP secrets |
-| 9 | Config dir + permissions | `0600` mode on `config.toml` |
-| 10 | Environment hygiene | warns if `BW_SESSION` / `OP_SESSION_*` / similar are set |
-| 11 | DNS resolution (`--server`) | catches typos / split-DNS issues |
-| 12 | TCP reachability (`--server`) | firewall / routing |
-| 13 | SAML endpoint probe (`--server`) | HTTPS GET to the gateway, expects 200/302/303/307 or AnyConnect headers |
-| 14 | Kill-switch state (Linux) | warns if a leftover chain is blocking traffic |
-
-The HTTPS probe is new in v0.8.4. It catches misconfigured URLs (404 to
-the wrong path), TLS errors, and corporate proxies that intercept the
-gateway.
+`--log-level DEBUG` shows what happens during a connection.
 
 ## Common problems
 
-### "AuthenticationError: SAML auth-request is missing sso-v2-login"
+**"Required attributes not found in response"**
+: The server offers no SAML login at this address. Often the group is
+  missing: try `https://vpn.example.com/group`, or `--usergroup` and
+  `--authgroup`.
 
-The server doesn't speak SAML on this URL. Run
-`openconnect-saml doctor --server <url>` — the SAML endpoint check
-should flag what's wrong. Try alternate paths like
-`https://vpn.example.com/group_name`.
+**Security key does not blink**
+: Use `--browser chrome`. See
+  [Security keys](authentication.md#security-keys-fido2).
 
-### Hardware token doesn't blink with `--browser qt`
+**"SSLV3_ALERT_HANDSHAKE_FAILURE"**
+: See [Old gateways](networking.md#old-gateways-ssl-legacy).
 
-Requires QtWebEngine ≥ 6.7. Earlier versions silently drop WebAuthn
-challenges. Either upgrade or fall back to `--browser chrome`.
+**"CERTIFICATE_VERIFY_FAILED"**
+: See [Own certificates](networking.md#own-certificates-no-cert-check).
 
-### "Cannot retrieve saved password from keyring"
+**"Cookie was rejected by server" after a successful login**
+: Try [`--strap`](authentication.md#session-key-binding-strap).
 
-No keyring backend is available. On Linux: install `gnome-keyring` or
-`kwallet` (and a session bus). On servers / CI: pass credentials via
-flags, or use a TOTP provider that doesn't depend on the keyring
-(`2fauth`, `1password`, `pass`).
+**The password is asked for every time**
+: No keyring is available, which is normal on servers and in containers. On
+  a desktop install GNOME Keyring or KWallet.
 
-### "openconnect: Failed to bind local tun device"
+**"Failed to bind local tun device"**
+: `/dev/net/tun` is missing. Run `sudo modprobe tun`. Containers need
+  `--cap-add=NET_ADMIN --device=/dev/net/tun`.
 
-`/dev/net/tun` missing or unreadable. In containers:
+**No network after a crash**
+: Run `sudo openconnect-saml killswitch disable`.
 
-```bash
-docker run --cap-add=NET_ADMIN --device=/dev/net/tun ...
-```
-
-On bare metal: `sudo modprobe tun`.
-
-### Reconnect loop never recovers
-
-Ctrl-C the loop, run `openconnect-saml history show -n 20` to see what
-events fired, and `--log-level DEBUG` for verbose output. If
-`--browser chrome` works but `--browser qt` doesn't, file an issue with
-both transcripts.
-
-### Kill-switch chain stuck after crash
-
-```bash
-sudo iptables  -F  OPENCONNECT_SAML_KILLSWITCH
-sudo iptables  -X  OPENCONNECT_SAML_KILLSWITCH
-sudo ip6tables -F  OPENCONNECT_SAML_KILLSWITCH
-sudo ip6tables -X  OPENCONNECT_SAML_KILLSWITCH
-```
-
-Or run `sudo openconnect-saml killswitch disable`, which is idempotent.
-
-### Setup wizard runs but profile isn't recognized
-
-`config validate` will tell you why — most often a missing required
-field on a profile or a referenced provider section that doesn't
-exist.
-
-## Exit codes (reference)
+## Exit codes
 
 | Code | Meaning |
-|-----:|---|
-|   0  | Success |
-|   1  | Generic failure |
-|   2  | Platform not supported / browser terminated |
-|   3  | Authentication response missing expected fields |
-|   4  | HTTP error during authentication |
-|  17  | No AnyConnect profile found |
-|  18  | No AnyConnect profile selected |
-|  19  | Invalid arguments |
-|  20  | No superuser tool / not running as Administrator |
-|  21  | 2FAuth TOTP config missing |
-|  22  | Bitwarden TOTP config missing |
-|  23  | 1Password TOTP config missing |
-|  24  | pass TOTP config missing |
-|  130 | Interrupted (Ctrl-C) |
+|---:|---|
+| 0 | Success |
+| 1 | Error |
+| 2 | Wrong arguments, or the browser window was closed |
+| 3 | The gateway's answer contains no SAML login |
+| 4 | Request during the login failed |
+| 17, 18 | No AnyConnect profile found, or none chosen |
+| 19 | No server given |
+| 20 | `openconnect`, `sudo` or `doas` is missing, or wrong `--route` |
+| 21 | 2FAuth is not configured, or `--strap` without `cryptography` |
+| 22, 23, 24, 25 | Bitwarden, 1Password, pass or KeePassXC is not configured |
+| 130 | Stopped with Ctrl-C |
 
-## Version check
+Once the tunnel has started, the exit code of `openconnect` is returned.
 
-```bash
-openconnect-saml --version           # just print the installed version
-openconnect-saml --version --check   # also fetch the latest from PyPI
-```
+## Report a problem
 
-The `--check` form makes a single HTTPS request to PyPI's JSON
-endpoint with a 3-second timeout. Failure is silent — offline use
-still gets the local version printed. When a newer release is
-available it prints an upgrade hint.
-
-## Reporting bugs
-
-Please include:
-
-1. Output of `openconnect-saml doctor --server <vpn-url>`.
-2. The CLI command you ran, with `--log-level DEBUG`.
-3. Last 30 lines of `history show -n 30`.
-4. Anonymised version of your `config show` (it auto-redacts secrets).
-
-Issue tracker: <https://github.com/mschabhuettl/openconnect-saml/issues>
+Open an [issue](https://github.com/mschabhuettl/openconnect-saml/issues)
+with the command, its output with `--log-level DEBUG` and the output of
+`doctor`. Look through it first and remove what should not be public.
+`openconnect-saml --version --check` shows whether there is a newer version.
