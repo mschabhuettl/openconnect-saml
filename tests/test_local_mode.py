@@ -283,7 +283,11 @@ os.wait()
 def test_helper_does_not_signal_a_stranger(tmp_path):
     helper = Path(local_mode.__file__).with_name("local_helper.py")
     command = [sys.executable, "-c", STRANGER, ENDED_OPENCONNECT, str(helper)]
-    result = subprocess.run([*command, str(tmp_path / "gone")], capture_output=True, text=True)
+    # Without coverage in the children, whose messages would end up in stderr.
+    env = {key: value for key, value in os.environ.items() if not key.startswith("COVERAGE")}
+    result = subprocess.run(
+        [*command, str(tmp_path / "gone")], capture_output=True, text=True, env=env
+    )
     assert (result.returncode, result.stderr) == (0, "")
 
 
