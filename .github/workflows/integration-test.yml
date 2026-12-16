@@ -105,3 +105,15 @@ jobs:
         run: |
           openconnect-saml --help
           python -c "from openconnect_saml import __version__; print(f'PyPI version: {__version__}')"
+
+  local-mode:
+    name: Local mode with a test gateway
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the test gateway
+        run: docker build -t local-gateway tests/local_gateway
+
+      - name: Run the tests
+        run: docker run --rm --privileged -v "$PWD:/src:ro" local-gateway
