@@ -72,7 +72,8 @@ openconnect-saml status --json
 
 If no VPN is up, the JSON output is `{"connected": false}`. Otherwise it
 contains `server`, `profile`, `user`, `interface`, `ip`, `uptime`, `tx` and
-`rx` (bytes), `reconnects` and `pid`.
+`rx` (bytes), `reconnects` and `pid`. In [local mode](local-mode.md) there are also
+`mode`, `socks` and `forwards`.
 
 ## Graphical and terminal interface
 

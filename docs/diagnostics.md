@@ -56,9 +56,10 @@ there are only warnings.
 | 4 | Request during the login failed |
 | 17, 18 | No AnyConnect profile found, or none chosen |
 | 19 | No server given |
-| 20 | `openconnect`, `sudo` or `doas` is missing, or wrong `--route` |
+| 20 | `openconnect`, `ocproxy`, `sudo` or `doas` is missing, or wrong `--route` |
 | 21 | 2FAuth is not configured, or `--strap` without `cryptography` |
 | 22, 23, 24, 25 | Bitwarden, 1Password, pass or KeePassXC is not configured |
+| 26 | A port for `--socks` or `--forward` cannot be opened |
 | 130 | Stopped with Ctrl-C |
 
 Once the tunnel has started, the exit code of `openconnect` is returned.

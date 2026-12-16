@@ -51,6 +51,8 @@ openconnect-saml --server vpn.example.com --user user@example.com --headless
 - Automatic reconnect, background sessions, systemd units, status and
   connection history.
 - Split tunnelling and a kill-switch.
+- VPN for single programs through a SOCKS proxy or forwarded ports, without
+  root.
 
 ## Documentation
 
