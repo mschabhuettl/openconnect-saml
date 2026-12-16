@@ -304,7 +304,7 @@ def _check_optional_deps() -> list[CheckResult]:
             ["PyQt6", "PyQt6.QtWebEngineCore"],
             (
                 "pip install 'openconnect-saml[gui]'\n"
-                "Note: FIDO2/hardware tokens require a system Chromium - use --browser chrome instead."
+                "Note: security keys (FIDO2) need --browser chrome."
             ),
         ),
         (
@@ -314,16 +314,6 @@ def _check_optional_deps() -> list[CheckResult]:
                 "pip install 'openconnect-saml[chrome]' && playwright install chromium\n"
                 "Or, if you already have Chrome/Chromium installed, skip the download:\n"
                 "  --browser chrome --chrome-executable /path/to/chrome"
-            ),
-        ),
-        (
-            "FIDO2/YubiKey",
-            ["fido2"],
-            (
-                "pip install 'openconnect-saml[fido2]'\n"
-                "Linux also needs libfido2: sudo apt install libfido2-1  (Debian/Ubuntu)\n"
-                "                          sudo pacman -S libfido2       (Arch)\n"
-                "                          sudo dnf install libfido2     (Fedora)"
             ),
         ),
         ("Status TUI (rich)", ["rich"], "pip install 'openconnect-saml[tui]'"),
@@ -341,57 +331,7 @@ def _check_optional_deps() -> list[CheckResult]:
             results.append(CheckResult(label, STATUS_OK, ", ".join(found)))
         else:
             results.append(CheckResult(label, STATUS_SKIP, "not installed", hint=hint))
-
-    # Separately check for the libfido2 system library (ctypes-based probe)
-    results.append(_check_libfido2())
     return results
-
-
-def _check_libfido2() -> CheckResult:
-    """Check whether libfido2 is loadable (needed for the fido2 Python package)."""
-    # Only meaningful when fido2 Python package is present.
-    try:
-        importlib.import_module("fido2")
-    except ImportError:
-        return CheckResult(
-            "libfido2 (system)",
-            STATUS_SKIP,
-            "fido2 Python package not installed",
-        )
-    # The fido2 package uses ctypes to load libfido2. Try to import the
-    # internal binding to verify the native library is available.
-    import contextlib
-
-    with contextlib.suppress(ImportError):
-        importlib.import_module("fido2._pyu2f.hid")
-    try:
-        import ctypes
-        import ctypes.util
-
-        lib_name = ctypes.util.find_library("fido2")
-        if lib_name:
-            return CheckResult("libfido2 (system)", STATUS_OK, lib_name)
-        # find_library failed - try loading by guessed names
-        for candidate in ("libfido2.so.1", "libfido2.so", "fido2"):
-            try:
-                ctypes.CDLL(candidate)
-                return CheckResult("libfido2 (system)", STATUS_OK, candidate)
-            except OSError:
-                pass
-        return CheckResult(
-            "libfido2 (system)",
-            STATUS_WARN,
-            "shared library not found",
-            hint=(
-                "Install the system library for FIDO2 hardware token support:\n"
-                "  Debian/Ubuntu: sudo apt install libfido2-1\n"
-                "  Arch:          sudo pacman -S libfido2\n"
-                "  Fedora:        sudo dnf install libfido2\n"
-                "  macOS:         brew install libfido2"
-            ),
-        )
-    except Exception:  # noqa: BLE001
-        return CheckResult("libfido2 (system)", STATUS_SKIP, "cannot probe")
 
 
 def _check_keyring_backend() -> CheckResult:

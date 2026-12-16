@@ -576,8 +576,5 @@ class DisplayMode(enum.Enum):
     SHOWN = 1
 
 
-# Supported auto-fill action types (including FIDO2)
-AUTOFILL_ACTIONS = ("click", "stop", "fido2")
-
 # Supported TOTP source names (used for CLI validation and setup wizard)
 TOTP_SOURCES = ("local", "2fauth", "bitwarden", "1password", "pass")
