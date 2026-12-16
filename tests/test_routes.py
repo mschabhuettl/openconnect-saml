@@ -231,10 +231,10 @@ class TestRunOpenconnectRoutes:
         return_value="/usr/share/vpnc-scripts/vpnc-script",
     )
     @patch("openconnect_saml.app.shutil.which", return_value="/usr/bin/sudo")
-    @patch("openconnect_saml.app.subprocess.run")
-    def test_routes_reach_openconnect_through_script(self, mock_run, mock_which, mock_locate):
+    @patch("openconnect_saml.app.subprocess.Popen")
+    def test_routes_reach_openconnect_through_script(self, mock_popen, mock_which, mock_locate):
         """openconnect has no --route / --no-route options (#59)."""
-        mock_run.return_value = MagicMock(returncode=0)
+        mock_popen.return_value.wait.return_value = 0
 
         run_openconnect(
             _auth_info(),
@@ -246,7 +246,7 @@ class TestRunOpenconnectRoutes:
             no_routes=["192.168.0.0/16"],
         )
 
-        cmd = mock_run.call_args[0][0]
+        cmd = mock_popen.call_args[0][0]
         assert "--route" not in cmd
         assert "--no-route" not in cmd
         script = cmd[cmd.index("--script") + 1]
@@ -256,20 +256,20 @@ class TestRunOpenconnectRoutes:
         assert script.endswith(" /usr/share/vpnc-scripts/vpnc-script")
 
     @patch("openconnect_saml.app.shutil.which", return_value="/usr/bin/sudo")
-    @patch("openconnect_saml.app.subprocess.run")
-    def test_invalid_route_does_not_start_openconnect(self, mock_run, mock_which):
+    @patch("openconnect_saml.app.subprocess.Popen")
+    def test_invalid_route_does_not_start_openconnect(self, mock_popen, mock_which):
         rc = run_openconnect(_auth_info(), _host(), None, "4.7.00136", [], routes=["10.0.0.0/99"])
         assert rc == 20
-        mock_run.assert_not_called()
+        mock_popen.assert_not_called()
 
     @patch("openconnect_saml.app.shutil.which", return_value="/usr/bin/sudo")
-    @patch("openconnect_saml.app.subprocess.run")
-    def test_no_routes_omitted(self, mock_run, mock_which):
-        mock_run.return_value = MagicMock(returncode=0)
+    @patch("openconnect_saml.app.subprocess.Popen")
+    def test_no_routes_omitted(self, mock_popen, mock_which):
+        mock_popen.return_value.wait.return_value = 0
 
         run_openconnect(_auth_info(), _host(), None, "4.7.00136", [])
 
-        cmd = mock_run.call_args[0][0]
+        cmd = mock_popen.call_args[0][0]
         assert "--route" not in cmd
         assert "--no-route" not in cmd
         assert "--script" not in cmd

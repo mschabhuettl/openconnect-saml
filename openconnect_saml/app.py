@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import getpass
 import importlib.util
 import ipaddress
@@ -1352,18 +1353,19 @@ def run_openconnect(
                 except Exception as exc:
                     logger.warning("on_pid callback raised", error=str(exc))
             handle_connect(on_connect)
-            return proc.wait()
+            return _wait_for_openconnect(proc)
 
-        if on_pid:
-            proc = subprocess.Popen(command_line, stdin=subprocess.PIPE)  # nosec
+        proc = subprocess.Popen(command_line, stdin=subprocess.PIPE)  # nosec
+        # It has ended already. Windows reports that as EINVAL.
+        with contextlib.suppress(OSError):
             proc.stdin.write(session_token)
             proc.stdin.close()
+        if on_pid:
             try:
                 on_pid(proc.pid)
             except Exception as exc:
                 logger.warning("on_pid callback raised", error=str(exc))
-            return proc.wait()
-        return subprocess.run(command_line, input=session_token).returncode  # nosec
+        return _wait_for_openconnect(proc)
     except FileNotFoundError:
         logger.error(
             "Could not execute the VPN client - binary not found. Install "
@@ -1372,6 +1374,20 @@ def run_openconnect(
             command=command_line[0] if command_line else "openconnect",
         )
         return 20
+
+
+def _wait_for_openconnect(proc):
+    """Return its exit code. After Ctrl-C, let it restore routes and DNS first."""
+    try:
+        return proc.wait()
+    except KeyboardInterrupt:
+        # It got the Ctrl-C from the terminal as well. A second one stops the wait.
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(OSError):
+                proc.terminate()
+        raise
 
 
 def _hook_name(command):

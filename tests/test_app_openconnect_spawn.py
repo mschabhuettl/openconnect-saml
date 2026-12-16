@@ -8,6 +8,8 @@ in handle_connect / handle_disconnect / handle_error.
 
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 
 def _auth_and_host():
     auth_info = MagicMock()
@@ -20,8 +22,8 @@ def _auth_and_host():
 
 class TestRunOpenconnectMissingBinary:
     @patch("openconnect_saml.app.shutil.which", return_value="/usr/bin/sudo")
-    @patch("openconnect_saml.app.subprocess.run", side_effect=FileNotFoundError("openconnect"))
-    def test_plain_path_returns_20_when_binary_missing(self, mock_run, mock_which):
+    @patch("openconnect_saml.app.subprocess.Popen", side_effect=FileNotFoundError("openconnect"))
+    def test_plain_path_returns_20_when_binary_missing(self, mock_popen, mock_which):
         from openconnect_saml.app import run_openconnect
 
         auth_info, host = _auth_and_host()
@@ -39,12 +41,23 @@ class TestRunOpenconnectMissingBinary:
         assert rc == 20
 
     @patch("openconnect_saml.app.shutil.which", return_value="/usr/bin/sudo")
-    @patch("openconnect_saml.app.subprocess.run")
-    def test_does_not_interfere_with_normal_run(self, mock_run, mock_which):
+    @patch("openconnect_saml.app.subprocess.Popen")
+    def test_does_not_interfere_with_normal_run(self, mock_popen, mock_which):
         """A present binary (mocked subprocess) still returns its real code."""
         from openconnect_saml.app import run_openconnect
 
-        mock_run.return_value = MagicMock(returncode=0)
+        mock_popen.return_value.wait.return_value = 0
         auth_info, host = _auth_and_host()
         rc = run_openconnect(auth_info, host, None, "4.7.00136", [])
         assert rc == 0
+
+    @pytest.mark.parametrize("error", [BrokenPipeError(), OSError(22, "Invalid argument")])
+    @patch("openconnect_saml.app.shutil.which", return_value="/usr/bin/sudo")
+    @patch("openconnect_saml.app.subprocess.Popen")
+    def test_exit_code_is_returned_if_openconnect_ends_at_once(self, mock_popen, mock_which, error):
+        from openconnect_saml.app import run_openconnect
+
+        mock_popen.return_value.stdin.write.side_effect = error
+        mock_popen.return_value.wait.return_value = 1
+        auth_info, host = _auth_and_host()
+        assert run_openconnect(auth_info, host, None, "4.7.00136", []) == 1
