@@ -5,109 +5,61 @@
 ```bash
 git clone https://github.com/mschabhuettl/openconnect-saml
 cd openconnect-saml
-
-# Install uv (https://docs.astral.sh/uv) — the project standardises on it
-curl -LsSf https://astral.sh/uv/install.sh | sh
-
-# Sync dependencies (runtime + dev)
-make dev          # = uv sync --dev
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
 ```
 
-To work on browser / hardware-token / TUI features, also install the
-relevant extras:
+Add the extras you work on, for example `".[dev,gui,chrome]"`. With
+[uv](https://docs.astral.sh/uv/), `uv sync --extra dev` does the same.
+
+## Tests and style
 
 ```bash
-uv sync --extra dev --extra fido2 --extra tui --extra chrome
-playwright install chromium      # one-time, for the chrome backend
+pytest
+ruff check .
+ruff format --check .
 ```
 
-## Make targets
+`make test`, `make lint` and `make format` run the same through uv. The
+tests need no VPN gateway: those in `tests/integration` run the program
+against a small fake gateway.
 
-| Target | What it runs |
+CI runs them on Linux with Python 3.10 to 3.15 and on Windows with 3.12.
+Coverage must stay at 73 % or more.
+
+`pre-commit install` runs ruff and a few file checks on every commit.
+
+### Windows
+
+- Import `termios`, `tty`, `fcntl`, `pwd`, `grp` and `pty` only where they
+  are used; they do not exist on Windows.
+- Commands such as `pgrep`, `ip`, `iptables` and `pfctl` and paths such as
+  `/proc` are missing. Handle `FileNotFoundError` and `OSError`.
+- There is no `SIGKILL` or `SIGUSR1`. Use `SIGTERM`.
+- File modes are ignored. Skip tests that check them.
+
+## Layout
+
+| Path | Content |
 |---|---|
-| `make dev` | `uv sync --dev` |
-| `make test` | `uv run pytest -v` |
-| `make lint` | `uv run ruff check .` + `ruff format --check .` |
-| `make format` | `ruff check --fix . && ruff format .` |
-| `make clean` | Remove `dist/`, caches, `__pycache__` |
+| `cli.py` | Arguments and commands |
+| `app.py` | A connection from start to end: login, openconnect, reconnect, hooks |
+| `authenticator.py` | XML protocol between client and gateway |
+| `browser/`, `saml_authenticator.py` | Login in Qt or Chromium |
+| `headless.py` | Login without a browser |
+| `totp.py`, `totp_providers.py` | One-time codes |
+| `config.py`, `config_cmd.py`, `profiles.py`, `setup_wizard.py` | Configuration |
+| `sessions.py`, `service.py`, `history.py`, `tui.py` | Background sessions, systemd, history, status |
+| `killswitch.py` | iptables and pf rules |
+| `redact.py` | Keeps secrets out of messages and logs |
+| `gui.py`, `interactive_tui.py` | Graphical and terminal interface |
 
-## Running tests
+## Releases
 
-```bash
-make test                                      # full suite
-uv run pytest tests/test_profiles.py -v        # one file
-uv run pytest -k nmconnection                  # filter
-uv run pytest --cov=openconnect_saml           # with coverage
-```
+1. On a branch, set the version in `pyproject.toml` and
+   `openconnect_saml/version.py` and move the changelog entries under the
+   new version. Merge it through a pull request.
+2. Tag the merge commit with `vX.Y.Z` and push the tag.
 
-CI runs on Ubuntu (Python 3.10–3.13) and Windows (3.12). Coverage
-gate: ≥ 50 % (`pyproject.toml` → `[tool.coverage.report]`).
-
-## Project layout
-
-```
-openconnect_saml/
-├── cli.py                # argparse + dispatch
-├── app.py                # main run-loop, reconnect, kill-switch wiring
-├── authenticator.py      # SAML XML protocol with the VPN gateway
-├── saml_authenticator.py # SAML browser flow (Qt)
-├── browser/              # Qt + Playwright/Chromium browser backends
-│   ├── browser.py
-│   ├── chrome.py
-│   └── webengine_process.py
-├── headless.py           # Headless auto-form-fill auth
-├── fido2_auth.py         # FIDO2 USB-HID for headless mode
-├── totp_providers.py     # local / 2fauth / bitwarden / 1password / pass
-├── config.py             # TOML config + Credentials + keyring
-├── config_cmd.py         # `config` subcommand
-├── profiles.py           # `profiles` subcommand (incl. nmconnection export)
-├── setup_wizard.py       # `setup` interactive wizard
-├── service.py            # systemd unit management
-├── history.py            # JSONL audit log
-├── killswitch.py         # iptables rules
-├── doctor.py             # `doctor` subcommand
-├── tui.py                # `status` command (rich + plain)
-├── gui.py                # `gui` command (Tk launcher)
-├── notify.py             # Desktop notifications
-├── completion.py         # Shell completions
-└── xml_utils.py          # Shared XXE-safe XML parser
-
-tests/                    # pytest, mirrors the module layout
-.github/workflows/        # CI, integration-test, security, publish, AUR, release
-aur/                      # AUR PKGBUILD + .SRCINFO
-docs/                     # Reference documentation (this directory)
-```
-
-## Release flow
-
-1. Bump `version` in `pyproject.toml`.
-2. Update `CHANGELOG.md` with a new section.
-3. Commit on `release/vX.Y.Z`, fast-forward `main`.
-4. Push the tag (`git push origin vX.Y.Z`) — that triggers:
-   - `release.yml` → builds wheels + creates the GitHub Release
-   - `publish.yml` → uploads to PyPI
-   - `aur-publish.yml` → updates the AUR package
-
-The PyPI environment requires `id-token: write` (already configured for
-trusted publishing). The AUR job uses `webfactory/ssh-agent` with the
-`AUR_SSH_KEY` secret.
-
-## Coding conventions
-
-- Ruff handles formatting and linting (`pyproject.toml` →
-  `[tool.ruff]`). Line length 100, ignore `E501`.
-- Default to **no comments**. Add one only when the *why* is non-obvious.
-- Tests live next to the module they cover (`tests/test_<module>.py`).
-- New CLI flags should be tested in `tests/test_cli_args.py`.
-- Keep changes focused. A bug fix should not also rename three
-  variables; a refactor should not also add a feature.
-
-## Filing issues / PRs
-
-- Bugs: include `doctor --server <url>`, the failing command with
-  `--log-level DEBUG`, the relevant CHANGELOG version, and your OS.
-- PRs: keep them focused on one concern; add tests for new
-  behaviour; update the CHANGELOG under an `## [Unreleased]` heading.
-
-Issue tracker:
-<https://github.com/mschabhuettl/openconnect-saml/issues>
+The tag starts the test matrix again, then the GitHub release, the upload
+to PyPI and the update of the AUR package.

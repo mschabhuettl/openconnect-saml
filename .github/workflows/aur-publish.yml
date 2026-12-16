@@ -66,9 +66,8 @@ jobs:
           git config user.email "aur@mschabhuettl.dev"
           git config user.name "Matthias Schabhüttl"
 
-          # Regenerate PKGBUILD from scratch — keeps it in lockstep
-          # with .SRCINFO (was previously only sed-updated for
-          # pkgver/sha, which could drift from the .SRCINFO deps).
+          # The unquoted here-document expands the version. Do not use
+          # backticks in it: the shell would run them.
           cat > PKGBUILD <<EOF_PKGBUILD
           # Maintainer: Matthias Schabhüttl <aur@mschabhuettl.dev>
           pkgname=openconnect-saml
@@ -95,14 +94,14 @@ jobs:
             'python-toml'
           )
           optdepends=(
-            'python-rich: rich-formatted output for `openconnect-saml status` and the interactive TUI'
-            'python-playwright: required for --browser chrome backend (run `playwright install chromium` after install)'
-            'python-fido2: hardware-key (Yubikey/Nitrokey) auth in --browser headless mode'
-            'keepassxc: --totp-source keepassxc (provides keepassxc-cli)'
-            'bitwarden-cli: --totp-source bitwarden (AUR; provides the `bw` CLI)'
-            '1password-cli: --totp-source 1password (AUR; provides the `op` CLI)'
-            'pass: --totp-source pass (provides the `pass` CLI; pair with `pass-otp`)'
-            'pass-otp: --totp-source pass (TOTP extension for `pass`)'
+            'python-rich: interactive terminal interface and nicer status output'
+            'python-playwright: login in Chromium (--browser chrome)'
+            'python-cryptography: STRAP session binding (--strap) and encrypted profile exports'
+            'keepassxc: one-time codes from KeePassXC'
+            'bitwarden-cli: one-time codes from Bitwarden'
+            '1password-cli: one-time codes from 1Password'
+            'pass: one-time codes from pass (with pass-otp)'
+            'pass-otp: one-time codes from pass'
           )
           makedepends=('python-build' 'python-installer' 'python-hatchling')
           source=("openconnect-saml-\${pkgver}.tar.gz::https://github.com/mschabhuettl/openconnect-saml/archive/v\${pkgver}.tar.gz")
@@ -144,14 +143,14 @@ jobs:
             echo "	depends = python-requests"
             echo "	depends = python-structlog"
             echo "	depends = python-toml"
-            echo "	optdepends = python-rich: rich-formatted output for \`openconnect-saml status\` and the interactive TUI"
-            echo "	optdepends = python-playwright: required for --browser chrome backend (run \`playwright install chromium\` after install)"
-            echo "	optdepends = python-fido2: hardware-key (Yubikey/Nitrokey) auth in --browser headless mode"
-            echo "	optdepends = keepassxc: --totp-source keepassxc (provides keepassxc-cli)"
-            echo "	optdepends = bitwarden-cli: --totp-source bitwarden (AUR; provides the \`bw\` CLI)"
-            echo "	optdepends = 1password-cli: --totp-source 1password (AUR; provides the \`op\` CLI)"
-            echo "	optdepends = pass: --totp-source pass (provides the \`pass\` CLI; pair with \`pass-otp\`)"
-            echo "	optdepends = pass-otp: --totp-source pass (TOTP extension for \`pass\`)"
+            echo "	optdepends = python-rich: interactive terminal interface and nicer status output"
+            echo "	optdepends = python-playwright: login in Chromium (--browser chrome)"
+            echo "	optdepends = python-cryptography: STRAP session binding (--strap) and encrypted profile exports"
+            echo "	optdepends = keepassxc: one-time codes from KeePassXC"
+            echo "	optdepends = bitwarden-cli: one-time codes from Bitwarden"
+            echo "	optdepends = 1password-cli: one-time codes from 1Password"
+            echo "	optdepends = pass: one-time codes from pass (with pass-otp)"
+            echo "	optdepends = pass-otp: one-time codes from pass"
             echo "	makedepends = python-build"
             echo "	makedepends = python-installer"
             echo "	makedepends = python-hatchling"
