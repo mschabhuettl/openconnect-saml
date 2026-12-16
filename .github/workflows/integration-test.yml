@@ -121,6 +121,7 @@ jobs:
   local-mode-macos:
     name: Local mode on macOS
     runs-on: macos-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 

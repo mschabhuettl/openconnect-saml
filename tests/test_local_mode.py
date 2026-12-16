@@ -322,6 +322,9 @@ LISTENER = """
 import socket, sys
 sock = socket.create_server(("127.0.0.1", 0))
 print(sock.getsockname()[1], flush=True)
+conn, _ = sock.accept()
+sock.close()
+print("closed", flush=True)
 sys.stdin.read()
 """
 
@@ -332,36 +335,85 @@ def listener(*command):
     with subprocess.Popen(
         command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, cwd="/"
     ) as proc:
-        yield proc.pid, int(proc.stdout.readline() or 0)
+        yield proc, int(proc.stdout.readline() or 0)
         proc.stdin.close()
 
 
 @posix
 @pytest.mark.skipif(not shutil.which("lsof"), reason="needs lsof")
 def test_lsof_finds_only_the_port_of_the_process():
-    with listener() as (pid, port):
-        assert local_mode._lsof_finds(port, pid)
+    with listener() as (proc, port):
+        assert local_mode._lsof_finds(port, proc.pid)
         assert not local_mode._lsof_finds(port, os.getpid())
-        assert not local_mode._lsof_finds(port + 1, pid)
-    assert not local_mode._lsof_finds(port, pid)
+        assert not local_mode._lsof_finds(port + 1, proc.pid)
+        proc.kill()
+        proc.wait()
+        assert not local_mode._lsof_finds(port, proc.pid)
 
 
-@posix
-def test_port_of_another_user_is_not_ours():
+@pytest.fixture
+def nobody():
     python = ["sudo", "-n", "-u", "nobody", "/usr/bin/python3", "-I"]
-    if subprocess.run(
-        ["sh", "-c", f"{shlex.join(python)} -V"], capture_output=True, cwd="/"
-    ).returncode:
+    check = ["sh", "-c", f"{shlex.join(python)} -V"]
+    if os.name == "nt" or subprocess.run(check, capture_output=True, cwd="/").returncode:
         pytest.skip("needs sudo without a password")
-    with listener() as (pid, port):
-        assert local_mode._is_own_port(port, pid)
-    with listener(*python) as (pid, port):
-        assert port
-        assert not local_mode._is_own_port(port, pid)
+    return python
+
+
+linux = pytest.mark.skipif(sys.platform != "linux", reason="uses /proc")
+
+
+def owned(port, connection):
+    return local_mode._is_own_port(port, 0, connection.getsockname()[1])
+
+
+@linux
+def test_connection_to_a_program_of_this_user():
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        port = server.getsockname()[1]
+        with socket.create_connection(("127.0.0.1", port)) as client:
+            assert owned(port, client)  # not accepted yet
+            with server.accept()[0]:
+                assert owned(port, client)
+            assert not local_mode._is_own_port(port, 0, 1)
+
+
+@linux
+def test_connection_to_another_user(nobody):
+    with (
+        listener(*nobody) as (proc, port),
+        socket.create_connection(("127.0.0.1", port)) as client,
+    ):
+        assert proc.stdout.readline() == "closed\n"
+        assert not owned(port, client)
+        # The port goes to this user, the connection stays with the other one.
+        with socket.create_server(("127.0.0.1", port)):
+            assert not owned(port, client)
 
 
 @posix
-def test_failed_check_closes_the_connection(monkeypatch):
+def test_failed_check_forwards_nothing(ocproxy, monkeypatch):
+    if sys.platform == "linux":
+        monkeypatch.setattr(local_mode, "_is_own_port", lambda *_: False)
+    else:
+        monkeypatch.setattr(local_mode.shutil, "which", lambda *_, **__: "/does/not/exist")
+    local = LocalMode("auto", [])
+    local._start_relay()
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        server.settimeout(10)
+        local._vpn_up(([server.getsockname()[1]], os.getpid()))
+        with socket.create_connection(("127.0.0.1", local.socks), timeout=10) as client:
+            client.sendall(b"secret")
+            with server.accept()[0] as received, contextlib.suppress(ConnectionResetError):
+                received.settimeout(10)
+                assert received.recv(100) == b""
+            with contextlib.suppress(ConnectionResetError):
+                assert client.recv(1) == b""
+    local.close()
+
+
+@posix
+def test_missing_lsof_is_a_failed_check(monkeypatch):
     def missing(*args, **kwargs):
         raise FileNotFoundError("lsof")
 
@@ -394,7 +446,8 @@ def test_connection_reaches_the_real_ocproxy(monkeypatch):
                 client.sendall(b"\x05\x01\x00")  # SOCKS5 without a password
                 answers.append(client.recv(2))
         finally:
-            os.kill(os.getpid(), signal.SIGTERM)
+            # To the main thread, which may wait in a read.
+            signal.pthread_kill(threading.main_thread().ident, signal.SIGTERM)
 
     with pytest.raises(KeyboardInterrupt):
         local.run(
@@ -404,8 +457,14 @@ def test_connection_reaches_the_real_ocproxy(monkeypatch):
         )
     local.close()
     assert answers == [b"\x05\x00"]
-    processes = subprocess.run(["ps", "-ax", "-o", "args="], capture_output=True, text=True).stdout
-    assert local_mode.tempfile.tempdir not in processes
+    ps = ["ps", "-ax", "-o", "args="]
+    deadline = time.monotonic() + 10
+    while (
+        found := local_mode.tempfile.tempdir
+        in subprocess.run(ps, capture_output=True, text=True).stdout
+    ) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not found
     os.rmdir(local_mode.tempfile.tempdir)
 
 
@@ -414,7 +473,7 @@ def test_waiting_checks_are_skipped_when_the_vpn_ends(ocproxy, monkeypatch):
     release = threading.Event()
     checks = []
 
-    def slow(port, pid):
+    def slow(port, pid, client):
         checks.append(port)
         return release.wait(10)
 
