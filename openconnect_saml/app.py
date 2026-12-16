@@ -954,7 +954,10 @@ def _prompt_for_vpn_group(groups, selected, requested):
     out.flush()
     while True:
         try:
-            answer = input(f"Select group [1-{len(groups)}]: ").strip()
+            # Not as the prompt of input(), which would go to stdout.
+            out.write(f"Select group [1-{len(groups)}]: ")
+            out.flush()
+            answer = input().strip()
         except EOFError:
             return None
         if not answer and selected:

@@ -157,3 +157,37 @@ def test_selected_group_without_sso_raises_instead_of_looping():
     with pytest.raises(AuthGroupSelectionError, match="does not offer SAML"):
         _run(auth)
     assert auth.session.post.call_count == 2
+
+
+FORM_WITH_ADDRESS = GROUP_LIST_XML.replace(b"<form>", b'<form action="/login.html">')
+
+
+def test_form_with_an_address_still_selects_the_group():
+    auth = _make_auth("3 engineering", [FORM_WITH_ADDRESS, SSO_XML])
+    _run(auth)
+    calls = auth.session.post.call_args_list
+    assert [_sent_group(c) for c in calls] == ["3 engineering", "3 Engineering"]
+
+
+@pytest.mark.parametrize("group", ["", "1 Employees", "rcc"])
+def test_form_with_an_address_is_used_if_no_other_group_fits(group):
+    """As before: the login goes on at the address of the form."""
+    auth = _make_auth(group, [FORM_WITH_ADDRESS])
+    _run(auth)
+    assert auth.session.post.call_count == 1
+
+
+def test_prompt_does_not_write_to_stdout(monkeypatch, capsys):
+    from openconnect_saml import app
+
+    monkeypatch.setattr("sys.stdin", MagicMock(isatty=lambda: True, readline=lambda: "3\n"))
+    monkeypatch.setattr("builtins.input", lambda prompt="": print(prompt, end="") or "3")
+    assert app._prompt_for_vpn_group(GROUPS, "1 Employees", "rcc") == "3 Engineering"
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert "Select group" in err
+
+
+def test_groups_with_control_characters_are_ignored():
+    xml = GROUP_LIST_XML.replace(b"4 Q.A.", "4 \x9b2J".encode())
+    assert parse_response(_resp(xml)).groups == GROUPS[:3]
