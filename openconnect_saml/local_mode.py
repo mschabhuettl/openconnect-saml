@@ -137,18 +137,28 @@ def script_line(path):
     return "exec " + shlex.join([sys.executable, "-I", str(helper), path])
 
 
-def _is_own_port(port, pid):
-    """False unless ocproxy (process ``pid``) listens on 127.0.0.1:port.
+def _is_own_port(port, pid, client):
+    """False unless ocproxy (process ``pid``) has the connection client -> port.
 
     ocproxy holds its ports as long as it runs. If it has just ended, another
     program may have taken one of them.
     """
     if sys.platform != "linux":
         return _lsof_finds(port, pid)
-    address = f"0100007F:{port:04X}" if sys.byteorder == "little" else f"7F000001:{port:04X}"
+    localhost = "0100007F" if sys.byteorder == "little" else "7F000001"
+    own = listens = False
     with open("/proc/net/tcp") as table:
-        rows = [line.split() for line in table]
-    return any(row[1] == address and row[3] == "0A" and row[7] == str(os.getuid()) for row in rows)
+        for line in table:
+            _, here, there, state, *_, uid, _, inode = line.split()[:10]
+            if here != f"{localhost}:{port:04X}":
+                continue
+            mine = uid == str(os.getuid())
+            if state == "0A":  # listening
+                listens = mine
+            elif state == "01" and there == f"{localhost}:{client:04X}":  # connected
+                # Without an inode it still waits for the program that listens.
+                own = mine or inode == "0"
+    return own and listens
 
 
 def _lsof_finds(port, pid):
@@ -268,9 +278,11 @@ class LocalMode:
             remote_reader, remote = await asyncio.open_connection("127.0.0.1", ports[index])
             self._writers.add(remote)
 
+            client = remote.get_extra_info("sockname")[1]
+
             def check():
                 # Many checks can be waiting. Skip them once the VPN is down.
-                return self._internal is internal and _is_own_port(ports[index], pid)
+                return self._internal is internal and _is_own_port(ports[index], pid, client)
 
             if not await asyncio.to_thread(check) or self._internal is not internal:
                 return
