@@ -178,7 +178,7 @@ class TestCollectStatus:
         assert status["profile"] == "work"
 
 
-# ─── _format_rate ─────────────────────────────────────────────────────────────
+# _format_rate
 
 
 class TestFormatRate:
@@ -206,7 +206,7 @@ class TestFormatRate:
         assert "MB/s" in _format_rate(50_000_000)
 
 
-# ─── _augment_with_rate ───────────────────────────────────────────────────────
+# _augment_with_rate
 
 
 class TestAugmentWithRate:
@@ -245,7 +245,7 @@ class TestAugmentWithRate:
         assert "tx_rate" not in cur or cur.get("tx_rate") is None
 
 
-# ─── _find_vpn_process ────────────────────────────────────────────────────────
+# _find_vpn_process
 
 
 class TestFindVpnProcess:
@@ -295,7 +295,7 @@ class TestFindVpnProcess:
         assert _find_vpn_process() is None
 
 
-# ─── _get_traffic_stats ───────────────────────────────────────────────────────
+# _get_traffic_stats
 
 
 class TestGetTrafficStats:
@@ -310,7 +310,7 @@ class TestGetTrafficStats:
         assert (tx, rx) == (None, None)
 
 
-# ─── _print_status_json ───────────────────────────────────────────────────────
+# _print_status_json
 
 
 class TestPrintStatusJson:
@@ -347,7 +347,7 @@ class TestPrintStatusJson:
         assert data["tx"] == 1024
 
 
-# ─── _plain_output ────────────────────────────────────────────────────────────
+# _plain_output
 
 
 class TestPlainOutput:
@@ -368,7 +368,7 @@ class TestPlainOutput:
             assert _plain_output() is True
 
 
-# ─── _check_killswitch_active ─────────────────────────────────────────────────
+# _check_killswitch_active
 
 
 class TestCheckKillswitchActive:
@@ -392,7 +392,7 @@ class TestCheckKillswitchActive:
         assert _check_killswitch_active() is False
 
 
-# ─── _format_rate (large) ─────────────────────────────────────────────────────
+# _format_rate (large)
 
 
 class TestFormatRateGB:
@@ -402,7 +402,7 @@ class TestFormatRateGB:
         assert "GB/s" in _format_rate(2 * 1024**3)
 
 
-# ─── _get_reconnect_count ─────────────────────────────────────────────────────
+# _get_reconnect_count
 
 
 class TestGetReconnectCount:
@@ -415,7 +415,7 @@ class TestGetReconnectCount:
         assert _get_reconnect_count() == 0
 
 
-# ─── _get_process_start_time ──────────────────────────────────────────────────
+# _get_process_start_time
 
 
 class TestGetProcessStartTime:
@@ -433,7 +433,7 @@ class TestGetProcessStartTime:
             assert _get_process_start_time(1) is None
 
 
-# ─── _get_vpn_interface ───────────────────────────────────────────────────────
+# _get_vpn_interface
 
 
 class TestGetVpnInterface:
@@ -468,7 +468,7 @@ class TestGetVpnInterface:
             assert _get_vpn_interface() is None
 
 
-# ─── _get_interface_ip ────────────────────────────────────────────────────────
+# _get_interface_ip
 
 
 class TestGetInterfaceIP:
@@ -494,7 +494,7 @@ class TestGetInterfaceIP:
             assert _get_interface_ip("tun0") is None
 
 
-# ─── _augment_with_rate (interface change) ────────────────────────────────────
+# _augment_with_rate (interface change)
 
 
 class TestAugmentInterfaceMismatch:
@@ -508,7 +508,7 @@ class TestAugmentInterfaceMismatch:
         assert "tx_rate" not in cur
 
 
-# ─── _print_status_plain (rate + killswitch row) ──────────────────────────────
+# _print_status_plain (rate + killswitch row)
 
 
 class TestPlainOutputExtras:
@@ -532,7 +532,7 @@ class TestPlainOutputExtras:
         assert "Kill-switch" in out
 
 
-# ─── _print_status_rich ───────────────────────────────────────────────────────
+# _print_status_rich
 
 
 class TestPrintStatusRich:
@@ -567,7 +567,7 @@ class TestPrintStatusRich:
         assert "work" in out
 
 
-# ─── _collect_all_statuses ────────────────────────────────────────────────────
+# _collect_all_statuses
 
 
 class TestCollectAllStatuses:
@@ -594,7 +594,7 @@ class TestCollectAllStatuses:
         assert mock_collect.call_args_list[1].args[1] == "vpn.home"
 
 
-# ─── handle_status_command ────────────────────────────────────────────────────
+# handle_status_command
 
 
 class TestHandleStatusCommand:
