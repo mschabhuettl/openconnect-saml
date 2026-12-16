@@ -88,5 +88,7 @@ Each line is one object:
 If the output ends without `disconnected`, the program was killed, and the VPN
 has ended too. With `--detach` the command prints only the first line and exits
 when the VPN is up, or fails after 60 seconds (`--wait` sets another limit).
-After that `openconnect-saml status --json` shows the same values, and exits
-with 1 when the VPN has ended.
+After that `openconnect-saml sessions list --json` shows the running VPNs with
+their ports under `local`. A VPN that has ended is no longer in the list; one that
+is just reconnecting still is. Messages and the output of hooks go to standard
+error.

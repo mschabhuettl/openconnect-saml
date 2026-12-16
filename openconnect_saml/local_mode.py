@@ -37,9 +37,10 @@ EXIT_PORT = 26
 START_TIMEOUT = 60
 _LABEL = r"[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?"
 _HOST = re.compile(rf"{_LABEL}(?:\.{_LABEL})*")
-# openconnect accepts abbreviated long options and grouped short ones.
+# openconnect accepts abbreviated long options and grouped short ones. The first
+# group are its short options without a value.
 _OWN_OPTIONS = ("--script", "--script-tun", "--background", "--interface")
-_OWN_SHORT = re.compile(r"-[vq]*[sSbi]")
+_OWN_SHORT = re.compile(r"-[VhlvqdD]*[sSbi]")
 
 
 class LocalModeError(Exception):
@@ -136,6 +137,20 @@ def script_line(path):
     return "exec " + shlex.join([sys.executable, "-I", str(helper), path])
 
 
+def _is_own_port(port):
+    """False if a program of another user listens on 127.0.0.1:port.
+
+    ocproxy holds its ports as long as it runs. If it has just ended, another
+    program may have taken one of them.
+    """
+    if sys.platform != "linux":
+        return True
+    address = f"0100007F:{port:04X}" if sys.byteorder == "little" else f"7F000001:{port:04X}"
+    with open("/proc/net/tcp") as table:
+        rows = [line.split() for line in table]
+    return any(row[1] == address and row[3] == "0A" and row[7] == str(os.getuid()) for row in rows)
+
+
 class LocalMode:
     """The open ports, and the VPN behind them."""
 
@@ -154,6 +169,7 @@ class LocalMode:
             )
         self.server = ""
         self.as_json = as_json
+        self._stdout = None
         self._listeners = []
         self._ports = []
         try:
@@ -166,10 +182,25 @@ class LocalMode:
             raise
         self.socks = self._ports[0] if socks else None
         self._internal = None  # ports of ocproxy while the VPN is up
+        self._was_up = asyncio.Event()
         self._writers = set()
         self._loop = None
+        if as_json:
+            # Only report() writes to stdout. Everything else, also of openconnect
+            # and the hooks, goes to stderr.
+            sys.stdout.flush()
+            self._stdout = os.dup(1)
+            os.dup2(2, 1)
 
     def close(self):
+        if self._stdout is not None:
+            sys.stdout.flush()
+            os.dup2(self._stdout, 1)
+            os.close(self._stdout)
+            self._stdout = None
+        self._close_ports()
+
+    def _close_ports(self):
         for sockets in self._listeners:
             for sock in sockets:
                 sock.close()
@@ -188,7 +219,9 @@ class LocalMode:
     def report(self, state, **extra):
         """With --json: one line on stdout per change of the state."""
         if self.as_json:
-            print(json.dumps({"state": state, **extra}), flush=True)
+            # The VPN goes on if nobody reads this any more.
+            with contextlib.suppress(OSError):
+                os.write(self._stdout, json.dumps({"state": state, **extra}).encode() + b"\n")
 
     def _report_up(self, pid):
         self.report("connected", pid=pid, server=self.server, **self.describe())
@@ -211,13 +244,16 @@ class LocalMode:
 
     async def _relay(self, index, reader, writer):
         remote = None
-        self._writers.add(writer)
         try:
-            if self._internal is None:
+            # Opened during the login. After that, a lost VPN closes it at once.
+            await self._was_up.wait()
+            internal = self._internal
+            if internal is None:
                 return
-            remote_reader, remote = await asyncio.open_connection(
-                "127.0.0.1", self._internal[index]
-            )
+            self._writers.add(writer)
+            remote_reader, remote = await asyncio.open_connection("127.0.0.1", internal[index])
+            if self._internal is not internal or not _is_own_port(internal[index]):
+                return
             self._writers.add(remote)
             await asyncio.gather(_copy(reader, remote), _copy(remote_reader, writer))
         except OSError:
@@ -231,6 +267,7 @@ class LocalMode:
     def _vpn_up(self, internal):
         def change():
             self._internal = internal
+            self._was_up.set()
 
         self._loop.call_soon_threadsafe(change)
 
@@ -239,9 +276,12 @@ class LocalMode:
             self._internal = None
             for writer in list(self._writers):
                 writer.transport.abort()
+            done.set()
 
         if self._loop:
+            done = threading.Event()
             self._loop.call_soon_threadsafe(change)
+            done.wait(1)
 
     # The VPN
 
@@ -252,7 +292,9 @@ class LocalMode:
         """
         self._start_relay()
         previous = signal.signal(signal.SIGTERM, _interrupt)
-        directory = tempfile.mkdtemp(prefix="openconnect-saml-")
+        # The path of a unix socket can only have about 100 characters.
+        base = "/tmp" if len(os.fsencode(tempfile.gettempdir())) > 60 else None  # nosec
+        directory = tempfile.mkdtemp(prefix="openconnect-saml-", dir=base)
         proc = None
         try:
             path = os.path.join(directory, "helper")
@@ -262,8 +304,6 @@ class LocalMode:
                 proc = subprocess.Popen(  # nosec
                     [*command, "--script-tun", "--script", script_line(path)],
                     stdin=subprocess.PIPE,
-                    # stdout belongs to the caller who asked for --json.
-                    stdout=sys.stderr if self.as_json else None,
                 )
                 with contextlib.suppress(BrokenPipeError):
                     proc.stdin.write(token)
@@ -289,7 +329,6 @@ class LocalMode:
             "forwards": [(host, target) for _, host, target in self.targets],
         }
         lost = False
-        ocproxy = None
         with contextlib.suppress(OSError), channel.makefile("rb") as messages:
             channel.sendall(json.dumps(settings).encode() + b"\n")
             for line in messages:
@@ -298,7 +337,6 @@ class LocalMode:
                     logger.error(message["error"])
                     lost = True
                     continue
-                ocproxy = message["pid"]
                 socks = [message["socks"]] if self.socks else []
                 self._vpn_up([*socks, *message["forwards"]])
                 logger.info("VPN ready", **self.describe())
@@ -306,14 +344,13 @@ class LocalMode:
                 self._report_up(os.getpid())
         # The helper is gone: usually because openconnect ended.
         self._vpn_down()
+        with contextlib.suppress(OSError):
+            channel.shutdown(socket.SHUT_RDWR)  # now it may end ocproxy
         try:
             code = proc.wait(timeout=2)
         except subprocess.TimeoutExpired:
             logger.error("The helper of openconnect ended unexpectedly.")
             lost = True
-            if ocproxy and sys.platform != "linux":  # there the kernel ends it
-                with contextlib.suppress(OSError):
-                    os.kill(ocproxy, signal.SIGKILL)
             _end(proc)
             code = proc.returncode
         return 1 if lost else code
@@ -330,6 +367,8 @@ class LocalMode:
                 null = os.open(os.devnull, os.O_RDWR)
                 for fd in (0, 1, 2):
                     os.dup2(null, fd)
+                if self._stdout is not None:
+                    os.close(self._stdout)  # its reader waits for the end
                 self.as_json = False
 
                 def up():
@@ -342,7 +381,7 @@ class LocalMode:
             finally:
                 os._exit(code & 0xFF)
         os.close(notify)
-        self.close()
+        self._close_ports()
         up = False
         try:
             if select.select([result], [], [], wait_seconds or START_TIMEOUT)[0]:

@@ -9,6 +9,7 @@ import os
 import socket
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -96,6 +97,8 @@ def test_ipv6_targets_are_refused_by_name(value):
         ["-s", "x"],
         ["-sx"],
         ["-vs", "x"],
+        ["-lb"],
+        ["-db"],
         ["-S"],
         ["--script-tun"],
         ["-b"],
@@ -110,7 +113,9 @@ def test_conflicting_openconnect_options(args):
 
 
 def test_other_openconnect_options_pass():
-    check_openconnect_args(["--no-dtls", "-v", "--os=win", "--servercert", "x", "--no-proxy"])
+    check_openconnect_args(
+        ["--no-dtls", "-v", "--os=win", "--servercert", "x", "--no-proxy", "-ubob"]
+    )
 
 
 @posix
@@ -246,3 +251,42 @@ def test_status_shows_the_ports(capsys):
     tui._print_status_plain(status)
     out = capsys.readouterr().out
     assert "127.0.0.1:1080" in out and "127.0.0.1:81 -> host:80" in out
+
+
+# openconnect starts the helper and has ended before it runs.
+ENDED_OPENCONNECT = """
+import os, socket, subprocess, sys
+ours, vpn = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+late = "import os, sys, time; time.sleep(0.5); os.execv(sys.executable, sys.argv[1:])"
+env = {**os.environ, "VPNFD": str(vpn.fileno())}
+helper = [sys.executable, "-I", *sys.argv[1:]]
+subprocess.Popen([sys.executable, "-c", late, *helper], pass_fds=[vpn.fileno()], env=env)
+"""
+# The new parent of the helper, such as "systemd --user".
+STRANGER = """
+import ctypes, os, signal, subprocess, sys
+ctypes.CDLL(None).prctl(36, 1)  # PR_SET_CHILD_SUBREAPER
+signal.signal(signal.SIGTERM, lambda *_: sys.exit("got a signal"))
+subprocess.run([sys.executable, "-c", *sys.argv[1:]])
+os.wait()
+"""
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="uses a Linux subreaper")
+def test_helper_does_not_signal_a_stranger(tmp_path):
+    helper = Path(local_mode.__file__).with_name("local_helper.py")
+    command = [sys.executable, "-c", STRANGER, ENDED_OPENCONNECT, str(helper)]
+    result = subprocess.run([*command, str(tmp_path / "gone")], capture_output=True, text=True)
+    assert (result.returncode, result.stderr) == (0, "")
+
+
+@posix
+def test_json_states_are_alone_on_stdout(ocproxy, capfd):
+    local = LocalMode("auto", [], as_json=True)
+    subprocess.run(["echo", "from a hook"], check=True)
+    local.report("disconnected", exit_code=0)
+    local.close()
+    subprocess.run(["echo", "after"], check=True)
+    out, err = capfd.readouterr()
+    assert out == '{"state": "disconnected", "exit_code": 0}\nafter\n'
+    assert "from a hook" in err

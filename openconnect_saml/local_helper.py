@@ -39,6 +39,20 @@ def _die_with_parent(sig):
         ctypes.CDLL(None).prctl(1, sig)  # PR_SET_PDEATHSIG
 
 
+def _openconnect_pid():
+    """The process that created VPNFD, if it still is the parent, otherwise 0.
+
+    When openconnect has ended already, the parent is another program, which must
+    not get a signal.
+    """
+    parent = os.getppid()
+    if sys.platform != "linux":
+        return parent if parent != 1 else 0
+    with socket.socket(fileno=os.dup(int(os.environ["VPNFD"]))) as vpn:
+        creator = vpn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+    return parent if parent == int.from_bytes(creator[:4], sys.byteorder) else 0
+
+
 def _ocproxy_env(needs_names):
     env = dict(os.environ)
     if not env.get("INTERNAL_IP4_ADDRESS"):
@@ -170,6 +184,13 @@ def _serve(channel, parent, wakeup):
             if channel in readable or os.getppid() != parent:
                 return
     finally:
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, signal.SIG_IGN)
+        # local_mode must stop using the ports before they are free for others.
+        with contextlib.suppress(OSError):
+            channel.shutdown(socket.SHUT_WR)
+            channel.settimeout(1)
+            channel.recv(1)
         proc.kill()
         proc.wait()
 
@@ -179,7 +200,7 @@ def _stop(*_):
 
 
 def main(path):
-    parent = os.getppid()
+    parent = _openconnect_pid()
     wakeup, notify = socket.socketpair()
     notify.setblocking(False)
     signal.set_wakeup_fd(notify.fileno(), warn_on_full_buffer=False)
@@ -202,7 +223,7 @@ def main(path):
                 _serve(channel, parent, wakeup)
     finally:
         # openconnect does not notice by itself that its program is gone.
-        if os.getppid() == parent:
+        if parent and os.getppid() == parent:
             os.kill(parent, signal.SIGTERM)
 
 

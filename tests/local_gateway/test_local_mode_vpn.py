@@ -425,3 +425,106 @@ def test_own_script_still_works(client):
     assert wait_for(lambda: is_open(2600))
     assert through(2600) == b"inside:hello\n"
     proc.send_signal(signal.SIGINT)
+
+
+def test_connection_during_the_login_waits_for_the_vpn(client):
+    proc = client.start("--forward", f"2600:{INSIDE}:8000", LOGIN_SECONDS="3")
+    assert wait_for(lambda: is_open(2600))
+    with socket.create_connection(("127.0.0.1", 2600), timeout=30) as sock:
+        assert ask(sock) == b"inside:hello\n"
+    assert json.loads(proc.stdout.readline())["state"] == "connected"
+
+
+def test_output_of_hooks_is_not_mixed_with_the_states(client):
+    folder = client.home / "config" / "openconnect-saml"
+    folder.mkdir(parents=True)
+    (folder / "config.toml").write_text('on_connect = "echo from the hook"\n')
+    subprocess.run(["chown", "-R", USER.pw_name, client.home / "config"], check=True)
+    proc, _ = client.up("--socks", "auto")
+    assert wait_for(lambda: "from the hook" in client.log())
+    proc.send_signal(signal.SIGTERM)
+    rest = proc.stdout.read().splitlines()
+    assert [json.loads(line)["state"] for line in rest] == ["disconnected"]
+
+
+def test_vpn_survives_the_end_of_the_reader(client):
+    proc, state = client.up("--socks", "auto", "--reconnect")
+    proc.stdout.close()
+    os.kill(pids("openconnect")[0], signal.SIGKILL)
+    assert wait_for(lambda: not pids("openconnect"))
+    assert wait_for(lambda: pids("ocproxy"), 30)
+
+    def works():
+        with contextlib.suppress(OSError, AssertionError):
+            return socks(state["socks"], "web.corp.test", 8000)[0] == 0
+
+    assert wait_for(works, 20)
+
+
+def test_long_tmpdir(client):
+    folder = client.home / ("long" * 30)
+    folder.mkdir()
+    os.chown(folder, USER.pw_uid, USER.pw_gid)
+    client.up("--socks", "auto", TMPDIR=str(folder))
+
+
+THIEF = """
+import socket, sys, time
+port, end, got = int(sys.argv[1]), time.monotonic() + 2.5, 0
+while time.monotonic() < end:
+    with socket.socket() as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind(("127.0.0.1", port))
+        except OSError:
+            continue
+        sock.listen()
+        sock.settimeout(0.2)
+        while time.monotonic() < end:
+            try:
+                conn, _ = sock.accept()
+                conn.settimeout(0.2)
+                got += len(conn.recv(100))
+                conn.close()
+            except OSError:
+                pass
+print(got)
+"""
+
+
+@pytest.mark.parametrize("victim", ["openconnect", "ocproxy"])
+def test_other_user_receives_nothing_when_the_vpn_drops(client, victim):
+    """The thief waits for the internal port between this program and ocproxy."""
+    proc, _ = client.up("--forward", f"2800:{INSIDE}:8000", "--reconnect")
+    stop = threading.Event()
+
+    def connect():
+        while not stop.is_set():
+            with (
+                contextlib.suppress(OSError),
+                socket.create_connection(("127.0.0.1", 2800), timeout=1) as sock,
+            ):
+                sock.sendall(b"secret\n")
+
+    threads = [threading.Thread(target=connect) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    received = []
+    try:
+        for _ in range(int(os.environ.get("ROUNDS", "8"))):
+            command = Path(f"/proc/{pids('ocproxy')[0]}/cmdline").read_bytes().split(b"\0")
+            internal = command[command.index(b"-L") + 1].split(b":")[0].decode()
+            thief = subprocess.Popen(
+                ["python3", "-I", "-c", THIEF, internal], user=65534, group=65534,
+                stdout=subprocess.PIPE, text=True,
+            )  # fmt: skip
+            time.sleep(0.3)
+            os.kill(pids(victim)[0], signal.SIGKILL)
+            received.append(int(thief.communicate()[0]))
+            assert json.loads(proc.stdout.readline())["state"] == "reconnecting"
+            assert json.loads(proc.stdout.readline())["state"] == "connected"
+    finally:
+        stop.set()
+        for thread in threads:
+            thread.join()
+    assert received == [0] * len(received)
