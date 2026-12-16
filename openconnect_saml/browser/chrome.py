@@ -10,6 +10,7 @@ Install with: pip install openconnect-saml[chrome]
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from typing import TYPE_CHECKING
 
 import structlog
@@ -65,6 +66,9 @@ _MFA_CHALLENGE_SELECTORS = [
     "text=/check your.*app/i",
 ]
 
+# The number to enter in Microsoft Authenticator
+_MFA_NUMBER_SELECTOR = "#idRichContext_DisplaySign"
+
 
 class ChromeBrowser:
     """Playwright-based Chrome/Chromium browser for SAML authentication.
@@ -112,6 +116,7 @@ class ChromeBrowser:
         self._browser = None
         self._context = None
         self._page = None
+        self._mfa_number = None
         self.cookies: dict[str, str] = {}
         self.url: str | None = None
 
@@ -245,6 +250,11 @@ class ChromeBrowser:
         logger.info("Chrome: navigating to login URL", url=url_for_log(url))
         await self._page.goto(url, wait_until="domcontentloaded")
 
+        # Some gateways set the cookie to a placeholder on the login page already.
+        placeholder = None
+        if not self._is_back(self._page.url, url, final_url):
+            placeholder = await self._cookie(token_cookie_name)
+
         max_steps = 30
         clicked_selectors: set[str] = set()
         for step in range(max_steps):
@@ -260,7 +270,7 @@ class ChromeBrowser:
             if token_cookie_name:
                 cookies = await self._context.cookies()
                 for cookie in cookies:
-                    if cookie["name"] == token_cookie_name:
+                    if cookie["name"] == token_cookie_name and cookie["value"] != placeholder:
                         logger.info("Chrome: found SSO token cookie")
                         self.cookies = {c["name"]: c["value"] for c in cookies}
                         self.url = current_url
@@ -286,8 +296,6 @@ class ChromeBrowser:
                 # No navigation - click helper choices once, and only submit after filling data.
                 selectors = _CLICK_SELECTORS + (_SUBMIT_SELECTORS if filled_any else [])
                 await self._try_click_selectors(selectors, clicked_selectors)
-                import contextlib
-
                 with contextlib.suppress(Exception):
                     await self._page.wait_for_url(
                         lambda u: u != current_url,  # noqa: B023
@@ -299,6 +307,20 @@ class ChromeBrowser:
         self.cookies = {c["name"]: c["value"] for c in cookies}
         self.url = self._page.url
         return self.cookies
+
+    async def _cookie(self, name):
+        for cookie in await self._context.cookies() if name else []:
+            if cookie["name"] == name:
+                return cookie["value"]
+        return None
+
+    @staticmethod
+    def _is_back(current, login, final):
+        """True if the page is at the gateway again, after the login page."""
+        from urllib.parse import urlparse
+
+        current, login, final = urlparse(current), urlparse(login), urlparse(final or login)
+        return current.netloc == final.netloc and current.path != login.path
 
     async def _auto_fill(self, credentials: Credentials) -> bool:
         """Auto-fill form fields with credentials. Returns True if a field changed."""
@@ -351,6 +373,14 @@ class ChromeBrowser:
 
     async def _detect_mfa_challenge(self):
         """Log a clear hint when the page is waiting for push/number MFA (#17)."""
+        with contextlib.suppress(Exception):
+            element = self._page.locator(_MFA_NUMBER_SELECTOR).first
+            if await element.is_visible(timeout=200):
+                number = (await element.inner_text()).strip()
+                if number.isdecimal() and number != self._mfa_number:
+                    self._mfa_number = number
+                    logger.info(f"Enter {number} in the authenticator app")
+                return True
         for sel in _MFA_CHALLENGE_SELECTORS:
             try:
                 if await self._page.locator(sel).first.is_visible(timeout=200):
