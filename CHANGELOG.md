@@ -50,6 +50,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The code for using security keys without a browser is gone. No part of the
+  program ever called it. Security keys work with `--browser chrome`, as
+  before. The extra `fido2` is now empty, and `doctor` no longer tells you
+  to install it.
 - The declared licence is now `GPL-3.0-only` instead of `GPL-3.0-or-later`.
   The projects this one descends from, `openconnect-sso` and
   `openconnect-lite`, are `GPL-3.0-only`, so the earlier statement was

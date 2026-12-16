@@ -49,9 +49,8 @@ gui = [
 chrome = [
     "playwright",
 ]
-fido2 = [
-    "fido2>=1.0",
-]
+# Empty, so that existing install commands still work.
+fido2 = []
 tui = [
     "rich>=13.0",
 ]
