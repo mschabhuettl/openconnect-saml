@@ -330,7 +330,7 @@ sys.stdin.read()
 def listener(*command):
     command = [*(command or [sys.executable]), "-c", LISTENER]
     with subprocess.Popen(
-        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, cwd="/"
     ) as proc:
         yield proc.pid, int(proc.stdout.readline() or 0)
         proc.stdin.close()
@@ -348,8 +348,10 @@ def test_lsof_finds_only_the_port_of_the_process():
 
 @posix
 def test_port_of_another_user_is_not_ours():
-    python = ["sudo", "-n", "-u", "nobody", "/usr/bin/python3"]
-    if subprocess.run(["sh", "-c", f"{shlex.join(python)} -V"], capture_output=True).returncode:
+    python = ["sudo", "-n", "-u", "nobody", "/usr/bin/python3", "-I"]
+    if subprocess.run(
+        ["sh", "-c", f"{shlex.join(python)} -V"], capture_output=True, cwd="/"
+    ).returncode:
         pytest.skip("needs sudo without a password")
     with listener() as (pid, port):
         assert local_mode._is_own_port(port, pid)
@@ -387,10 +389,12 @@ def test_connection_reaches_the_real_ocproxy(monkeypatch):
     answers = []
 
     def use():
-        with socket.create_connection(("127.0.0.1", local.socks), timeout=20) as client:
-            client.sendall(b"\x05\x01\x00")  # SOCKS5 without a password
-            answers.append(client.recv(2))
-        os.kill(os.getpid(), signal.SIGTERM)
+        try:
+            with socket.create_connection(("127.0.0.1", local.socks), timeout=20) as client:
+                client.sendall(b"\x05\x01\x00")  # SOCKS5 without a password
+                answers.append(client.recv(2))
+        finally:
+            os.kill(os.getpid(), signal.SIGTERM)
 
     with pytest.raises(KeyboardInterrupt):
         local.run(
@@ -403,3 +407,34 @@ def test_connection_reaches_the_real_ocproxy(monkeypatch):
     processes = subprocess.run(["ps", "-ax", "-o", "args="], capture_output=True, text=True).stdout
     assert local_mode.tempfile.tempdir not in processes
     os.rmdir(local_mode.tempfile.tempdir)
+
+
+@posix
+def test_waiting_checks_are_skipped_when_the_vpn_ends(ocproxy, monkeypatch):
+    release = threading.Event()
+    checks = []
+
+    def slow(port, pid):
+        checks.append(port)
+        return release.wait(10)
+
+    monkeypatch.setattr(local_mode, "_is_own_port", slow)
+    local = LocalMode("auto", [])
+    local._start_relay()
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        local._vpn_up(([server.getsockname()[1]], os.getpid()))
+        clients = [socket.create_connection(("127.0.0.1", local.socks)) for _ in range(60)]
+        deadline = time.monotonic() + 10
+        while len(local._writers) < 120 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        started = len(checks)
+        assert started < 60  # the others wait for a free thread
+        local._vpn_down()
+        release.set()
+        while local._writers and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert not local._writers
+        assert len(checks) == started
+    for client in clients:
+        client.close()
+    local.close()

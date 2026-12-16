@@ -156,7 +156,7 @@ def _lsof_finds(port, pid):
     where = ["-a", "-p", str(pid), f"-iTCP@127.0.0.1:{port}", "-sTCP:LISTEN"]
     try:
         result = subprocess.run(  # nosec
-            [lsof, "-nP", "-t", *where], capture_output=True, text=True, timeout=10
+            [lsof, "-nP", "-t", *where], capture_output=True, text=True, timeout=3
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         logger.error("Cannot check the owner of a port, connection closed", error=str(exc))
@@ -267,8 +267,12 @@ class LocalMode:
             ports, pid = internal
             remote_reader, remote = await asyncio.open_connection("127.0.0.1", ports[index])
             self._writers.add(remote)
-            own = await asyncio.to_thread(_is_own_port, ports[index], pid)
-            if not own or self._internal is not internal:
+
+            def check():
+                # Many checks can be waiting. Skip them once the VPN is down.
+                return self._internal is internal and _is_own_port(ports[index], pid)
+
+            if not await asyncio.to_thread(check) or self._internal is not internal:
                 return
             await asyncio.gather(_copy(reader, remote), _copy(remote_reader, writer))
         except OSError:
