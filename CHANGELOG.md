@@ -13,7 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--forward PORT:HOST:PORT` a port to one server. Network interfaces,
   routes and DNS settings of the computer stay as they are. Needs
   `ocproxy`. `--json` reports the ports to other programs. See "VPN
-  without root" in the documentation.
+  without root" in the documentation. Tested on Linux with a test
+  gateway, not tested with a VPN on macOS and against no real company
+  gateway.
 - `--browser-display-mode hidden` now also works with `--browser chrome`.
   Chrome then needs no display, for example on a server or in a container
   (#67). Before, the option had no effect there. If the display is

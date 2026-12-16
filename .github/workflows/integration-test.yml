@@ -117,3 +117,21 @@ jobs:
 
       - name: Run the tests
         run: docker run --rm --privileged -v "$PWD:/src:ro" local-gateway
+
+  local-mode-macos:
+    name: Local mode on macOS
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install
+        run: |
+          brew install ocproxy
+          pip install ".[dev]"
+
+      - name: Run the tests
+        run: python -m pytest -v -rs tests/test_local_mode.py

@@ -11,7 +11,8 @@ openconnect-saml connect work --forward 8443:intranet.example.com:443
 
 It needs the program [ocproxy](https://github.com/cernekee/ocproxy) (package
 `ocproxy` in Debian, Ubuntu, Fedora, Homebrew and the AUR). It is tested on
-Linux. macOS should work but is untested, Windows does not work.
+Linux with a test gateway. On macOS the ports and `ocproxy` are tested, but not
+with a VPN. Windows does not work.
 
 ## Use one program through the VPN
 

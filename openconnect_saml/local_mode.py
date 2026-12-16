@@ -137,18 +137,31 @@ def script_line(path):
     return "exec " + shlex.join([sys.executable, "-I", str(helper), path])
 
 
-def _is_own_port(port):
-    """False if a program of another user listens on 127.0.0.1:port.
+def _is_own_port(port, pid):
+    """False unless ocproxy (process ``pid``) listens on 127.0.0.1:port.
 
     ocproxy holds its ports as long as it runs. If it has just ended, another
     program may have taken one of them.
     """
     if sys.platform != "linux":
-        return True
+        return _lsof_finds(port, pid)
     address = f"0100007F:{port:04X}" if sys.byteorder == "little" else f"7F000001:{port:04X}"
     with open("/proc/net/tcp") as table:
         rows = [line.split() for line in table]
     return any(row[1] == address and row[3] == "0A" and row[7] == str(os.getuid()) for row in rows)
+
+
+def _lsof_finds(port, pid):
+    lsof = shutil.which("lsof", path="/usr/sbin:/usr/bin:/sbin:/bin") or "lsof"
+    where = ["-a", "-p", str(pid), f"-iTCP@127.0.0.1:{port}", "-sTCP:LISTEN"]
+    try:
+        result = subprocess.run(  # nosec
+            [lsof, "-nP", "-t", *where], capture_output=True, text=True, timeout=3
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logger.error("Cannot check the owner of a port, connection closed", error=str(exc))
+        return False
+    return result.stdout.split() == [str(pid)]
 
 
 class LocalMode:
@@ -181,7 +194,7 @@ class LocalMode:
             self.close()
             raise
         self.socks = self._ports[0] if socks else None
-        self._internal = None  # ports of ocproxy while the VPN is up
+        self._internal = None  # (ports, pid) of ocproxy while the VPN is up
         self._started = asyncio.Event()  # the first attempt is over
         self._writers = set()
         self._loop = None
@@ -251,10 +264,16 @@ class LocalMode:
             internal = self._internal
             if internal is None:
                 return
-            remote_reader, remote = await asyncio.open_connection("127.0.0.1", internal[index])
-            if self._internal is not internal or not _is_own_port(internal[index]):
-                return
+            ports, pid = internal
+            remote_reader, remote = await asyncio.open_connection("127.0.0.1", ports[index])
             self._writers.add(remote)
+
+            def check():
+                # Many checks can be waiting. Skip them once the VPN is down.
+                return self._internal is internal and _is_own_port(ports[index], pid)
+
+            if not await asyncio.to_thread(check) or self._internal is not internal:
+                return
             await asyncio.gather(_copy(reader, remote), _copy(remote_reader, writer))
         except OSError:
             pass
@@ -339,7 +358,7 @@ class LocalMode:
                     lost = True
                     continue
                 socks = [message["socks"]] if self.socks else []
-                self._vpn_up([*socks, *message["forwards"]])
+                self._vpn_up(([*socks, *message["forwards"]], message["pid"]))
                 logger.info("VPN ready", **self.describe())
                 on_up()
                 self._report_up(os.getpid())
