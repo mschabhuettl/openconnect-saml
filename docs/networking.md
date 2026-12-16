@@ -13,8 +13,9 @@ openconnect-saml connect work --no-route 192.168.0.0/16
 In a profile the settings are called `routes` and `no_routes`.
 
 - `--route` replaces the list of networks sent by the gateway, and
-  `--no-route` its list of exceptions. IPv4 and IPv6 both work. If you list
-  networks of one kind only, the other kind does not use the VPN.
+  `--no-route` its list of exceptions. IPv4 and IPv6 both work. If you give
+  only IPv4 networks with `--route`, IPv6 does not use the VPN, and the
+  other way round.
 - `openconnect` sets routes with a script called `vpnc-script`, which must
   be installed (package `vpnc-scripts` or `vpnc-script`). To use another
   one, add `-- --script /path/to/script`.
