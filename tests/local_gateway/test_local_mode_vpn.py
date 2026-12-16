@@ -60,6 +60,11 @@ def is_open(port, host="127.0.0.1"):
     return True
 
 
+def is_closed(port):
+    """A killed process disappears from pids() just before the kernel closes its ports."""
+    return wait_for(lambda: not is_open(port), 2)
+
+
 def pin():
     pem = Path("/cert.pem").read_text()
     key = subprocess.run(
@@ -286,7 +291,7 @@ def test_detach_and_disconnect(client):
     assert json.loads(client.call("status", "--json").stdout)["pid"] == state["pid"]
     assert client.call("disconnect").returncode == 0
     assert wait_for(lambda: not leftovers()), leftovers()
-    assert not is_open(state["socks"])
+    assert is_closed(state["socks"])
 
 
 @pytest.mark.parametrize("detach", [False, True], ids=["foreground", "detached"])
@@ -304,7 +309,7 @@ def test_nothing_is_left_when_one_process_is_killed(client, victim, detach):
             last = json.loads(proc.stdout.readlines()[-1])
             assert last["state"] == "disconnected" and last["exit_code"] != 0
     assert wait_for(lambda: not leftovers()), leftovers()
-    assert not is_open(state["socks"])
+    assert is_closed(state["socks"])
     assert list((client.home / "tmp $x").iterdir()) == []
 
 

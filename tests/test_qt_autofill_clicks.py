@@ -85,10 +85,12 @@ for name, html in pages.items():
     view.loadFinished.connect(lambda ok, view=view: view.page().runJavaScript(script))
     view.setHtml("<script>var log = [];</script>" + html)
 
+LOG = "JSON.stringify(window.log ?? [])"  # nothing while the page still loads
+
 def collect():
     result.clear()
     for name, view in zip(pages, views):
-        view.page().runJavaScript("JSON.stringify(log)", lambda log, name=name: done(name, log))
+        view.page().runJavaScript(LOG, lambda log, name=name: done(name, log))
 
 def done(name, log):
     result[name] = json.loads(log)
