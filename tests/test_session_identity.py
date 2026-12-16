@@ -115,7 +115,12 @@ def test_second_start_does_not_take_over_the_record(
 
     monkeypatch.setattr(app, "_run", login)
     args = SimpleNamespace(
-        log_level="INFO", on_error="", authenticate=False, profile_name=profile, server=server
+        log_level="INFO",
+        on_error="",
+        authenticate=False,
+        reset_credentials=False,
+        profile_name=profile,
+        server=server,
     )
     if refused:
         assert app.run(args) == 1
@@ -123,3 +128,7 @@ def test_second_start_does_not_take_over_the_record(
         with pytest.raises(LoginStarted):
             app.run(args)
     assert sessions.load(recorded).pid == stranger.pid
+
+    args.reset_credentials = True
+    with pytest.raises(LoginStarted):
+        app.run(args)

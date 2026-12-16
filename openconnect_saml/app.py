@@ -133,7 +133,8 @@ def run(args):
             handle_error(on_error_cmd, rc)
         return rc
 
-    if not args.authenticate and (running := _running_session(args)):
+    connects = not (args.authenticate or getattr(args, "reset_credentials", False))
+    if connects and (running := _running_session(args)):
         logger.error(
             f"'{running.profile}' is already connected (process {running.pid}). End it first "
             f"with: openconnect-saml disconnect {shlex.quote(running.profile)}"
