@@ -1,4 +1,4 @@
-name: Security Audit
+name: Security
 
 on:
   push:
@@ -24,7 +24,7 @@ jobs:
       - name: Install pip-audit
         run: pip install pip-audit
       - name: Run pip-audit
-        run: pip-audit --desc || echo "::warning::pip-audit found issues (may be pre-release version not on PyPI yet)"
+        run: pip-audit --desc
 
   bandit:
     name: Python security linter
@@ -37,4 +37,4 @@ jobs:
       - name: Install bandit
         run: pip install bandit[toml]
       - name: Run bandit
-        run: bandit -r openconnect_saml/ -c pyproject.toml || bandit -r openconnect_saml/ -ll
+        run: bandit -r openconnect_saml/ -c pyproject.toml -ll

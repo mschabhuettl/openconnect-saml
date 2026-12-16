@@ -35,7 +35,7 @@ jobs:
       - name: CLI smoke test
         run: |
           openconnect-saml --help
-          openconnect-saml --version || true
+          openconnect-saml --version
 
       - name: Module import test
         run: |
@@ -53,7 +53,7 @@ jobs:
           from openconnect_saml.authenticator import Authenticator
           print('Authenticator module OK')
           
-          print('All imports successful ✅')
+          print('All imports successful')
           "
 
       - name: Config creation test
@@ -71,20 +71,20 @@ jobs:
           print(f'Default rules: {len(rules)} entries')
           assert len(rules) > 0, 'No default rules!'
           
-          print('Config tests OK ✅')
+          print('Config tests OK')
           "
 
       - name: Security features test
         run: |
           python -c "
           from openconnect_saml.authenticator import Authenticator, SSLLegacyAdapter
-          print('Authenticator + SSL Legacy Adapter OK ✅')
+          print('Authenticator + SSL Legacy Adapter OK')
           
           from openconnect_saml.config import Credentials
           c = Credentials(username='test')
           r = repr(c)
           assert 'password' not in r.lower() or '***' in r, 'Password leaked in repr!'
-          print('Credential safety OK ✅')
+          print('Credential safety OK')
           "
 
   pip-install-test:
