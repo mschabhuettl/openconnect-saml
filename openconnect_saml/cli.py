@@ -272,6 +272,30 @@ def _add_connection_args(parser):
         help="Maximum reconnection attempts (default: unlimited)",
     )
 
+    local_group = parser.add_argument_group(
+        "Local mode (no root, no network interface; needs ocproxy)"
+    )
+    local_group.add_argument(
+        "--socks",
+        metavar="PORT",
+        default=None,
+        help="Open a SOCKS5 proxy into the VPN on this computer. 'auto' picks a free port.",
+    )
+    local_group.add_argument(
+        "--forward",
+        dest="forwards",
+        metavar="PORT:HOST:PORT",
+        action="append",
+        default=None,
+        help="Forward a port of this computer to HOST:PORT in the VPN. Repeatable.",
+    )
+    local_group.add_argument(
+        "--json",
+        action="store_true",
+        default=False,
+        help="With --socks or --forward: report ports and state as JSON lines on stdout",
+    )
+
     route_group = parser.add_argument_group("Split-tunnel routing")
     route_group.add_argument(
         "--route",

@@ -11,6 +11,7 @@ import signal
 import subprocess  # nosec
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 import structlog
@@ -36,6 +37,7 @@ from openconnect_saml.config import (
     TwoFAuthConfig,
 )
 from openconnect_saml.history import ConnectionTracker
+from openconnect_saml.local_mode import LocalMode, LocalModeError, check_openconnect_args
 from openconnect_saml.profile import get_profiles
 from openconnect_saml.redact import command_for_log
 from openconnect_saml.totp_providers import (
@@ -115,6 +117,51 @@ def run(args):
             handle_error(on_error_cmd, rc)
         return rc
 
+    try:
+        # Before the login, so that a port in use is reported right away.
+        local = None if args.authenticate else _open_local_mode(args, cfg)
+    except LocalModeError as exc:
+        logger.error(str(exc))
+        return _bail(exc.code)
+
+    try:
+        rc = _login_and_connect(args, cfg, local, _bail)
+        if local:
+            local.report("disconnected", exit_code=rc)
+        return rc
+    finally:
+        if local:
+            from openconnect_saml.sessions import remove
+
+            if getattr(args, "reconnect", False):
+                remove(getattr(args, "profile_name", None) or "default")
+            local.close()
+
+
+def _open_local_mode(args, cfg):
+    """Open the ports of --socks and --forward, or return None without them."""
+    profile = cfg.get_profile(getattr(args, "profile_name", None) or "")
+    socks = getattr(args, "socks", None) or (profile.socks if profile else None)
+    forwards = getattr(args, "forwards", None) or (profile.forwards if profile else None) or []
+    as_json = getattr(args, "json", False)
+    if not socks and not forwards:
+        if as_json:
+            raise LocalModeError("--json needs --socks or --forward", 2)
+        return None
+
+    ks_cfg = profile.kill_switch if profile and profile.kill_switch else cfg.kill_switch
+    for option, used in {
+        "--route": getattr(args, "routes", None) or (profile and profile.routes),
+        "--no-route": getattr(args, "no_routes", None) or (profile and profile.no_routes),
+        "--kill-switch": getattr(args, "kill_switch", False) or (ks_cfg and ks_cfg.enabled),
+    }.items():
+        if used:
+            raise LocalModeError(f"{option} cannot be combined with --socks or --forward", 2)
+    check_openconnect_args(args.openconnect_args or [])
+    return LocalMode(socks, forwards, as_json=as_json)
+
+
+def _login_and_connect(args, cfg, local, _bail):
     try:
         auth_response, selected_profile = asyncio.run(_run(args, cfg))
     except KeyboardInterrupt:
@@ -205,6 +252,23 @@ def run(args):
         cert = cert or profile.cert
         cert_key = cert_key or profile.cert_key
 
+    session_username = args.user or (cfg.credentials.username if cfg.credentials else "")
+    session_profile_name = profile_name or "default"
+
+    def _record_pid(pid):
+        from openconnect_saml.sessions import Session, record
+
+        record(
+            Session(
+                profile=session_profile_name,
+                server=selected_profile.vpn_url,
+                user=session_username,
+                pid=pid,
+                parent_pid=os.getpid(),
+                local=local.describe() if local else {},
+            )
+        )
+
     if reconnect:
         return _run_with_reconnect(
             args,
@@ -219,6 +283,8 @@ def run(args):
             tracker=tracker,
             cert=cert,
             cert_key=cert_key,
+            local=local,
+            on_pid=_record_pid if local else None,
         )
 
     if notify:
@@ -230,22 +296,6 @@ def run(args):
         tracker.start()
 
     detach = getattr(args, "detach", False)
-    session_username = args.user or (cfg.credentials.username if cfg.credentials else "")
-    session_profile_name = profile_name or "default"
-
-    def _record_pid(pid):
-        from openconnect_saml.sessions import Session, record
-
-        record(
-            Session(
-                profile=session_profile_name,
-                server=selected_profile.vpn_url,
-                user=session_username,
-                pid=pid,
-                parent_pid=os.getpid(),
-            )
-        )
-
     detached = False
     try:
         rc = run_openconnect(
@@ -266,6 +316,7 @@ def run(args):
             cert_key=cert_key,
             wait_seconds=getattr(args, "wait_seconds", 0),
             no_cert_check=getattr(args, "no_cert_check", False),
+            local=local,
         )
         detached = detach and rc == 0
         return rc
@@ -362,6 +413,8 @@ def _run_with_reconnect(
     tracker=None,
     cert=None,
     cert_key=None,
+    local=None,
+    on_pid=None,
 ):
     """Run openconnect with automatic reconnection on failure."""
     import time
@@ -398,6 +451,8 @@ def _run_with_reconnect(
                     cert=cert,
                     cert_key=cert_key,
                     no_cert_check=getattr(args, "no_cert_check", False),
+                    local=local,
+                    on_pid=on_pid,
                 )
             except KeyboardInterrupt:
                 logger.warning("CTRL-C pressed, stopping reconnect loop")
@@ -432,6 +487,8 @@ def _run_with_reconnect(
 
             backoff_idx = min(attempt - 1, len(RECONNECT_BACKOFF) - 1)
             delay = RECONNECT_BACKOFF[backoff_idx]
+            if local:
+                local.report("reconnecting")
             logger.warning(
                 "VPN connection dropped, reconnecting",
                 attempt=attempt,
@@ -1080,6 +1137,7 @@ def run_openconnect(
     cert_key=None,
     wait_seconds=0,
     no_cert_check=False,
+    local=None,
 ):
     """Spawn the openconnect process.
 
@@ -1093,6 +1151,8 @@ def run_openconnect(
         Optional callback invoked with the openconnect process PID right
         after spawn (and before any blocking wait). Used to register the
         session in ``sessions.py`` so other commands can find it.
+    local
+        Optional ``LocalMode``: use the VPN through its ports, without root.
     """
     superuser_cmd = None
 
@@ -1102,7 +1162,7 @@ def run_openconnect(
         if not ctypes.windll.shell32.IsUserAnAdmin():
             logger.error("OpenConnect must be run as Administrator on Windows, exiting")
             return 20
-    elif not no_sudo:
+    elif not no_sudo and not local:
         superuser_cmd = next((prog for prog in ("doas", "sudo") if shutil.which(prog)), None)
         if not superuser_cmd:
             logger.error(
@@ -1167,6 +1227,20 @@ def run_openconnect(
     # used above for "no superuser program found"). Mocked subprocess in
     # tests never raises this, so behaviour there is unchanged.
     try:
+        if local:
+            local.server = host.vpn_url
+
+            def on_up():
+                # The process that holds the ports, not openconnect.
+                if on_pid:
+                    on_pid(os.getpid())
+                if on_connect:
+                    threading.Thread(target=handle_connect, args=(on_connect,)).start()
+
+            if detach:
+                return local.run_detached(command_line, session_token, on_up, wait_seconds)
+            return local.run(command_line, session_token, on_up)
+
         if detach and superuser_cmd and not _elevates_without_terminal(superuser_cmd):
             return _run_detached_after_prompt(
                 superuser_cmd, command_line, session_token, on_pid, on_connect

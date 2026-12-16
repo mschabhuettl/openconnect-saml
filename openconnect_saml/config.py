@@ -447,6 +447,10 @@ class ProfileConfig(ConfigNode):
     # _auto_authenticate; receives [login_url, token_cookie_name, username]
     # and must print the SSO token to stdout.
     auth_script = attr.ib(default=None, converter=_convert_optional_str)
+    # Local mode: ports on this computer instead of a network interface.
+    socks = attr.ib(default=None, converter=_convert_optional_str)
+    # None and not [], so that older versions can still read a saved profile.
+    forwards = attr.ib(default=None, converter=lambda value: _convert_str_list(value) or None)
 
     @classmethod
     def from_dict(cls, d):
@@ -466,6 +470,8 @@ class ProfileConfig(ConfigNode):
             "cert",
             "cert_key",
             "auth_script",
+            "socks",
+            "forwards",
         ):
             if d.get(key) is None:
                 d.pop(key, None)

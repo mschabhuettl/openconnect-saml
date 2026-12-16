@@ -23,6 +23,7 @@ import toml
 import xdg.BaseDirectory
 
 from openconnect_saml import config
+from openconnect_saml.local_mode import LocalModeError, parse_forward, parse_port
 from openconnect_saml.redact import describe_config_error
 
 APP_NAME = "openconnect-saml"
@@ -183,6 +184,14 @@ def validate_config(path: Path) -> list[tuple[str, str]]:
                             f"profile '{name}' has invalid CIDR in {field}: {route!r}",
                         )
                     )
+
+        try:
+            if prof.get("socks"):
+                parse_port(prof["socks"], "socks")
+            for forward in prof.get("forwards", []) or []:
+                parse_forward(forward)
+        except LocalModeError as exc:
+            issues.append(("error", f"profile '{name}': {exc}"))
 
     # External-binary checks for TOTP providers that depend on a CLI tool.
     # Walk every profile + the global creds; warn once per missing binary.
