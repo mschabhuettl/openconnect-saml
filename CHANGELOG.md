@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Ctrl-C with `--reconnect` ended `openconnect` before it could restore
+  routes and DNS settings. The program now waits for it, at most 10
+  seconds. (Reported for `openconnect-sso` by László Vaskó)
+
 ## [0.27.0] – 2026-12-16
 
 ### Added
