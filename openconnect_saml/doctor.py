@@ -1,4 +1,4 @@
-"""Diagnostics command — ``openconnect-saml doctor``.
+"""Diagnostics command - ``openconnect-saml doctor``.
 
 Runs a series of checks to help users debug common setup issues:
 install status, PATH, permissions, network reachability, Python deps, etc.
@@ -68,9 +68,7 @@ class CheckResult:
         return glyphs.get(self.status, "?")
 
 
-# ---------------------------------------------------------------------------
 # Individual checks
-# ---------------------------------------------------------------------------
 
 
 def _check_python_version() -> CheckResult:
@@ -133,7 +131,7 @@ def _check_openconnect() -> CheckResult:
 def _check_system_browser() -> CheckResult:
     """Detect installed Chrome/Chromium/Edge and suggest --chrome-executable if found."""
     candidates = [
-        # Linux — common names
+        # Linux - common names
         "google-chrome",
         "google-chrome-stable",
         "chromium",
@@ -207,7 +205,7 @@ def _check_sudo() -> CheckResult:
         return CheckResult(
             "Privilege escalation",
             STATUS_SKIP,
-            "Windows — runs under Administrator directly",
+            "Windows - runs under Administrator directly",
         )
     return CheckResult(
         "Privilege escalation",
@@ -299,7 +297,7 @@ def _check_optional_deps() -> list[CheckResult]:
             ["PyQt6", "PyQt6.QtWebEngineCore"],
             (
                 "pip install 'openconnect-saml[gui]'\n"
-                "Note: FIDO2/hardware tokens require a system Chromium — use --browser chrome instead."
+                "Note: FIDO2/hardware tokens require a system Chromium - use --browser chrome instead."
             ),
         ),
         (
@@ -366,7 +364,7 @@ def _check_libfido2() -> CheckResult:
         lib_name = ctypes.util.find_library("fido2")
         if lib_name:
             return CheckResult("libfido2 (system)", STATUS_OK, lib_name)
-        # find_library failed — try loading by guessed names
+        # find_library failed - try loading by guessed names
         for candidate in ("libfido2.so.1", "libfido2.so", "fido2"):
             try:
                 ctypes.CDLL(candidate)
@@ -405,7 +403,7 @@ def _check_keyring_backend() -> CheckResult:
                     "Credentials cannot be stored securely without a keyring backend.\n"
                     "  Linux (GNOME/KDE): install and start gnome-keyring or kwallet\n"
                     "  Linux (headless):  pip install 'keyrings.alt'  (plain-text fallback)\n"
-                    "  macOS:             Keychain is built in — no action needed\n"
+                    "  macOS:             Keychain is built in - no action needed\n"
                     "  Windows:           Windows Credential Manager is built in"
                 ),
             )
@@ -615,7 +613,7 @@ def _check_killswitch_state() -> CheckResult:
             return CheckResult(
                 "Kill-switch state",
                 STATUS_WARN,
-                "ACTIVE — non-VPN traffic is being blocked",
+                "ACTIVE - non-VPN traffic is being blocked",
                 hint="Disable with: sudo openconnect-saml killswitch disable",
             )
         return CheckResult("Kill-switch state", STATUS_OK, "inactive")
@@ -643,9 +641,7 @@ def _check_env_hygiene() -> CheckResult:
     return CheckResult("Environment hygiene", STATUS_OK, "no credential env vars set")
 
 
-# ---------------------------------------------------------------------------
 # Runner
-# ---------------------------------------------------------------------------
 
 
 def run_all(server: str | None = None) -> list[CheckResult]:

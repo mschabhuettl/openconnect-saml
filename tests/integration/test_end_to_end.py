@@ -42,7 +42,7 @@ def _run_cli(
 ) -> subprocess.CompletedProcess:
     """Run ``python -m openconnect_saml.cli ARGV`` and return the CompletedProcess.
 
-    ``stdin_input`` is fed verbatim to the child's stdin — useful to satisfy
+    ``stdin_input`` is fed verbatim to the child's stdin - useful to satisfy
     `getpass.getpass` prompts when the test env has no controlling tty.
     When ``stdin_input`` is None we force a closed stdin so wizard prompts
     on Windows runners (where pytest's stdin is a console) don't fire.
@@ -69,7 +69,7 @@ def test_authenticate_shell_against_mock_gateway(isolated_xdg, monkeypatch):
     gateway uses a freshly-generated self-signed certificate.
     """
     if shutil.which("openconnect") is None:
-        pytest.skip("openconnect binary not available — skipping E2E test")
+        pytest.skip("openconnect binary not available - skipping E2E test")
 
     with MockGateway() as gw:
         result = _run_cli(

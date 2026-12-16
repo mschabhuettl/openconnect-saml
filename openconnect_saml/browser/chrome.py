@@ -78,7 +78,7 @@ class ChromeBrowser:
     timeout : int
         Navigation timeout in milliseconds.
     channel : str or None
-        Playwright browser channel — when set, Playwright uses a
+        Playwright browser channel - when set, Playwright uses a
         system-installed Chrome/Edge instead of its bundled Chromium
         download. Valid values: ``chrome``, ``chrome-beta``,
         ``chrome-dev``, ``chrome-canary``, ``msedge``, ``msedge-beta``,
@@ -89,7 +89,7 @@ class ChromeBrowser:
         Absolute path to a Chromium/Chrome/Edge binary to drive directly
         (Playwright ``executable_path=``). Lets users with a system
         ``chromium`` (e.g. ``/usr/bin/chromium``) skip both the bundled
-        Chromium download and the channel mechanism — ``channel`` has no
+        Chromium download and the channel mechanism - ``channel`` has no
         ``chromium`` value, so a plain distro ``chromium`` can only be
         reached this way (#39, #24). Takes precedence over ``channel``
         when both are given.
@@ -124,7 +124,7 @@ class ChromeBrowser:
                 "Playwright is not installed. Install it via:\n"
                 "  • pip:  pip install 'openconnect-saml[chrome]'\n"
                 "  • AUR:  yay -S python-playwright   "
-                "(NOT 'aur/playwright' — that's the Node.js library "
+                "(NOT 'aur/playwright' - that's the Node.js library "
                 "and won't satisfy `import playwright`)\n"
                 "Then run: playwright install chromium"
             ) from exc
@@ -177,7 +177,7 @@ class ChromeBrowser:
             # process. If launch raises, ``__aexit__`` will never run
             # (because ``__aenter__`` aborted), so stop the driver here
             # to avoid leaking node subprocesses + sockets. Swallow
-            # cleanup errors — they shouldn't mask the real failure.
+            # cleanup errors - they shouldn't mask the real failure.
             try:
                 if self._playwright:
                     await self._playwright.stop()
@@ -278,7 +278,7 @@ class ChromeBrowser:
             # Check if URL changed (navigation happened)
             new_url = self._page.url
             if new_url == current_url:
-                # No navigation — click helper choices once, and only submit after filling data.
+                # No navigation - click helper choices once, and only submit after filling data.
                 selectors = _CLICK_SELECTORS + (_SUBMIT_SELECTORS if filled_any else [])
                 await self._try_click_selectors(selectors, clicked_selectors)
                 import contextlib

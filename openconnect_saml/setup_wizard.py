@@ -35,7 +35,7 @@ def _prompt(message: str, default: str = "", required: bool = False) -> str:
     if not value and default:
         return default
     if required and not value:
-        print(f"  This field is required — please enter a value for '{message}'.")
+        print(f"  This field is required - please enter a value for '{message}'.")
         return _prompt(message, default, required)
     return value
 
@@ -133,7 +133,7 @@ def _maybe_offer_xml_import() -> bool:
             imported += 1
     if imported:
         _config.save(cfg)
-        print(f"\n✅ Imported {imported} profile(s).")
+        print(f"\n✓ Imported {imported} profile(s).")
         return True
     print("Nothing new to import.")
     return False
@@ -155,20 +155,20 @@ def run_setup_wizard(advanced: bool = False) -> int:
         Exit code (0 on success, 1 on abort).
     """
     print()
-    print("🔧 openconnect-saml Setup Wizard")
+    print("openconnect-saml Setup Wizard")
     print("=" * 40)
     print("This wizard creates a VPN profile in your local config.")
     print("Press Ctrl-C at any prompt to abort without saving.")
     print()
 
     if _maybe_offer_xml_import():
-        # Imported — that's a sufficient setup; remind user how to connect.
+        # Imported - that's a sufficient setup; remind user how to connect.
         print()
         print("Connect with: openconnect-saml connect <profile-name>")
         return 0
 
     # 1. Server URL
-    print("Step 1/7 — VPN server")
+    print("Step 1/7 - VPN server")
     server = _prompt("VPN server hostname or URL (e.g. vpn.example.com)", required=True)
     # Strip leading scheme so we store a clean hostname/path
     if server.startswith(("http://", "https://")):
@@ -180,12 +180,12 @@ def run_setup_wizard(advanced: bool = False) -> int:
 
     # 2. Username
     print()
-    print("Step 2/7 — Credentials")
+    print("Step 2/7 - Credentials")
     username = _prompt("Username (e.g. user@domain.com, or leave blank to skip)")
 
     # 3. TOTP source
     print()
-    print("Step 3/7 — Two-factor authentication (TOTP)")
+    print("Step 3/7 - Two-factor authentication (TOTP)")
     print("  local      = app reads a TOTP secret stored in your keyring")
     print("  2fauth     = 2FAuth self-hosted service")
     print("  bitwarden  = Bitwarden password manager (requires 'bw' CLI)")
@@ -200,7 +200,7 @@ def run_setup_wizard(advanced: bool = False) -> int:
 
     # 4. TOTP provider details
     print()
-    print("Step 4/7 — TOTP provider details")
+    print("Step 4/7 - TOTP provider details")
     if totp_source in ("local", "none"):
         print(f"  No additional configuration needed for TOTP source '{totp_source}'.")
     twofauth_cfg = None
@@ -246,9 +246,9 @@ def run_setup_wizard(advanced: bool = False) -> int:
 
     # 5. Browser mode
     print()
-    print("Step 5/7 — Browser mode")
-    print("  headless = Playwright-driven headless Chromium (recommended, ~150 MB download)")
-    print("  chrome   = Use an installed Chrome/Chromium via Playwright (no download)")
+    print("Step 5/7 - Browser mode")
+    print("  headless = No browser; forms are filled in over HTTPS")
+    print("  chrome   = Chromium via Playwright (needed for security keys)")
     print("  qt       = Embedded Qt WebEngine browser (requires PyQt6-WebEngine)")
     browser_mode = _prompt_choice(
         "Browser mode",
@@ -267,17 +267,17 @@ def run_setup_wizard(advanced: bool = False) -> int:
             print(f"  Tip: found system browser at {chrome_hint}")
             print(f"  Add --chrome-executable {chrome_hint} when connecting to use it.")
         else:
-            print("  No system Chrome/Chromium found — Playwright will use its own Chromium.")
+            print("  No system Chrome/Chromium found - Playwright will use its own Chromium.")
 
     # 6. Auto-reconnect
     print()
-    print("Step 6/7 — Connection behaviour")
+    print("Step 6/7 - Connection behaviour")
     auto_reconnect = _prompt_yes_no("Enable auto-reconnect on drop?", default=True)
 
     # 7. Notifications
     notifications = _prompt_yes_no("Enable desktop notifications?", default=False)
 
-    # 7b. Advanced options (per-profile overrides) — only on --advanced
+    # 7b. Advanced options (per-profile overrides) - only on --advanced
     cert_path = ""
     cert_key_path = ""
     on_connect_cmd = ""
@@ -295,14 +295,14 @@ def run_setup_wizard(advanced: bool = False) -> int:
 
     # 8. Profile name
     print()
-    print("Step 7/7 — Profile name")
+    print("Step 7/7 - Profile name")
     profile_name = _prompt(
         "Profile name (used on the command line)", default="default", required=True
     )
 
     # Summary
     print()
-    print("📋 Summary:")
+    print("Summary:")
     print(f"  Profile:       {profile_name}")
     print(f"  Server:        {server}")
     print(f"  Username:      {username or '(none)'}")
@@ -380,7 +380,7 @@ def run_setup_wizard(advanced: bool = False) -> int:
     config.save(cfg)
 
     print()
-    print("✅ Configuration saved!")
+    print("✓ Configuration saved!")
     print()
     print("Connect with:")
     cmd = f"  openconnect-saml connect {profile_name}"

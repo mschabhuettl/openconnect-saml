@@ -1,4 +1,4 @@
-"""Security audit tests — XXE, credential leaks, input validation, permissions."""
+"""Tests for XML parsing, credential handling, input validation and file permissions."""
 
 import platform
 import stat
@@ -17,7 +17,7 @@ from openconnect_saml.profile import _get_profiles_from_one_file
 from openconnect_saml.xml_utils import make_safe_parser as _make_safe_parser
 from openconnect_saml.xml_utils import make_safe_parser as _profile_safe_parser
 
-# === XXE Protection ===
+# XXE Protection
 
 
 class TestXXEProtection:
@@ -74,7 +74,7 @@ class TestXXEProtection:
             assert "/root:" not in p.name
 
 
-# === Credential Safety ===
+# Credential Safety
 
 
 class TestCredentialSafety:
@@ -95,7 +95,7 @@ class TestCredentialSafety:
         assert "JBSWY3DPEHPK3PXP" not in repr_str
 
 
-# === Config File Permissions ===
+# Config File Permissions
 
 
 class TestConfigPermissions:
@@ -114,7 +114,7 @@ class TestConfigPermissions:
         assert mode == 0o600, f"Config permissions are {oct(mode)}, expected 0o600"
 
 
-# === Assert → Proper Error Handling ===
+# Assert → Proper Error Handling
 
 
 class TestAuthResponseErrors:
@@ -168,7 +168,7 @@ class TestAuthResponseErrors:
             parse_auth_complete_response(xml)
 
 
-# === Input Validation ===
+# Input Validation
 
 
 class TestInputValidation:
@@ -205,7 +205,7 @@ class TestInputValidation:
         assert result == 1
 
 
-# === Shell=True Elimination ===
+# Shell=True Elimination
 
 
 class TestNoShellTrue:

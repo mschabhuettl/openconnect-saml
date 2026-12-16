@@ -2,9 +2,9 @@
 
 Cisco-Secure-Client-style launcher with three tabs:
 
-- **Profiles** — list, add, edit, delete; connect / disconnect.
-- **Status** — live connection state, traffic counters / rate.
-- **History** — recent connect / disconnect / error events.
+- **Profiles** - list, add, edit, delete; connect / disconnect.
+- **Status** - live connection state, traffic counters / rate.
+- **History** - recent connect / disconnect / error events.
 
 Intentionally lightweight (Tk-only, no extra deps). Advanced flags
 still go through the CLI.
@@ -33,9 +33,7 @@ DEFAULT_BROWSER = "chrome"
 TOTP_SOURCES = ("local", "2fauth", "bitwarden", "1password", "pass", "none")
 
 
-# ---------------------------------------------------------------------------
 # Profile-edit dialog
-# ---------------------------------------------------------------------------
 
 
 class ProfileDialog(tk.Toplevel):
@@ -112,9 +110,7 @@ class ProfileDialog(tk.Toplevel):
         self.destroy()
 
 
-# ---------------------------------------------------------------------------
 # Main window
-# ---------------------------------------------------------------------------
 
 
 class ProfileGui:
@@ -133,7 +129,7 @@ class ProfileGui:
         self.browser_var = tk.StringVar(value=DEFAULT_BROWSER)
         self.status_var = tk.StringVar(value="Disconnected")
 
-        # ---------------------------------------------------------------- top
+        # top
         top = ttk.Frame(root, padding=(12, 8))
         top.pack(side="top", fill="x")
         ttk.Label(top, text="Browser:").pack(side="left")
@@ -149,7 +145,7 @@ class ProfileGui:
             side="left", padx=(6, 0)
         )
 
-        # ------------------------------------------------------------ tabs
+        # tabs
         notebook = ttk.Notebook(root)
         notebook.pack(side="top", fill="both", expand=True, padx=12, pady=(0, 12))
 
@@ -170,7 +166,7 @@ class ProfileGui:
         self.root.after(2000, self._tick_status)
         self.root.after(5000, self._tick_history)
 
-    # ---------------------------------------------------------- profiles tab
+    # profiles tab
 
     def _build_profiles_tab(self, names: list[str]):
         cols = ("name", "server", "user", "group", "totp")
@@ -237,7 +233,7 @@ class ProfileGui:
         sel = self.profiles_tree.selection()
         return sel[0] if sel else None
 
-    # ----------------------------------------------------------- status tab
+    # status tab
 
     def _build_status_tab(self):
         labels = [
@@ -256,7 +252,7 @@ class ProfileGui:
             ttk.Label(self.status_tab, text=label + ":", font=("TkDefaultFont", 10, "bold")).grid(
                 row=i, column=0, sticky="w", pady=3
             )
-            var = tk.StringVar(value="—")
+            var = tk.StringVar(value="-")
             ttk.Label(self.status_tab, textvariable=var).grid(
                 row=i, column=1, sticky="w", padx=(12, 0), pady=3
             )
@@ -286,17 +282,17 @@ class ProfileGui:
                 "rate",
                 "reconnects",
             ):
-                self.status_labels[k].set("—")
+                self.status_labels[k].set("-")
             self.status_var.set("Disconnected")
             return
         self.status_labels["state"].set("Connected")
-        self.status_labels["profile"].set(str(status.get("profile", "—")))
-        self.status_labels["server"].set(str(status.get("server", "—")))
-        self.status_labels["user"].set(str(status.get("user", "—")))
+        self.status_labels["profile"].set(str(status.get("profile", "-")))
+        self.status_labels["server"].set(str(status.get("server", "-")))
+        self.status_labels["user"].set(str(status.get("user", "-")))
         self.status_labels["iface_ip"].set(
-            f"{status.get('interface', '—')} / {status.get('ip', '—')}"
+            f"{status.get('interface', '-')} / {status.get('ip', '-')}"
         )
-        self.status_labels["uptime"].set(str(status.get("uptime") or "—"))
+        self.status_labels["uptime"].set(str(status.get("uptime") or "-"))
         self.status_labels["tx_rx"].set(
             f"{_format_bytes(status.get('tx'))} / {_format_bytes(status.get('rx'))}"
         )
@@ -305,11 +301,11 @@ class ProfileGui:
                 f"{_format_rate(status.get('tx_rate'))} / {_format_rate(status.get('rx_rate'))}"
             )
         else:
-            self.status_labels["rate"].set("—")
+            self.status_labels["rate"].set("-")
         self.status_labels["reconnects"].set(str(status.get("reconnects", 0)))
         self.status_var.set("Connected")
 
-    # ---------------------------------------------------------- history tab
+    # history tab
 
     def _build_history_tab(self):
         cols = ("when", "event", "profile", "duration", "server")
@@ -332,14 +328,14 @@ class ProfileGui:
             self.history_tree.delete(*self.history_tree.get_children())
             for e in entries:
                 duration = e.get("duration_seconds")
-                duration_s = history._format_duration(duration) if duration is not None else "—"
+                duration_s = history._format_duration(duration) if duration is not None else "-"
                 self.history_tree.insert(
                     "",
                     "end",
                     values=(
                         history._format_timestamp(e.get("timestamp", "")),
                         e.get("event", "?"),
-                        e.get("profile") or "—",
+                        e.get("profile") or "-",
                         duration_s,
                         e.get("server", "?"),
                     ),
@@ -347,7 +343,7 @@ class ProfileGui:
         finally:
             self.root.after(5000, self._tick_history)
 
-    # ----------------------------------------------- connect / disconnect
+    # connect / disconnect
 
     def refresh_profiles(self):
         self.cfg = config.load()

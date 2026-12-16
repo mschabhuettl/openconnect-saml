@@ -42,7 +42,7 @@ logger = structlog.get_logger("webengine")
 
 
 def configure_webengine_logger():
-    """Configure structlog for the webengine subprocess to use stderr (#208)."""
+    """Configure structlog for the webengine subprocess to use stderr."""
     import logging as _logging
 
     structlog.configure(
@@ -115,7 +115,7 @@ class Process(multiprocessing.Process):
         global app
         global profile
 
-        # Redirect all logging to stderr to avoid polluting stdout (#208)
+        # Redirect all logging to stderr to avoid polluting stdout
         configure_webengine_logger()
 
         signal.signal(signal.SIGTERM, on_sigterm)
@@ -213,7 +213,7 @@ class WebBrowser(QWebEngineView):
         """
         if not _HAS_WEBAUTHN_UX:
             logger.warning(
-                "QtWebEngine < 6.7 detected — hardware security keys (FIDO2/WebAuthn) "
+                "QtWebEngine < 6.7 detected - hardware security keys (FIDO2/WebAuthn) "
                 "are not supported in qt mode. Use --browser chrome instead."
             )
             return
@@ -226,7 +226,7 @@ class WebBrowser(QWebEngineView):
         )
         if signal_name is None:
             logger.warning(
-                "QtWebEngine has QWebEngineWebAuthUxRequest but no UX signal — "
+                "QtWebEngine has QWebEngineWebAuthUxRequest but no UX signal - "
                 "hardware security keys may not work."
             )
             return
@@ -237,7 +237,7 @@ class WebBrowser(QWebEngineView):
         """Verbose tracing for the WebAuthn-not-firing follow-up on #24.
 
         QtWebEngine doesn't reliably surface "DUO asked for a security
-        key but the OS-level WebAuthn API was unreachable" — the
+        key but the OS-level WebAuthn API was unreachable" - the
         ``webAuthUxRequested`` signal simply never fires. Without the
         usual JS console + permission-request hooks the user sees
         nothing in ``--log-level DEBUG`` either.
@@ -248,7 +248,7 @@ class WebBrowser(QWebEngineView):
         - every ``console.log/warn/error`` from the IdP page (DUO is
           chatty about WebAuthn capability detection);
         - every ``featurePermissionRequested`` (Geolocation, Mic,
-          Camera, Notifications) — gives a hint when DUO probes for
+          Camera, Notifications) - gives a hint when DUO probes for
           capabilities the IdP needs;
         - libfido2 availability on the host. QtWebEngine on Linux
           delegates the actual hardware-key ceremony to libfido2; if
@@ -256,14 +256,14 @@ class WebBrowser(QWebEngineView):
           key won't blink even when the JS-side WebAuthn API is
           available.
         """
-        # JavaScript console messages — re-route through our logger.
+        # JavaScript console messages - re-route through our logger.
         # ``QWebEnginePage.javaScriptConsoleMessage`` is normally a
         # virtual we'd subclass, but assigning a callable on the
         # instance also works and keeps the diagnostic local.
         page.javaScriptConsoleMessage = self._log_js_console
         # ``featurePermissionRequested`` / ``selectClientCertificate``
         # fire when JS asks for capabilities QtWebEngine gates. WebHID
-        # / WebUSB are *not* available in QtWebEngine 6.x at all —
+        # / WebUSB are *not* available in QtWebEngine 6.x at all -
         # if DUO falls back to the WebUSB path on key-detection, that
         # explains the no-blink behaviour.
         if hasattr(page, "featurePermissionRequested"):

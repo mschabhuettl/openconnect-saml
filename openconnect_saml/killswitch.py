@@ -1,11 +1,11 @@
-"""Kill-switch — blocks all non-VPN traffic.
+"""Kill-switch - blocks all non-VPN traffic.
 
 Two platform-specific backends share a common ``KillSwitch`` API:
 
-- **Linux (iptables)** — production-quality. Creates a dedicated
+- **Linux (iptables)** - production-quality. Creates a dedicated
   ``OPENCONNECT_SAML_KILLSWITCH`` chain jumped to from ``OUTPUT``,
   with optional ip6tables mirror.
-- **macOS (pf)** — *experimental*. Loads a self-contained pf anchor
+- **macOS (pf)** - *experimental*. Loads a self-contained pf anchor
   (``openconnect-saml-killswitch``) via ``pfctl -a``. Doesn't touch
   ``/etc/pf.conf``; rules disappear cleanly on disable.
 
@@ -39,7 +39,7 @@ CHAIN_NAME = "OPENCONNECT_SAML_KILLSWITCH"
 PF_ANCHOR_NAME = "openconnect-saml-killswitch"
 DEFAULT_VPN_PORT = 443
 DEFAULT_VPN_INTERFACES = ("tun+", "utun+", "ppp+")
-# pf interface globs — pf doesn't allow the iptables-style ``+`` wildcard,
+# pf interface globs - pf doesn't allow the iptables-style ``+`` wildcard,
 # so we enumerate plausible tunnel device names explicitly.
 DEFAULT_PF_TUNNEL_INTERFACES = ("utun0", "utun1", "utun2", "utun3", "utun4", "utun5")
 
@@ -148,9 +148,7 @@ class KillSwitch:
         self.config = config
         self._sudo = _find_privilege_tool(config.sudo)
 
-    # ------------------------------------------------------------------
     # Public API
-    # ------------------------------------------------------------------
 
     def enable(self) -> None:
         """Install kill-switch rules. Idempotent."""
@@ -188,15 +186,13 @@ class KillSwitch:
             state["rules"] = self._list_chain_rules("iptables")
         return state
 
-    # ------------------------------------------------------------------
     # iptables backend (Linux)
-    # ------------------------------------------------------------------
 
     def _iptables_enable(self) -> None:
         self._ensure_iptables_available()
 
         if self._chain_exists("iptables"):
-            logger.info("Kill-switch already active — refreshing rules")
+            logger.info("Kill-switch already active - refreshing rules")
             self._iptables_disable(silent=True)
 
         server_ips: list[str] = []
@@ -234,9 +230,7 @@ class KillSwitch:
         elif not removed and not silent:
             logger.info("Kill-switch was not active")
 
-    # ------------------------------------------------------------------
     # Internal helpers
-    # ------------------------------------------------------------------
 
     def _ensure_iptables_available(self) -> None:
         if not shutil.which("iptables"):
@@ -395,20 +389,18 @@ class KillSwitch:
 
     def _remove_chain(self, tool: str) -> None:
         """Delete the jump from OUTPUT, flush and delete the chain."""
-        # Remove jump — may fail if already gone; that's fine
+        # Remove jump - may fail if already gone; that's fine
         self._run([tool, "-D", "OUTPUT", "-j", CHAIN_NAME], check=False)
         # Flush and drop the chain
         self._run([tool, "-F", CHAIN_NAME], check=False)
         self._run([tool, "-X", CHAIN_NAME], check=False)
 
-    # ------------------------------------------------------------------
-    # pf backend (macOS) — experimental
-    # ------------------------------------------------------------------
+    # pf backend (macOS) - experimental
 
     def _ensure_pfctl_available(self) -> None:
         if not shutil.which("pfctl"):
             raise KillSwitchError(
-                "pfctl command not found. macOS ships pf by default — check your "
+                "pfctl command not found. macOS ships pf by default - check your "
                 "PATH or run /sbin/pfctl directly."
             )
 
@@ -461,7 +453,7 @@ class KillSwitch:
 
         rules = self._pf_render_rules(server_ips=server_ips)
 
-        # Make sure pf itself is enabled — pf is off by default on macOS.
+        # Make sure pf itself is enabled - pf is off by default on macOS.
         self._run(["pfctl", "-e"], check=False)
 
         # Load our anchor with the rules. ``pfctl -a anchor -f -`` reads from stdin.
@@ -495,7 +487,7 @@ class KillSwitch:
                 logger.info("Kill-switch was not active")
             return
 
-        # Flush all rules from our anchor — leaves the empty anchor entry behind,
+        # Flush all rules from our anchor - leaves the empty anchor entry behind,
         # which is harmless. The anchor naturally goes away on reboot.
         self._run(["pfctl", "-a", PF_ANCHOR_NAME, "-F", "all"], check=False)
 
@@ -525,9 +517,7 @@ class KillSwitch:
         }
 
 
-# ---------------------------------------------------------------------------
 # CLI handlers
-# ---------------------------------------------------------------------------
 
 
 def handle_killswitch_command(args) -> int:

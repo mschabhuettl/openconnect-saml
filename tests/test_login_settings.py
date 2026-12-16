@@ -1,4 +1,4 @@
-"""Tests for community-fixes-r2 features."""
+"""Tests for TLS, timeout, window and hook settings, and for unexpected responses."""
 
 from unittest.mock import MagicMock, patch
 
@@ -11,7 +11,7 @@ from openconnect_saml.authenticator import (
 )
 from openconnect_saml.config import Config, Credentials, HostProfile
 
-# --- SSL Legacy (#81) ---
+# SSL Legacy
 
 
 def test_create_http_session_without_ssl_legacy():
@@ -54,7 +54,7 @@ def test_detect_authentication_target_url_uses_plain_probe_session():
     assert auth.host.address == redirected_response.url
 
 
-# --- TOTP binascii.Error (#143) ---
+# TOTP binascii.Error
 
 
 def test_totp_with_corrupt_secret_in_memory():
@@ -90,7 +90,7 @@ def test_totp_with_corrupt_secret_in_keyring(mock_keyring):
     mock_keyring.delete_password.assert_not_called()
 
 
-# --- Invalid response type (#121) ---
+# Invalid response type
 
 
 def test_parse_response_unknown_type():
@@ -117,7 +117,7 @@ def test_parse_response_none_type():
     assert result.response_type is None
 
 
-# --- Configurable timeout ---
+# Configurable timeout
 
 
 def test_config_default_timeout():
@@ -130,7 +130,7 @@ def test_config_custom_timeout():
     assert cfg.timeout == 60
 
 
-# --- Window size config ---
+# Window size config
 
 
 def test_config_default_window_size():
@@ -145,7 +145,7 @@ def test_config_custom_window_size():
     assert cfg.window_height == 800
 
 
-# --- on_connect config ---
+# on_connect config
 
 
 def test_config_default_on_connect():

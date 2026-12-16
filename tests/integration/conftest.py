@@ -9,9 +9,9 @@ TimeoutExpired on cold runs. Two consecutive identical CI runs on the
 same commit have shown one green and one red, which is flake by
 definition.
 
-The integration suite isn't Windows-targeted anyway — ``openconnect``
+The integration suite isn't Windows-targeted anyway - ``openconnect``
 isn't installed and the auth flow is exercised at the unit level for
-that platform — so skip the whole directory on ``win32`` rather than
+that platform - so skip the whole directory on ``win32`` rather than
 chase the flake. Linux + macOS runners still cover it, plus the unit
 tests themselves run on Windows.
 """

@@ -1,4 +1,4 @@
-"""Headless SAML authenticator — no browser/display required.
+"""Headless SAML authenticator - no browser/display required.
 
 Provides two strategies:
 1. **Automatic**: Uses requests + lxml to submit SAML forms (username/password/TOTP)
@@ -64,7 +64,7 @@ def _is_ms_entra_idp(login_url: str) -> bool:
 _ENTRA_HEADLESS_HINT = (
     "Microsoft Entra ID / Azure AD detected as the IdP. The pure-HTTP "
     "headless backend can't drive its JavaScript-based login flow.\n"
-    "Use ``--browser chrome`` instead — Playwright runs Chromium "
+    "Use ``--browser chrome`` instead - Playwright runs Chromium "
     "headless under the hood (no DISPLAY required, works on remote "
     "servers and inside containers).\n\n"
     "  pip install 'openconnect-saml[chrome]'\n"
@@ -195,7 +195,7 @@ class HeadlessAuthenticator:
         3. For non-Entra IdPs, run the generic ``_auto_authenticate``
            form scraper.
         4. If the scraper raises and we're on Entra, surface the same
-           combined message — for non-Entra, fall through to the
+           combined message - for non-Entra, fall through to the
            callback server (which prints a URL the user opens in a
            browser).
         """
@@ -337,7 +337,7 @@ class HeadlessAuthenticator:
             # Find forms
             forms = doc.forms
             if not forms:
-                # Maybe a JavaScript redirect — check for meta refresh or common patterns
+                # Maybe a JavaScript redirect - check for meta refresh or common patterns
                 meta_url = self._find_meta_refresh(doc, current_url)
                 if meta_url:
                     resp = self.session.get(meta_url, timeout=self.timeout, allow_redirects=True)
@@ -409,18 +409,18 @@ class HeadlessAuthenticator:
     # the POST URL and CSRF/state tokens, and there's a small set of
     # endpoints we need to hit in order:
     #
-    #   1. POST /common/GetCredentialType — username probe; tells us if
+    #   1. POST /common/GetCredentialType - username probe; tells us if
     #      the tenant is federated (redirect us to ADFS) or pure-cloud.
-    #   2. POST $Config.urlPost — username + password.
-    #   3. SAS / OneWaySMS / TOTP — MFA challenge if required, with the
+    #   2. POST $Config.urlPost - username + password.
+    #   3. SAS / OneWaySMS / TOTP - MFA challenge if required, with the
     #      OTP from ``self.credentials.totp``.
-    #   4. KMSI ("Stay signed in?") — auto-decline.
+    #   4. KMSI ("Stay signed in?") - auto-decline.
     #   5. The final response carries a ``<form action=ACS_URL>`` whose
     #      ``SAMLResponse`` field is the assertion the gateway expects;
     #      we POST it.
     #
     # This is what the user sees as the "I want everything in the console"
-    # flow on issue #19. It's best-effort — Microsoft routinely changes
+    # flow on issue #19. It's best-effort - Microsoft routinely changes
     # field names, MFA options, and conditional-access gates we can't
     # script (FIDO2, push, certificate auth). When something doesn't
     # match, we raise ``HeadlessAuthError`` so ``authenticate()`` can
@@ -447,9 +447,9 @@ class HeadlessAuthenticator:
                 "available before connect (no interactive prompt in "
                 "this path)."
             )
-        totp = self.credentials.totp  # may be None — only required if MFA
+        totp = self.credentials.totp  # may be None - only required if MFA
 
-        # 1. Initial GET — extract $Config{urlPost, sCtx, sFT, canary, ...}
+        # 1. Initial GET - extract $Config{urlPost, sCtx, sFT, canary, ...}
         resp = self.session.get(login_url, timeout=self.timeout, allow_redirects=True)
         resp.raise_for_status()
         if not self._host_allowed(resp.url):
@@ -492,12 +492,12 @@ class HeadlessAuthenticator:
         gct = gct_resp.json()
         creds = gct.get("Credentials", {}) if isinstance(gct, dict) else {}
         if creds.get("FederationRedirectUrl"):
-            # Federated tenant — route through ADFS / WS-Trust 2005.
+            # Federated tenant - route through ADFS / WS-Trust 2005.
             # Returns the response we should treat as if it had come
             # straight from the password POST (i.e. the next page in
             # the main flow). Experimental; logs a warning.
             logger.warning(
-                "Federated MS Entra tenant detected — using experimental "
+                "Federated MS Entra tenant detected - using experimental "
                 "WS-Trust flow. If it fails, fall back to '--browser chrome'.",
                 federation_redirect=creds["FederationRedirectUrl"],
             )
@@ -506,7 +506,7 @@ class HeadlessAuthenticator:
                 password=password,
                 user_realm_login=username,
             )
-            # Hand off to the outer iteration loop — the wresult POST
+            # Hand off to the outer iteration loop - the wresult POST
             # to login.srf typically lands us on a SAMLResponse form.
             doc = lxml_html.fromstring(resp.content, base_url=resp.url)
             saml_token = self._submit_saml_response_form(doc, resp.url, token_cookie_name)
@@ -520,7 +520,7 @@ class HeadlessAuthenticator:
         # ``HasPassword=False`` typically means passwordless / FIDO2 only.
         if creds.get("HasPassword") is False:
             raise HeadlessAuthError(
-                "Tenant doesn't accept username + password — likely passwordless / FIDO2 only."
+                "Tenant doesn't accept username + password - likely passwordless / FIDO2 only."
             )
         flow_token = gct.get("FlowToken") or cfg.get("sFT", "")
 
@@ -601,7 +601,7 @@ class HeadlessAuthenticator:
             # each one needs the same whitelist check before we POST
             # session-bearing fields (TOTP, KMSI choice) to it. Also
             # validate ``resp.url`` after redirects landed us somewhere
-            # — same threat model.
+            # - same threat model.
             if not self._host_allowed(resp.url):
                 raise HeadlessAuthError(
                     f"Entra flow followed a redirect to "
@@ -618,7 +618,7 @@ class HeadlessAuthenticator:
             flow_token = cfg.get("sFT", flow_token)
             ctx = cfg.get("sCtx", "")
 
-            # MFA — SAS endpoint expects an OTP code if we have one. The
+            # MFA - SAS endpoint expects an OTP code if we have one. The
             # sequence is BeginAuth → EndAuth → ProcessAuth, but for TOTP
             # the simplest working path is a direct POST to the same
             # urlPost with type=22 + otc=<code>.
@@ -649,7 +649,7 @@ class HeadlessAuthenticator:
                 resp.raise_for_status()
                 continue
 
-            # KMSI — "Stay signed in?" page. Decline with LoginOptions=3.
+            # KMSI - "Stay signed in?" page. Decline with LoginOptions=3.
             if "Kmsi" in page_text or "Stay signed in" in page_text:
                 kmsi_payload = {
                     "LoginOptions": "3",
@@ -702,7 +702,7 @@ class HeadlessAuthenticator:
     # -- ADFS / WS-Trust 2005 path (federated MS Entra tenants) -----------
     #
     # When ``GetCredentialType`` reports a tenant is federated, login
-    # ceremonies don't happen at login.microsoftonline.com — they happen
+    # ceremonies don't happen at login.microsoftonline.com - they happen
     # at the customer's ADFS instance, which exposes a WS-Trust 2005
     # SOAP endpoint that swaps username + password for a SAML 1.1
     # assertion. We POST that assertion back to MS at /login.srf with
@@ -711,7 +711,7 @@ class HeadlessAuthenticator:
     # bound for the SP / Cisco gateway).
     #
     # Documented under MS-MWBF and the ``msal-python`` source.
-    # Best-effort and untested against a real federated tenant — the
+    # Best-effort and untested against a real federated tenant - the
     # caller logs a clear "experimental" warning and we fall back to
     # ``--browser chrome`` if anything in here surprises us.
     _WS_TRUST_NS = {
@@ -727,7 +727,7 @@ class HeadlessAuthenticator:
         ``login.microsoftonline.com/login.srf`` so the caller can
         continue the regular Entra flow.
         """
-        # 1. Realm discovery — tells us where the WS-Trust endpoint
+        # 1. Realm discovery - tells us where the WS-Trust endpoint
         # lives. Returns JSON with ``AuthURL`` (WS-Trust 2005),
         # ``federation_protocol``, etc. ``user_realm_login`` is
         # URL-encoded so a ``+`` in an email alias survives intact
@@ -747,10 +747,10 @@ class HeadlessAuthenticator:
         ws_trust_url = realm.get("AuthURL") or realm.get("auth_url")
         if not ws_trust_url:
             raise HeadlessAuthError(
-                "Realm-discovery did not return a WS-Trust AuthURL — "
+                "Realm-discovery did not return a WS-Trust AuthURL - "
                 "tenant federation config may be unusual."
             )
-        # Reject anything but HTTPS — credentials are about to leave
+        # Reject anything but HTTPS - credentials are about to leave
         # the process and we won't send them in cleartext even if the
         # IdP is misconfigured.
         if urlparse(ws_trust_url).scheme != "https":
@@ -803,7 +803,7 @@ class HeadlessAuthenticator:
             raise HeadlessAuthError(f"WS-Trust response wasn't valid XML: {exc}") from exc
         assertions = root.findall(".//{urn:oasis:names:tc:SAML:1.0:assertion}Assertion")
         if not assertions:
-            # Some ADFS error responses are well-formed SOAP faults —
+            # Some ADFS error responses are well-formed SOAP faults -
             # surface the fault text if we can find one.
             faults = root.findall(".//{*}Reason") + root.findall(".//{*}Text")
             fault_text = next((f.text for f in faults if f.text), "no fault text")
@@ -1150,7 +1150,7 @@ class HeadlessAuthenticator:
         try:
             server = HTTPServer(("127.0.0.1", self.callback_port), CallbackHandler)
         except OSError:
-            # Port in use — try random port
+            # Port in use - try random port
             server = HTTPServer(("127.0.0.1", 0), CallbackHandler)
             self.callback_port = server.server_address[1]
 
@@ -1160,7 +1160,7 @@ class HeadlessAuthenticator:
         # Print the URL for the user
         separator = "=" * 70
         print(f"\n{separator}")
-        print("HEADLESS AUTHENTICATION — Browser Required")
+        print("HEADLESS AUTHENTICATION - Browser Required")
         print(separator)
         print("\n  Open this URL in your browser:\n")
         print(f"  {login_url}")
@@ -1199,7 +1199,7 @@ class HeadlessAuthenticator:
         newline added). The script must print the SSO token to stdout.
         Stderr is captured for logging/debugging but not parsed.
 
-        Environment is restricted to ``PATH`` and ``HOME`` only — the
+        Environment is restricted to ``PATH`` and ``HOME`` only - the
         script doesn't need to inherit our potentially-sensitive env
         (``REQUESTS_CA_BUNDLE``, AWS credentials, keyring tokens, …).
         Add what you need explicitly inside the script.
@@ -1220,13 +1220,13 @@ class HeadlessAuthenticator:
             "HOME": _os.environ.get("HOME", ""),
         }
 
-        # Don't log the cmd at INFO — it contains the username (and the
+        # Don't log the cmd at INFO - it contains the username (and the
         # path to the user's auth script which is itself a hint about
         # their setup). DEBUG is fine.
         logger.debug("Running auth script", script=script_path)
 
         try:
-            result = subprocess.run(  # nosec — script is user-supplied, by design
+            result = subprocess.run(  # nosec - script is user-supplied, by design
                 cmd,
                 input=self.credentials.password,
                 capture_output=True,

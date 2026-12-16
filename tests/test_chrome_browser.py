@@ -112,7 +112,7 @@ class TestChromeBrowser:
     @_skip_no_playwright
     def test_no_channel_means_no_channel_arg(self):
         """When ``channel`` is None (default), Playwright's launch() must
-        NOT receive a ``channel`` kwarg — otherwise we'd accidentally
+        NOT receive a ``channel`` kwarg - otherwise we'd accidentally
         pin to a non-existent channel."""
         from openconnect_saml.browser.chrome import ChromeBrowser
 
