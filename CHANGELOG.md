@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0] – 2026-12-16
+
 ### Added
 
 - VPN without root: `--socks PORT` opens a SOCKS5 proxy into the VPN,
@@ -23,10 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `disconnect` could end another program of the same user: if the VPN had
-  ended uncleanly and its process number was in use again, that process
-  got the signal. The start time of the process is now recorded and
-  compared.
+- `disconnect` could end another program of the same user: if the VPN
+  had ended uncleanly and its process number was in use again, that
+  process got the signal. The start time of the process is now recorded
+  and compared. On Windows, end a VPN started with an older version by
+  hand once.
 - A second `connect` for a profile that is already connected took over the
   record of the first VPN, which could then no longer be ended with
   `disconnect`. It is now refused with exit code 1. To connect again, run
