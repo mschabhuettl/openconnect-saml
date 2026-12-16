@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `--browser-display-mode hidden` now also works with `--browser chrome`.
+  Chrome then needs no display, for example on a server or in a container
+  (#67). Before, the option had no effect there. If the display is
+  missing, the error message now says so.
+
 ## [0.26.2] – 2026-12-16
 
 ### Fixed

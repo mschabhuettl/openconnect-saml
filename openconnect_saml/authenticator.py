@@ -16,6 +16,8 @@ from openconnect_saml.xml_utils import make_safe_parser
 HEADLESS_MODE = "headless"
 # Sentinel for chrome browser mode
 CHROME_MODE = "chrome"
+# The same without a window
+CHROME_HIDDEN_MODE = "chrome-hidden"
 
 logger = structlog.get_logger()
 
@@ -164,11 +166,11 @@ class Authenticator:
             )
             return await headless.authenticate(auth_request_response)
 
-        if display_mode == CHROME_MODE:
+        if display_mode in (CHROME_MODE, CHROME_HIDDEN_MODE):
             from openconnect_saml.browser.chrome import ChromeBrowser
 
             async with ChromeBrowser(
-                headless=False,
+                headless=display_mode == CHROME_HIDDEN_MODE,
                 proxy=self.proxy,
                 timeout=self.timeout * 1000,
                 channel=self.chrome_channel,

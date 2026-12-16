@@ -189,6 +189,11 @@ class ChromeBrowser:
             # binary is missing. Playwright's own message is dense, so
             # we wrap it with the actionable next step.
             msg = str(exc).lower()
+            if "xserver" in msg or "missing x server" in msg:
+                raise RuntimeError(
+                    "There is no display to open the browser on. "
+                    "Use --browser-display-mode hidden to run it without a window."
+                ) from exc
             if "executable" in msg or "browsertype" in msg or "doesn't exist" in msg:
                 raise RuntimeError(
                     "Chromium isn't available to Playwright. Either:\n"

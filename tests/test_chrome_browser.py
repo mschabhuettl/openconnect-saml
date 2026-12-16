@@ -118,6 +118,21 @@ class TestChromeBrowser:
         asyncio.run(_test())
 
     @_skip_no_playwright
+    def test_missing_display_is_named(self):
+        from openconnect_saml.browser.chrome import ChromeBrowser
+
+        error = Exception("BrowserType.launch: ... headed browser without having a XServer running")
+        mock_pw = MagicMock(stop=AsyncMock())
+        mock_pw.chromium.launch = AsyncMock(side_effect=error)
+        mock_async_pw = MagicMock(start=AsyncMock(return_value=mock_pw))
+
+        with (
+            patch("playwright.async_api.async_playwright", return_value=mock_async_pw),
+            pytest.raises(RuntimeError, match="--browser-display-mode hidden"),
+        ):
+            asyncio.run(ChromeBrowser(headless=False).spawn())
+
+    @_skip_no_playwright
     def test_no_channel_means_no_channel_arg(self):
         """When ``channel`` is None (default), Playwright's launch() must
         NOT receive a ``channel`` kwarg - otherwise we'd accidentally

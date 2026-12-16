@@ -18,7 +18,7 @@ permissions:
 jobs:
   tests:
     # Re-run the full test matrix on the tagged commit. Releases only ship
-    # if every job here is green — including the Windows runner.
+    # if every job here is green - including the Windows runner.
     name: Tests (gate)
     uses: ./.github/workflows/test.yml
 
@@ -76,7 +76,7 @@ jobs:
   # Smoke-only download-artifact exerciser for non-tag runs (manual
   # workflow_dispatch + the temporary branch-test trigger). Validates
   # the upload→download round-trip without firing github-release or
-  # trigger-aur. On a real tag push this job is skipped — the
+  # trigger-aur. On a real tag push this job is skipped - the
   # github-release job already exercises download-artifact for real.
   artifact-roundtrip-check:
     name: Artifact round-trip (non-tag runs)

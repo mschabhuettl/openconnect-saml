@@ -20,6 +20,7 @@ from requests.exceptions import RequestException, SSLError
 
 from openconnect_saml import config
 from openconnect_saml.authenticator import (
+    CHROME_HIDDEN_MODE,
     CHROME_MODE,
     HEADLESS_MODE,
     Authenticator,
@@ -736,7 +737,8 @@ async def _run(args, cfg):
             args.headless = True
 
     if browser_backend == "chrome":
-        display_mode = CHROME_MODE
+        hidden = getattr(args, "browser_display_mode", None) == "hidden"
+        display_mode = CHROME_HIDDEN_MODE if hidden else CHROME_MODE
     elif getattr(args, "headless", False) or browser_backend == "headless":
         display_mode = HEADLESS_MODE
     else:
