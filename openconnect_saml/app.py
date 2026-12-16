@@ -36,6 +36,7 @@ from openconnect_saml.config import (
 )
 from openconnect_saml.history import ConnectionTracker
 from openconnect_saml.profile import get_profiles
+from openconnect_saml.redact import command_for_log
 from openconnect_saml.totp_providers import (
     BitwardenProvider,
     KeePassXCProvider,
@@ -1155,7 +1156,7 @@ def run_openconnect(
         command_line = openconnect_args
 
     session_token = auth_info.session_token.encode("utf-8")
-    logger.debug("Starting OpenConnect", command_line=command_line)
+    logger.debug("Starting OpenConnect", command_line=command_for_log(openconnect_args))
 
     # Spawning a missing ``openconnect`` (or doas/sudo) binary raises an
     # unhandled FileNotFoundError. Catch it once for all spawn paths below

@@ -6,6 +6,8 @@ import logging
 import os
 import sys
 
+import structlog
+
 import openconnect_saml
 from openconnect_saml import __version__, app, config
 
@@ -1493,6 +1495,22 @@ def _print_version(check: bool = False) -> int:
     return 0
 
 
+def _configure_default_logging() -> None:
+    """Log to stderr and render tracebacks without local variables.
+
+    This covers everything logged before ``app.run`` sets up its own logger.
+    By default structlog writes to stdout and, with rich installed, prints the
+    local variables of every frame.
+    """
+    structlog.configure(
+        processors=[
+            structlog.stdlib.add_log_level,
+            structlog.dev.ConsoleRenderer(exception_formatter=structlog.dev.plain_traceback),
+        ],
+        logger_factory=lambda *_: structlog.PrintLogger(sys.stderr),
+    )
+
+
 def _force_utf8_streams() -> None:
     """On Windows the default console codepage (cp1252) can't encode
     Unicode glyphs we use freely in CLI output (``→``, ``✓``, ``✗``, …).
@@ -1513,6 +1531,7 @@ def _force_utf8_streams() -> None:
 
 def main():
     _force_utf8_streams()
+    _configure_default_logging()
     argv = sys.argv[1:]
 
     # 'service' has its own parser because it conflicts with the main one

@@ -23,6 +23,7 @@ import toml
 import xdg.BaseDirectory
 
 from openconnect_saml import config
+from openconnect_saml.redact import describe_config_error
 
 APP_NAME = "openconnect-saml"
 
@@ -34,6 +35,8 @@ APP_NAME = "openconnect-saml"
 
 def resolve_config_path(create: bool = False) -> Path:
     """Return the config file path, optionally creating the dir."""
+    if (override := config._override_path()) is not None:
+        return config._write_path() if create else override
     if create:
         base = xdg.BaseDirectory.save_config_path(APP_NAME)
     else:
@@ -109,7 +112,7 @@ def validate_config(path: Path) -> list[tuple[str, str]]:
     try:
         raw = toml.loads(path.read_text())
     except toml.TomlDecodeError as exc:
-        issues.append(("error", f"Invalid TOML syntax: {exc}"))
+        issues.append(("error", f"Invalid TOML syntax: {describe_config_error(exc)}"))
         return issues
     except OSError as exc:
         issues.append(("error", f"Cannot read config file: {exc}"))
@@ -119,7 +122,7 @@ def validate_config(path: Path) -> list[tuple[str, str]]:
     try:
         cfg = config.Config.from_dict(raw)
     except Exception as exc:
-        issues.append(("error", f"Config schema error: {exc}"))
+        issues.append(("error", f"Config schema error: {describe_config_error(exc)}"))
         return issues
 
     # Semantic checks
@@ -243,7 +246,7 @@ def _cmd_show(as_json: bool = False) -> int:
     try:
         data = toml.loads(path.read_text())
     except Exception as exc:
-        print(f"Error reading config: {exc}", file=sys.stderr)
+        print(f"Error reading config: {describe_config_error(exc)}", file=sys.stderr)
         return 1
     redacted = _redact(data)
     if as_json:
@@ -306,7 +309,7 @@ def _cmd_diff(other_path: str) -> int:
         current_data = toml.loads(current_path.read_text())
         other_data = toml.loads(other.read_text())
     except Exception as exc:  # noqa: BLE001
-        print(f"Error reading TOML: {exc}", file=sys.stderr)
+        print(f"Error reading TOML: {describe_config_error(exc)}", file=sys.stderr)
         return 1
 
     current_text = toml.dumps(_redact(current_data)).splitlines(keepends=True)
@@ -341,7 +344,7 @@ def _cmd_import(other_path: str, *, merge: bool = True, force: bool = False) -> 
     try:
         incoming = toml.loads(other.read_text())
     except Exception as exc:  # noqa: BLE001
-        print(f"Error reading '{other}': {exc}", file=sys.stderr)
+        print(f"Error reading '{other}': {describe_config_error(exc)}", file=sys.stderr)
         return 1
 
     target_path = resolve_config_path(create=True)
@@ -359,7 +362,7 @@ def _cmd_import(other_path: str, *, merge: bool = True, force: bool = False) -> 
     try:
         config.Config.from_dict(config._rename_toml_to_py(merged))
     except Exception as exc:  # noqa: BLE001
-        print(f"Error: merged config is invalid: {exc}", file=sys.stderr)
+        print(f"Error: merged config is invalid: {describe_config_error(exc)}", file=sys.stderr)
         return 1
 
     target_path.parent.mkdir(parents=True, exist_ok=True)

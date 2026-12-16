@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Messages logged before a connection starts go to stderr instead of
+  stdout, so they no longer break `status --json` and other output meant
+  for scripts.
+- `config show`, `validate`, `edit`, `diff` and `import` use the file
+  given with `--config` or `$OPENCONNECT_SAML_CONFIG`. Until now they
+  ignored it and worked on the default file.
+
 ## [0.26.0] – 2026-12-10
 
 ### Security
