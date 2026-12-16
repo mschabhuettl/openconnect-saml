@@ -5,10 +5,12 @@ The VPN itself is tested in local_gateway/.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -290,3 +292,22 @@ def test_json_states_are_alone_on_stdout(ocproxy, capfd):
     out, err = capfd.readouterr()
     assert out == '{"state": "disconnected", "exit_code": 0}\nafter\n'
     assert "from a hook" in err
+
+
+@posix
+def test_waiting_connections_are_closed_if_the_vpn_does_not_start(ocproxy):
+    local = LocalMode("auto", [])
+    local._start_relay()
+    clients = [socket.create_connection(("127.0.0.1", local.socks), timeout=5) for _ in range(5)]
+    deadline = time.monotonic() + 5
+    while len(local._writers) < 5 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert len(local._writers) == 5
+    local._vpn_down()
+    for client in clients:
+        with client, contextlib.suppress(ConnectionResetError):
+            assert client.recv(1) == b""
+    while local._writers and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not local._writers
+    local.close()

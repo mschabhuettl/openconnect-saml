@@ -182,7 +182,7 @@ class LocalMode:
             raise
         self.socks = self._ports[0] if socks else None
         self._internal = None  # ports of ocproxy while the VPN is up
-        self._was_up = asyncio.Event()
+        self._started = asyncio.Event()  # the first attempt is over
         self._writers = set()
         self._loop = None
         if as_json:
@@ -244,13 +244,13 @@ class LocalMode:
 
     async def _relay(self, index, reader, writer):
         remote = None
+        self._writers.add(writer)
         try:
             # Opened during the login. After that, a lost VPN closes it at once.
-            await self._was_up.wait()
+            await self._started.wait()
             internal = self._internal
             if internal is None:
                 return
-            self._writers.add(writer)
             remote_reader, remote = await asyncio.open_connection("127.0.0.1", internal[index])
             if self._internal is not internal or not _is_own_port(internal[index]):
                 return
@@ -267,13 +267,14 @@ class LocalMode:
     def _vpn_up(self, internal):
         def change():
             self._internal = internal
-            self._was_up.set()
+            self._started.set()
 
         self._loop.call_soon_threadsafe(change)
 
     def _vpn_down(self):
         def change():
             self._internal = None
+            self._started.set()
             for writer in list(self._writers):
                 writer.transport.abort()
             done.set()
