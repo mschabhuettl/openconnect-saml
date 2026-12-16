@@ -162,6 +162,9 @@ class Authenticator:
         """
         tried = set()
         while isinstance(response, GroupSelectResponse):
+            same = self.auth_group and _match_group(self.auth_group, [response.selected])
+            if response.form_login and (same or not self.auth_group):
+                return response.form_login
             if self.auth_group and _match_group(self.auth_group, [response.selected]):
                 # We asked for this exact group and the gateway still wants a
                 # non-SSO form: the group exists but does not use SAML.
@@ -184,6 +187,8 @@ class Authenticator:
                     choice = self.group_selector(
                         response.groups, response.selected, self.auth_group
                     )
+            if response.form_login and not choice:
+                return response.form_login
             if not choice or choice in tried:
                 raise AuthGroupSelectionError(
                     "The VPN gateway asks for a group selection and "
@@ -193,8 +198,7 @@ class Authenticator:
                         else "no group was given. "
                     )
                     + f"Available groups: {_format_groups(response.groups)}. "
-                    'Re-run with --authgroup "<group>" (or set the profile\'s '
-                    "name to the group)."
+                    'Use --authgroup "<group>", or set "name" in the profile to the group.'
                 )
             tried.add(choice)
             logger.info("Selecting VPN group", group=choice)
@@ -497,7 +501,7 @@ def _group_list(auth_node):
     options, selected = [], None
     for opt in selects[0].xpath('./*[local-name()="option"]'):
         value = (opt.get("value") or (opt.text or "")).strip()
-        if not value:
+        if not value or not value.isprintable():
             continue
         options.append(value)
         if (opt.get("selected") or "").lower() == "true":
@@ -539,13 +543,12 @@ def parse_auth_request_response(xml, response_url=None):
         raise AuthResponseError(f"Expected auth id 'main', got '{xml.auth.get('id')}'")
 
     try:
-        login_url = _auth_field(xml.auth, "sso-v2-login") or _first_form_action(
-            xml.auth, response_url
-        )
+        sso_url = _auth_field(xml.auth, "sso-v2-login")
+        login_url = sso_url or _first_form_action(xml.auth, response_url)
+        groups, selected = ([], None) if sso_url else _group_list(xml.auth)
         login_final_url = _auth_field(xml.auth, "sso-v2-login-final") or login_url
         token_cookie_name = _auth_field(xml.auth, "sso-v2-token-cookie-name") or "webvpn"
         if not login_url:
-            groups, selected = _group_list(xml.auth)
             if groups:
                 logger.info("Gateway requested a group selection", groups=groups, selected=selected)
                 return GroupSelectResponse(groups=groups, selected=selected)
@@ -577,6 +580,8 @@ def parse_auth_request_response(xml, response_url=None):
         title=resp.auth_title,
         message=resp.auth_message,
     )
+    if groups:
+        return GroupSelectResponse(groups=groups, selected=selected, form_login=resp)
     return resp
 
 
@@ -598,6 +603,8 @@ class GroupSelectResponse:
 
     groups = attr.ib(factory=list)
     selected = attr.ib(default=None)
+    # The form has an address of its own, at which the login may go on.
+    form_login = attr.ib(default=None)
 
 
 @attr.s
