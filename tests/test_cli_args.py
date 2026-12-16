@@ -674,3 +674,29 @@ class TestOpenConnectArgs:
     def test_unknown_flag_goes_through(self, parser):
         args, unknown = parser.parse_known_args(["-s", "vpn.example.com", "--no-dtls"])
         assert unknown == ["--no-dtls"]
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["--no-totp", "connect", "work"], ["connect", "work", "--no-totp"]),
+        (["-l", "INFO", "status", "--json"], ["status", "--json", "-l", "INFO"]),
+        (
+            ["--no-totp", "connect", "work", "--", "--no-dtls"],
+            ["connect", "work", "--no-totp", "--", "--no-dtls"],
+        ),
+        # The name of an option value is not a subcommand.
+        (["--server", "x", "--user", "status"], None),
+        (["--user", "connect", "connect", "work"], ["connect", "work", "--user", "connect"]),
+        # Nor is an option of openconnect that this program does not know.
+        (["--server", "x", "--script", "run"], None),
+        (["--server", "x", "--", "status"], None),
+        (["connect", "work", "--no-totp"], None),
+        (["--quiet", "status"], None),
+        ([], None),
+    ],
+)
+def test_subcommand_after_options_is_moved_to_the_front(argv, expected):
+    from openconnect_saml import cli
+
+    assert cli._subcommand_first(argv) == (argv if expected is None else expected)
