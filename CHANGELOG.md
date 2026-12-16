@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `config import` no longer replaces an active configuration file it
+  cannot read. It now stops with an error and leaves the file as it is.
+  Before, everything in the file was lost.
+- A gateway that cannot be reached, a timeout or an invalid address
+  during login now gives a short error and exit code 4 instead of a
+  Python traceback.
+
 ## [0.26.1] – 2026-12-16
 
 ### Security

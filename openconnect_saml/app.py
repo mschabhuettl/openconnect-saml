@@ -16,7 +16,7 @@ from pathlib import Path
 import structlog
 from prompt_toolkit import HTML
 from prompt_toolkit.shortcuts import radiolist_dialog
-from requests.exceptions import HTTPError, SSLError
+from requests.exceptions import RequestException, SSLError
 
 from openconnect_saml import config
 from openconnect_saml.authenticator import (
@@ -119,6 +119,13 @@ def run(args):
     except KeyboardInterrupt:
         logger.warning("CTRL-C pressed, exiting")
         return _bail(130)
+    # Before ValueError: an invalid URL raises an exception that is both.
+    except SSLError as exc:
+        logger.error(_tls_error_message(exc, getattr(args, "ssl_legacy", False)), error=str(exc))
+        return _bail(4)
+    except RequestException as exc:
+        logger.error(f"Request error: {exc}")
+        return _bail(4)
     except ValueError as e:
         msg, retval = e.args
         logger.error(msg)
@@ -132,12 +139,6 @@ def run(args):
             "does this endpoint do SSO?), exiting"
         )
         return _bail(3)
-    except SSLError as exc:
-        logger.error(_tls_error_message(exc, getattr(args, "ssl_legacy", False)), error=str(exc))
-        return _bail(4)
-    except HTTPError as exc:
-        logger.error(f"Request error: {exc}")
-        return _bail(4)
 
     config.save(cfg)
 
