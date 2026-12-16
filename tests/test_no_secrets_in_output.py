@@ -79,6 +79,8 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENCONNECT_SAML_CONFIG", str(path))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setattr("openconnect_saml.config.keyring.get_password", lambda *_: PASSWORD)
+    # A VPN may be running on the computer.
+    monkeypatch.setattr("openconnect_saml.tui._find_vpn_process", lambda: None)
     root = logging.getLogger()
     handlers, level = root.handlers[:], root.level
     yield tmp_path

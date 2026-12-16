@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Python traceback.
 - Help texts of `--useragent`, `--strap`, `--quiet`, the kill-switch and
   the browser step of `setup` said something other than what happens.
+- `status` said "connected" when no VPN was running, because it took its
+  own process for the VPN. Scripts that read `status --json` got the same
+  wrong answer.
 - `--headless` with Microsoft Entra ID: the login with user name, password
   and TOTP code now also starts when the gateway's own login address
   redirects to Microsoft. Before, it ended at a page saying that

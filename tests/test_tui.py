@@ -1,5 +1,7 @@
 """Tests for TUI status display."""
 
+import shutil
+import subprocess
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
@@ -267,6 +269,22 @@ class TestFindVpnProcess:
         pid, cmdline = result
         assert pid == 1234
         assert "vpn.example.com" in cmdline
+
+    @pytest.mark.skipif(not shutil.which("pgrep"), reason="needs pgrep")
+    def test_openconnect_saml_itself_is_not_a_vpn(self, tmp_path):
+        from openconnect_saml.tui import _find_vpn_process
+
+        program = tmp_path / "openconnect-saml"
+        program.write_text("#!/bin/sh\necho started\nread line\n")
+        program.chmod(0o755)
+        with subprocess.Popen(
+            [program, "connect"], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+        ) as proc:
+            proc.stdout.readline()
+            found = _find_vpn_process()
+            proc.stdin.close()
+        # Another VPN may be running on the computer.
+        assert found is None or found[0] != proc.pid
 
     @patch("openconnect_saml.tui.subprocess.run", side_effect=FileNotFoundError)
     def test_pgrep_missing_returns_none(self, mock_run):
