@@ -81,4 +81,4 @@ shaped the project.
 
 ## License
 
-[GPL-3.0-or-later](https://github.com/mschabhuettl/openconnect-saml/blob/main/LICENSE)
+[GPL-3.0-only](https://github.com/mschabhuettl/openconnect-saml/blob/main/LICENSE)
