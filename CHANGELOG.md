@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.1] – 2026-12-16
+
+### Security
+
+- **A configuration file that cannot be loaded no longer shows its
+  secrets.** If `config.toml` had an unknown key or another mistake and
+  the `rich` package was installed (it comes with the `[tui]` extra),
+  most commands, for example `profiles list`, `status` and
+  `connect PROFILE`, printed an error trace that included the parsed
+  file and with it the 2FAuth token. Versions 0.4.0 to 0.26.0 are
+  affected. Passwords and TOTP secrets in the system keyring are not.
+  In addition, a token written without quotes could be repeated in the
+  error message, with or without `rich`. If you shared such output, for
+  example in a bug report or a CI log, revoke that 2FAuth token and
+  create a new one.
+- DEBUG logs no longer contain the query part of the URLs visited during
+  a login, the login data of a `--proxy` URL, or the values of secret
+  options passed through to `openconnect`, such as `--key-password`.
+
 ### Fixed
 
 - Messages logged before a connection starts go to stderr instead of
