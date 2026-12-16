@@ -1229,6 +1229,11 @@ def run_openconnect(
         return 20
 
 
+def _hook_name(command):
+    """The program of a hook for the log. Its arguments may contain secrets."""
+    return command.split(maxsplit=1)[0] if command.strip() else ""
+
+
 def _validate_hook_command(command):
     """Basic validation for on-connect/on-disconnect hook commands."""
     if not command:
@@ -1238,7 +1243,7 @@ def _validate_hook_command(command):
         if pattern in command:
             logger.warning(
                 "Hook command contains suspicious shell metacharacter",
-                command=command,
+                command=_hook_name(command),
                 pattern=pattern,
             )
             return False
@@ -1250,17 +1255,17 @@ def handle_connect(command):
         if not _validate_hook_command(command):
             logger.error(
                 "Refusing to run on-connect command with suspicious content",
-                command_line=command,
+                command=_hook_name(command),
             )
             return 1
-        logger.info("Running on-connect command", command_line=command)
+        logger.info("Running on-connect command", command=_hook_name(command))
         try:
             return subprocess.run(shlex.split(command), timeout=30, shell=False).returncode  # nosec
         except subprocess.TimeoutExpired:
-            logger.warning("On-connect command timed out after 30s", command_line=command)
+            logger.warning("On-connect command timed out after 30s", command=_hook_name(command))
             return 1
-        except (FileNotFoundError, OSError) as exc:
-            logger.error("On-connect command failed", command_line=command, error=str(exc))
+        except (OSError, ValueError) as exc:
+            logger.error("On-connect command failed", command=_hook_name(command), error=str(exc))
             return 1
 
 
@@ -1269,17 +1274,19 @@ def handle_disconnect(command):
         if not _validate_hook_command(command):
             logger.error(
                 "Refusing to run on-disconnect command with suspicious content",
-                command_line=command,
+                command=_hook_name(command),
             )
             return 1
-        logger.info("Running command on disconnect", command_line=command)
+        logger.info("Running command on disconnect", command=_hook_name(command))
         try:
             return subprocess.run(shlex.split(command), timeout=5, shell=False).returncode  # nosec
         except subprocess.TimeoutExpired:
-            logger.warning("On-disconnect command timed out after 5s", command_line=command)
+            logger.warning("On-disconnect command timed out after 5s", command=_hook_name(command))
             return 1
-        except (FileNotFoundError, OSError) as exc:
-            logger.error("On-disconnect command failed", command_line=command, error=str(exc))
+        except (OSError, ValueError) as exc:
+            logger.error(
+                "On-disconnect command failed", command=_hook_name(command), error=str(exc)
+            )
             return 1
 
 
@@ -1290,17 +1297,17 @@ def handle_error(command, exit_code: int):
     if not _validate_hook_command(command):
         logger.error(
             "Refusing to run on-error command with suspicious content",
-            command_line=command,
+            command=_hook_name(command),
         )
         return
     env = dict(os.environ)
     env["RC"] = str(exit_code)
-    logger.info("Running on-error command", command_line=command, exit_code=exit_code)
+    logger.info("Running on-error command", command=_hook_name(command), exit_code=exit_code)
     try:
         subprocess.run(  # nosec
             shlex.split(command), timeout=10, shell=False, env=env, check=False
         )
     except subprocess.TimeoutExpired:
-        logger.warning("On-error command timed out after 10s", command_line=command)
-    except (FileNotFoundError, OSError) as exc:
-        logger.error("On-error command failed", command_line=command, error=str(exc))
+        logger.warning("On-error command timed out after 10s", command=_hook_name(command))
+    except (OSError, ValueError) as exc:
+        logger.error("On-error command failed", command=_hook_name(command), error=str(exc))

@@ -272,9 +272,8 @@ class BitwardenProvider(TotpProvider):
                 )
             else:
                 logger.error(
-                    "Bitwarden CLI returned error",
+                    "Bitwarden CLI returned an error. Run 'bw get totp ITEM' to see it.",
                     exit_code=result.returncode,
-                    stderr=stderr,
                 )
             return None
 
@@ -380,9 +379,8 @@ class OnePasswordProvider(TotpProvider):
                 )
             else:
                 logger.error(
-                    "1Password CLI returned error",
+                    "1Password CLI returned an error. Run 'op item get ITEM --otp' to see it.",
                     exit_code=result.returncode,
-                    stderr=stderr,
                 )
             return None
 
@@ -466,9 +464,8 @@ class PassProvider(TotpProvider):
                 )
             else:
                 logger.error(
-                    "pass returned an error",
+                    "pass returned an error. Run 'pass otp ENTRY' to see it.",
                     exit_code=result.returncode,
-                    stderr=stderr,
                 )
             return None
 
@@ -581,9 +578,8 @@ class KeePassXCProvider(TotpProvider):
                 )
             else:
                 logger.error(
-                    "keepassxc-cli returned an error",
+                    "keepassxc-cli returned an error. Run 'keepassxc-cli show -a TOTP DATABASE ENTRY' to see it.",
                     exit_code=result.returncode,
-                    stderr=stderr,
                 )
             return None
 
