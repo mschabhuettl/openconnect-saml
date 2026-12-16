@@ -91,7 +91,7 @@ def _add_connection_args(parser):
     )
     parser.add_argument(
         "--browser-display-mode",
-        help="Controls browser window visibility.",
+        help="Show or hide the browser window (Qt and Chrome).",
         choices=["shown", "hidden"],
         metavar="DISPLAY-MODE",
         nargs="?",

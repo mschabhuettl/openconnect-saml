@@ -56,7 +56,7 @@ They also work without a command.
 | `--reset-credentials` | Remove the saved password and TOTP secret of `--user` and exit |
 | `--browser BROWSER` | `qt`, `chrome` or `headless`. See [Browsers](browsers.md). |
 | `--headless` | Same as `--browser headless` |
-| `--browser-display-mode MODE` | Qt: `shown` or `hidden` |
+| `--browser-display-mode MODE` | `shown` or `hidden`, for Qt and Chrome |
 | `--window-size WxH` | Qt: size of the window |
 | `--chrome-channel CHANNEL` | Use an installed Chrome or Edge |
 | `--chrome-executable PATH` | Use this Chromium, Chrome or Edge |

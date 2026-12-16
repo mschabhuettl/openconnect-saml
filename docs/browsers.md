@@ -43,6 +43,16 @@ openconnect-saml connect work --browser chrome --chrome-executable /usr/bin/chro
 `-dev` or `-canary`. For a Chromium package of your distribution use
 `--chrome-executable`, which wins if both are given.
 
+### On a server or in a container
+
+Without a display, hide the window. User name, password and one-time code
+are then filled in from the saved data; a login that needs anything else
+does not work this way.
+
+```bash
+openconnect-saml connect work --browser chrome --browser-display-mode hidden
+```
+
 ## Without a browser
 
 `--headless` sends the login forms itself:

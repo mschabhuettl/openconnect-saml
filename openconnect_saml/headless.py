@@ -65,12 +65,11 @@ def _is_ms_entra_idp(login_url: str) -> bool:
 _ENTRA_HEADLESS_HINT = (
     "Microsoft Entra ID / Azure AD detected as the IdP. The pure-HTTP "
     "headless backend can't drive its JavaScript-based login flow.\n"
-    "Use ``--browser chrome`` instead - Playwright runs Chromium "
-    "headless under the hood (no DISPLAY required, works on remote "
-    "servers and inside containers).\n\n"
+    "Use ``--browser chrome`` instead. With ``--browser-display-mode hidden`` "
+    "it needs no display and also works on servers and in containers.\n\n"
     "  pip install 'openconnect-saml[chrome]'\n"
     "  playwright install chromium\n"
-    "  openconnect-saml connect <profile> --browser chrome\n"
+    "  openconnect-saml connect <profile> --browser chrome --browser-display-mode hidden\n"
 )
 
 

@@ -133,10 +133,9 @@ class TestAuthenticatorAsyncPaths:
 
         assert result == "headless-token"
 
-    def test_authenticate_in_browser_chrome_mode(self):
+    @pytest.mark.parametrize(("mode", "hidden"), [("chrome", False), ("chrome-hidden", True)])
+    def test_authenticate_in_browser_chrome_mode(self, mode, hidden):
         """_authenticate_in_browser dispatches to ChromeBrowser in chrome mode."""
-        from openconnect_saml.authenticator import CHROME_MODE
-
         auth = self._make_auth()
         auth_req = MagicMock()
         auth_req.login_url = "https://login.example.com/sso"
@@ -154,9 +153,10 @@ class TestAuthenticatorAsyncPaths:
             "sys.modules",
             {"openconnect_saml.browser.chrome": MagicMock(ChromeBrowser=mock_browser_cls)},
         ):
-            result = asyncio.run(auth._authenticate_in_browser(auth_req, CHROME_MODE))
+            result = asyncio.run(auth._authenticate_in_browser(auth_req, mode))
 
         assert result == "chrome-token"
+        assert mock_browser_cls.call_args.kwargs["headless"] is hidden
 
     def test_authenticate_in_browser_chrome_missing_cookie(self):
         """_authenticate_in_browser raises AuthenticationError when SSO cookie missing."""
