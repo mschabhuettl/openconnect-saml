@@ -23,6 +23,7 @@ from openconnect_saml.config import AutoFillRule, get_default_auto_fill_rules
 
 code_expires = webengine_process.code_expires
 codes = json.loads(sys.argv[1])
+last_code = codes[-1]
 asked = []
 # One second before a code expires, and ahead of the clock in the page.
 now = [time.time() // 30 * 30 + 3629]
@@ -68,14 +69,26 @@ web.authenticate_at(f"http://127.0.0.1:{server.server_port}/", User())
 webengine_process.code_expires = code_expires
 webengine_process.time = SimpleNamespace(time=lambda: now[0])
 
+give_up = time.monotonic() + 45
+
+def wait():
+    # All codes are fetched. Give the page time to use the last one.
+    if codes and time.monotonic() < give_up:
+        QTimer.singleShot(200, wait)
+    else:
+        QTimer.singleShot(2500, collect)
+
 def collect():
     web.page().runJavaScript("document.title + '|' + code.value", done)
 
 def done(result):
+    if last_code and not result.startswith(last_code) and time.monotonic() < give_up:
+        QTimer.singleShot(200, collect)
+        return
     print(json.dumps([result, len(asked)]), flush=True)
     app.quit()
 
-QTimer.singleShot(5000, collect)
+wait()
 app.exec()
 """
 
@@ -95,7 +108,7 @@ def test_expired_code(codes, expected):
         [sys.executable, "-c", PROGRAM, json.dumps(codes)],
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=90,
         env=env,
     )
     assert result.returncode == 0, result.stderr
