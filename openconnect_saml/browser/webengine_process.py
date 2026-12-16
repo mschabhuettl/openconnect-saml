@@ -5,6 +5,7 @@ import multiprocessing
 import os
 import signal
 import sys
+import time
 from importlib import resources
 from urllib.parse import urlparse
 
@@ -436,7 +437,43 @@ autoFill();
                 )
                 self.page().scripts().insert(script)
 
+            self._credentials = credentials
+            self._code = None
+            self._code_expires = 0
+            self._code_timer = QTimer(self)
+            self._code_timer.timeout.connect(self._check_code)
+            self._code_timer.start(500)
+
         self.load(QUrl(url))
+
+    def _check_code(self):
+        self.page().runJavaScript(
+            "window.autoFillState?.codeExpired",
+            QWebEngineScript.ScriptWorldId.ApplicationWorld.value,
+            self._renew_code,
+        )
+
+    def _renew_code(self, expired):
+        """Give the page a new one-time code if it shows the field and the old code expired."""
+        if not expired or not self._code_timer.isActive():
+            return
+        if time.time() >= self._code_expires:
+            # Getting a code can open a dialog, do not ask for another one meanwhile.
+            self._code_timer.stop()
+            expires = code_expires()  # Before the call, which can take seconds.
+            self._code = self._credentials.totp
+            if not self._code:
+                logger.warning("No new one-time code available, please enter it yourself")
+                return
+            self._code_expires = expires
+            self._code_timer.start()
+            if time.time() >= expires:
+                return  # Too old already, the next round gets another one.
+        self.page().runJavaScript(
+            f"Object.assign(window.autoFillState ?? {{}}, {{code: {json.dumps(self._code)}, "
+            f"codeExpires: {self._code_expires * 1000}, codeExpired: false}})",
+            QWebEngineScript.ScriptWorldId.ApplicationWorld.value,
+        )
 
     def _on_cookie_added(self, cookie):
         logger.debug("Cookie set", name=to_str(cookie.name()))
@@ -482,6 +519,11 @@ def to_str(qval):
     return bytes(qval).decode()
 
 
+def code_expires():
+    """The time when a one-time code from now expires."""
+    return (int(time.time()) // 30 + 1) * 30
+
+
 # Runs once a second. A click ends the round, and the next one has to wait: a
 # second click while the page still works on the first breaks logins at Entra.
 # The same element gets another one if other fields are visible now, or much later.
@@ -516,11 +558,17 @@ def get_selectors(rules, credentials):
                 f"""var elem = document.querySelector({selector}); if (elem) {{ clickOne(); return; }}"""
             )
         elif rule.fill:
+            expires = code_expires()
             value = getattr(credentials, rule.fill, None)
             if value:
                 value = json.dumps(value)
+                expired = renewed = ""
+                if rule.fill == "totp":
+                    # Without a valid code, wait for WebBrowser._renew_code().
+                    expired = f"if (elem.getClientRects().length && Date.now() >= (state.codeExpires ?? {expires * 1000})) {{ state.codeExpired = true; setTimeout(autoFill, 1000); return; }}"
+                    renewed = "if (state.code) { elem.value = state.code; }"
                 statements.append(
-                    f"""var elem = document.querySelector({selector}); if (elem) {{ if (elem.getClientRects().length) {{ visible.push({selector}); }} elem.dispatchEvent(new Event("focus")); elem.value = {value}; elem.dispatchEvent(new Event("change", {{bubbles: true}})); elem.dispatchEvent(new Event("input", {{bubbles: true}})); elem.dispatchEvent(new Event("blur")); }}"""
+                    f"""var elem = document.querySelector({selector}); if (elem) {{ {expired} if (elem.getClientRects().length) {{ visible.push({selector}); }} elem.dispatchEvent(new Event("focus")); elem.value = {value}; {renewed} elem.dispatchEvent(new Event("change", {{bubbles: true}})); elem.dispatchEvent(new Event("input", {{bubbles: true}})); elem.dispatchEvent(new Event("blur")); }}"""
                 )
             else:
                 logger.warning(
