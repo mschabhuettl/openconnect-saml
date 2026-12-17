@@ -123,7 +123,6 @@ def generate_unit(
         ExecStart={exec_start}
         Restart=on-failure
         RestartSec=30
-        WatchdogSec=300
         Environment=HOME={Path.home()}
 
         [Install]
