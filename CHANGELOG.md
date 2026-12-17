@@ -7,12 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.28.0] – 2026-12-17
+
 ### Fixed
 
-- systemd ended the units from `service install` after 5 minutes and
-  started them again, so the VPN dropped each time. If you have such a
-  unit, run the same `service install` command again, then
-  `service stop` and `service start`.
+- The VPN of a systemd unit from `service install` was ended and started
+  again every 5 minutes. This affects units installed with any version
+  from 0.3.0 to 0.27.0, and an update alone does not change them. Run the
+  same `service install` command as before again, then restart the unit:
+
+  ```bash
+  openconnect-saml service install --user --server vpn.example.com -u alice@example.com
+  openconnect-saml service stop --user --server vpn.example.com
+  openconnect-saml service start --user --server vpn.example.com
+  ```
+
+  For a unit of the whole system, use `sudo` and leave out `--user`.
+  `openconnect-saml doctor` reports units that still have the problem.
 - `--browser qt` clicked the buttons of the login page again every second,
   also while the page was still working, which could break the login. It
   now waits 5 seconds between two clicks. (Found by @gazpachoking)
@@ -31,6 +42,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Ctrl-C with `--reconnect` ended `openconnect` before it could restore
   routes and DNS settings. The program now waits for it, at most 10
   seconds. (Reported for `openconnect-sso` by László Vaskó)
+
+### Not verified
+
+- The changes to `--browser qt` were tested in the Qt browser with copies
+  of login pages, not with a real Microsoft login.
+- `openconnect` ending at once on Windows, which the fix for Ctrl-C has to
+  handle, was only simulated.
+- The new type checks of the source code (mypy) run on Linux only.
 
 ## [0.27.0] – 2026-12-16
 
