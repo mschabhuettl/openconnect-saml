@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- systemd ended the units from `service install` after 5 minutes and
+  started them again, so the VPN dropped each time. If you have such a
+  unit, run the same `service install` command again, then
+  `service stop` and `service start`.
 - `--browser qt` clicked the buttons of the login page again every second,
   also while the page was still working, which could break the login. It
   now waits 5 seconds between two clicks. (Found by @gazpachoking)
