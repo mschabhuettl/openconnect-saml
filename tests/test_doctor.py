@@ -231,6 +231,9 @@ def test_unit_with_watchdog_is_reported(tmp_path, monkeypatch):
     monkeypatch.setattr(service, "USER_UNIT_DIR", tmp_path)
     unit = service.generate_unit("vpn.example.com")
     (tmp_path / "openconnect-saml@new.service").write_text(unit)
+    (tmp_path / "openconnect-saml@off.service").write_text(
+        unit.replace("RestartSec=30\n", "RestartSec=30\n#WatchdogSec=300\nWatchdogSec=0\n")
+    )
     assert doctor._check_old_units() == []
 
     old = tmp_path / "openconnect-saml@old.service"

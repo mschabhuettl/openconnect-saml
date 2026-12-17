@@ -547,7 +547,7 @@ def _check_old_units() -> list[CheckResult]:
     for directory in (UNIT_DIR, USER_UNIT_DIR):
         for path in directory.glob(f"{UNIT_PREFIX}@*.service"):
             with contextlib.suppress(OSError):
-                if "WatchdogSec=" in path.read_text():
+                if "WatchdogSec=300" in path.read_text().splitlines():
                     results.append(
                         CheckResult(
                             "systemd unit",
