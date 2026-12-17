@@ -7,6 +7,7 @@ Each check is a :class:`Check` with ``ok``/``warn``/``fail`` outcomes.
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import json
 import os
@@ -538,6 +539,27 @@ def _check_sessions() -> CheckResult:
     )
 
 
+def _check_old_units() -> list[CheckResult]:
+    """Units from versions before 0.28.0, which systemd restarts every 5 minutes."""
+    from openconnect_saml.service import UNIT_DIR, UNIT_PREFIX, USER_UNIT_DIR
+
+    results = []
+    for directory in (UNIT_DIR, USER_UNIT_DIR):
+        for path in directory.glob(f"{UNIT_PREFIX}@*.service"):
+            with contextlib.suppress(OSError):
+                if "WatchdogSec=" in path.read_text():
+                    results.append(
+                        CheckResult(
+                            "systemd unit",
+                            STATUS_WARN,
+                            f"systemd restarts the VPN of {path} every 5 minutes",
+                            hint="Run the same `service install` command again, then "
+                            "`service stop` and `service start`.",
+                        )
+                    )
+    return results
+
+
 def _check_killswitch_state() -> CheckResult:
     """Check whether the kill-switch is currently active (Linux only)."""
     if platform.system() != "Linux":
@@ -611,6 +633,7 @@ def run_all(server: str | None = None) -> list[CheckResult]:
         results.append(_check_saml_endpoint(server))
     results.append(_check_sessions())
     results.append(_check_killswitch_state())
+    results.extend(_check_old_units())
     return results
 
 

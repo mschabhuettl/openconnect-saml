@@ -222,3 +222,20 @@ class TestHandleDoctor:
 
             rc = doctor.handle_doctor_command(Args())
             assert rc == 1
+
+
+def test_unit_with_watchdog_is_reported(tmp_path, monkeypatch):
+    from openconnect_saml import service
+
+    monkeypatch.setattr(service, "UNIT_DIR", tmp_path / "missing")
+    monkeypatch.setattr(service, "USER_UNIT_DIR", tmp_path)
+    unit = service.generate_unit("vpn.example.com")
+    (tmp_path / "openconnect-saml@new.service").write_text(unit)
+    assert doctor._check_old_units() == []
+
+    old = tmp_path / "openconnect-saml@old.service"
+    old.write_text(unit.replace("RestartSec=30\n", "RestartSec=30\nWatchdogSec=300\n"))
+    (result,) = doctor._check_old_units()
+    assert result.status == doctor.STATUS_WARN
+    assert str(old) in result.message
+    assert "service install" in result.hint
