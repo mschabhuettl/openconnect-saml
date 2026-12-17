@@ -18,6 +18,7 @@ Add the extras you work on, for example `".[dev,gui,chrome]"`. With
 pytest
 ruff check .
 ruff format --check .
+mypy
 ```
 
 `make test`, `make lint` and `make format` run the same through uv. The

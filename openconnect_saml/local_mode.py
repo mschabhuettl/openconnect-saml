@@ -403,11 +403,11 @@ class LocalMode:
                     os.close(self._stdout)  # its reader waits for the end
                 self.as_json = False
 
-                def up():
+                def ready():
                     on_up()
                     os.write(notify, b"1")
 
-                code = self.run(command, token, up)
+                code = self.run(command, token, ready)
             except KeyboardInterrupt:
                 code = 0
             finally:

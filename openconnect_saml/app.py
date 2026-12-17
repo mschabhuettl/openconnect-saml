@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 import structlog
@@ -698,9 +699,9 @@ def configure_totp_provider(args, cfg, credentials) -> None:
         return
 
     if source == "2fauth":
-        twofauth_url = getattr(args, "twofauth_url", None)
-        twofauth_token = getattr(args, "twofauth_token", None)
-        twofauth_account_id = getattr(args, "twofauth_account_id", None)
+        twofauth_url: Any = getattr(args, "twofauth_url", None)
+        twofauth_token: Any = getattr(args, "twofauth_token", None)
+        twofauth_account_id: Any = getattr(args, "twofauth_account_id", None)
         if cfg.twofauth:
             twofauth_url = twofauth_url or cfg.twofauth.url
             twofauth_token = twofauth_token or cfg.twofauth.token
