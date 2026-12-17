@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import sys
 import uuid as _uuid
+from collections.abc import Callable
 from pathlib import Path
 
 from openconnect_saml import config
@@ -464,7 +465,7 @@ def _import_xml_profile(args):
 # Each entry: (description, predicate(cfg) -> bool, fix(cfg) -> None).
 # Predicates and fixes operate on a loaded ``Config`` instance - the caller
 # saves only when at least one fix has run.
-_MIGRATIONS: list[tuple[str, callable, callable]] = []
+_MIGRATIONS: list[tuple[str, Callable, Callable]] = []
 
 
 def _register_migration(description: str):

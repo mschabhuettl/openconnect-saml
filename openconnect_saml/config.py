@@ -305,13 +305,6 @@ class Credentials(ConfigNode):
             )
             return None
 
-    def has_stored_totp_secret(self):
-        """True if a non-empty TOTP secret is stored in the keyring."""
-        try:
-            return bool(keyring.get_password(APP_NAME, "totp/" + self.username))
-        except keyring.errors.KeyringError:
-            return False
-
     @totp.setter
     def totp(self, value):
         self._totp_secret = value
@@ -322,6 +315,13 @@ class Credentials(ConfigNode):
             keyring.delete_password(APP_NAME, "totp/" + self.username)
         except keyring.errors.KeyringError:
             logger.info("Cannot delete saved totp secret from keyring.")
+
+    def has_stored_totp_secret(self):
+        """True if a non-empty TOTP secret is stored in the keyring."""
+        try:
+            return bool(keyring.get_password(APP_NAME, "totp/" + self.username))
+        except keyring.errors.KeyringError:
+            return False
 
     def set_totp_provider(self, provider):
         """Attach a custom :class:`TotpProvider` (e.g. 2FAuth, 1Password, pass)."""
@@ -341,7 +341,7 @@ class Credentials(ConfigNode):
                 logger.info("Cannot save totp secret to keyring.")
 
 
-def _node_converter(cls: type) -> Callable[[Any], Any]:
+def _node_converter(cls: type[ConfigNode]) -> Callable[[Any], Any]:
     """Return an attrs converter that turns ``None`` / dict / instance into ``cls``."""
 
     def _convert(val: Any) -> Any:

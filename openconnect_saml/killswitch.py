@@ -130,7 +130,7 @@ def _resolve_server_ips(host: str) -> list[str]:
             f"Cannot resolve VPN server '{hostname}': {exc}. "
             "Configure --ks-allow-dns to permit DNS before enabling."
         ) from exc
-    ips = sorted({info[4][0] for info in infos})
+    ips = sorted({str(info[4][0]) for info in infos})
     return ips
 
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import structlog
 
@@ -114,8 +114,8 @@ class ChromeBrowser:
         self.executable_path = executable_path
         self._playwright = None
         self._browser = None
-        self._context = None
-        self._page = None
+        self._context: Any = None
+        self._page: Any = None
         self._mfa_number = None
         self.cookies: dict[str, str] = {}
         self.url: str | None = None

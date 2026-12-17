@@ -32,7 +32,7 @@ try:
 
     _HAS_WEBAUTHN_UX = True
 except ImportError:  # pragma: no cover - depends on Qt build
-    QWebEngineWebAuthUxRequest = None
+    QWebEngineWebAuthUxRequest = None  # type: ignore[assignment,misc]
     _HAS_WEBAUTHN_UX = False
 
 from openconnect_saml import config

@@ -404,7 +404,7 @@ def _check_dns_resolution(host: str | None) -> CheckResult:
     hostname = parsed.hostname or host
     try:
         ips = socket.getaddrinfo(hostname, None)
-        unique = sorted({i[4][0] for i in ips})
+        unique = sorted({str(i[4][0]) for i in ips})
         return CheckResult(
             f"DNS: {hostname}",
             STATUS_OK,

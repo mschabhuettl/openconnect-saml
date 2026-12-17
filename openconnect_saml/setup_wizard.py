@@ -10,6 +10,7 @@ Run via: ``openconnect-saml setup``
 from __future__ import annotations
 
 import sys
+from typing import Any
 
 import structlog
 
@@ -327,7 +328,7 @@ def run_setup_wizard(advanced: bool = False) -> int:
             # Save explicit "none" too so future runs don't re-prompt for TOTP.
             cred_data["totp_source"] = totp_source
 
-    profile_data = {
+    profile_data: dict[str, Any] = {
         "server": server,
         "user_group": "",
         "name": profile_name,

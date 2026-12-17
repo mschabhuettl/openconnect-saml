@@ -58,20 +58,20 @@ class ProfileDialog(tk.Toplevel):
 
         frm = ttk.Frame(self, padding=12)
         frm.grid(row=0, column=0, sticky="nsew")
-        for i, (label, var, opts) in enumerate(
+        for i, (label, var, state) in enumerate(
             [
                 (
                     "Name (config key)",
                     self.name_var,
-                    {"state": "normal" if not name else "disabled"},
+                    "normal" if not name else "disabled",
                 ),
-                ("Server", self.server_var, {}),
-                ("Username (optional)", self.user_var, {}),
-                ("User group (optional)", self.group_var, {}),
+                ("Server", self.server_var, "normal"),
+                ("Username (optional)", self.user_var, "normal"),
+                ("User group (optional)", self.group_var, "normal"),
             ]
         ):
             ttk.Label(frm, text=label).grid(row=i, column=0, sticky="w", pady=2)
-            entry = ttk.Entry(frm, textvariable=var, width=32, **opts)
+            entry = ttk.Entry(frm, textvariable=var, width=32, state=state)
             entry.grid(row=i, column=1, sticky="ew", padx=(8, 0), pady=2)
 
         ttk.Label(frm, text="TOTP source").grid(row=4, column=0, sticky="w", pady=2)
@@ -224,7 +224,13 @@ class ProfileGui:
                 "",
                 "end",
                 iid=n,
-                values=(n, getattr(p, "server", ""), user, p.user_group or "", totp),
+                values=(
+                    n,
+                    getattr(p, "server", ""),
+                    user,
+                    getattr(p, "user_group", "") or "",
+                    totp,
+                ),
             )
         if names:
             tree.selection_set(names[0])

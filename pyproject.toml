@@ -65,6 +65,7 @@ dev = [
     "pytest-cov>=5.0",
     "pytest-httpserver>=1.0",
     "ruff>=0.4",
+    "mypy>=1.10",
     # With rich installed, structlog can print local variables in tracebacks.
     # The tests check that no secrets show up that way.
     "rich>=13.0",
@@ -94,6 +95,17 @@ ignore = ["E501"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["openconnect_saml"]
+
+[tool.mypy]
+packages = ["openconnect_saml"]
+python_version = "3.10"
+ignore_missing_imports = true
+disable_error_code = ["import-untyped", "annotation-unchecked"]
+
+# mypy cannot derive the types of attrs fields that have a converter.
+[[tool.mypy.overrides]]
+module = ["openconnect_saml.config", "openconnect_saml.authenticator"]
+disable_error_code = ["var-annotated", "misc"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

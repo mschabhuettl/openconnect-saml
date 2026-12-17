@@ -21,7 +21,7 @@ Please do not report security problems in a public issue. See
 
 - Start from `main` and keep it to one topic.
 - Add a test for changed behaviour.
-- Run `pytest`, `ruff check .` and `ruff format .`.
+- Run `pytest`, `ruff check .`, `ruff format .` and `mypy`.
 - Describe changes users notice under `## [Unreleased]` in
   `CHANGELOG.md`.
 - Leave the version number alone.
