@@ -12,11 +12,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--browser qt` clicked the buttons of the login page again every second,
   also while the page was still working, which could break the login. It
   now waits 5 seconds between two clicks. (Found by @gazpachoking)
+  This also applies to your own `auto_fill_rules`: all fields are filled in
+  first, then the first matching button is clicked. The same button gets
+  another click when other filled fields are visible, or after 15 seconds.
+  If a page needs several clicks in a row, its login now takes a few
+  seconds longer. You do not have to change your rules.
 - `--browser qt` submitted the page for the one-time code once before it
   had filled in the code.
 - `--browser qt` used the one-time code from the start of the login, even
   if it had expired since. It now gets a new one when the page asks for
-  the code.
+  the code. A password manager can therefore ask you to unlock it a second
+  time during the login. Keep it unlocked, or use `--totp-source none` and
+  type the code into the page.
 - Ctrl-C with `--reconnect` ended `openconnect` before it could restore
   routes and DNS settings. The program now waits for it, at most 10
   seconds. (Reported for `openconnect-sso` by László Vaskó)
