@@ -35,6 +35,10 @@ Choose the source with `--totp-source`, or `totp_source` in a profile:
 `local` needs the secret behind the QR code (a base32 text), not a 6-digit
 code.
 
+The Qt browser gets a code when the login starts, and a new one if the page
+asks for it after the first has expired. A password manager can then ask
+you to unlock it again.
+
 With the Qt and Chromium browsers you can also use `none` and type the code
 into the login page.
 

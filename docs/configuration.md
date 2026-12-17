@@ -85,6 +85,10 @@ selector = "input[type=submit]"
 action = "click"              # click, or stop to leave the page to you
 ```
 
+The browser goes through the rules once a second. It fills in all fields
+first, then clicks the first button that matches and waits at least 5
+seconds before the next click. `stop` ends this for the page.
+
 Your rules replace the built-in ones, which are made for Microsoft logins.
 
 ## Old files
