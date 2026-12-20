@@ -6,6 +6,8 @@ import logging
 import os
 import sys
 
+import structlog
+
 import openconnect_saml
 from openconnect_saml import __version__, app, config
 
@@ -89,7 +91,7 @@ def _add_connection_args(parser):
     )
     parser.add_argument(
         "--browser-display-mode",
-        help="Controls browser window visibility.",
+        help="Show or hide the browser window (Qt and Chrome).",
         choices=["shown", "hidden"],
         metavar="DISPLAY-MODE",
         nargs="?",
@@ -168,7 +170,7 @@ def _add_connection_args(parser):
         choices=LogLevel.choices(),
         default=LogLevel.INFO,
     )
-    # ``openconnect_args`` is no longer a REMAINDER positional — argparse's
+    # ``openconnect_args`` is no longer a REMAINDER positional - argparse's
     # REMAINDER greedily eats every flag after the profile name (including
     # known ones like ``--reconnect``), so ``connect uni --reconnect`` ended
     # up forwarding ``--reconnect`` to openconnect, which prefix-matched it
@@ -282,6 +284,30 @@ def _add_connection_args(parser):
         help="Maximum reconnection attempts (default: unlimited)",
     )
 
+    local_group = parser.add_argument_group(
+        "Local mode (no root, no network interface; needs ocproxy)"
+    )
+    local_group.add_argument(
+        "--socks",
+        metavar="PORT",
+        default=None,
+        help="Open a SOCKS5 proxy into the VPN on this computer. 'auto' picks a free port.",
+    )
+    local_group.add_argument(
+        "--forward",
+        dest="forwards",
+        metavar="PORT:HOST:PORT",
+        action="append",
+        default=None,
+        help="Forward a port of this computer to HOST:PORT in the VPN. Repeatable.",
+    )
+    local_group.add_argument(
+        "--json",
+        action="store_true",
+        default=False,
+        help="With --socks or --forward: report ports and state as JSON lines on stdout",
+    )
+
     route_group = parser.add_argument_group("Split-tunnel routing")
     route_group.add_argument(
         "--route",
@@ -307,7 +333,7 @@ def _add_connection_args(parser):
         default=False,
     )
 
-    ks_group = parser.add_argument_group("Kill-switch (Linux only)")
+    ks_group = parser.add_argument_group("Kill-switch (Linux; experimental on macOS)")
     ks_group.add_argument(
         "--kill-switch",
         dest="kill_switch",
@@ -358,7 +384,7 @@ def _add_connection_args(parser):
         default=False,
         help=(
             "Run openconnect directly without prepending sudo/doas. "
-            "Use this when openconnect doesn't need root — e.g. with "
+            "Use this when openconnect doesn't need root - e.g. with "
             "openconnect's --script-tun, where the script handles the "
             "tunnel and no kernel TUN device is created."
         ),
@@ -378,9 +404,23 @@ def _add_connection_args(parser):
         action="store_true",
         default=False,
         help=(
-            "Allow legacy / weak SSL renegotiation when talking to the "
-            "VPN gateway. Forwarded to openconnect as --allow-insecure-crypto. "
-            "Needed for some old Cisco appliances; otherwise leave off."
+            "Allow legacy TLS renegotiation and legacy cipher suites during "
+            "the SAML auth phase. Needed for some old Cisco appliances "
+            "(typical symptom: SSLV3_ALERT_HANDSHAKE_FAILURE); otherwise "
+            "leave off. Not forwarded to openconnect: if the tunnel itself "
+            "needs it, pass `-- --allow-insecure-crypto`."
+        ),
+    )
+    connection_group.add_argument(
+        "--strap",
+        dest="strap",
+        action="store_true",
+        default=False,
+        help=(
+            "Experimental: bind the VPN session to a client key (Cisco "
+            "STRAP), which some gateways such as Meraki MX require. Needs "
+            "openconnect 9.0 or newer (9.20 or newer for gateways with "
+            "TLS 1.3) and the 'cryptography' package."
         ),
     )
     connection_group.add_argument(
@@ -411,14 +451,14 @@ def _add_connection_args(parser):
         dest="cert",
         default=None,
         metavar="FILE",
-        help="Path to a client certificate (PEM) — passed to openconnect as --certificate",
+        help="Path to a client certificate (PEM) - passed to openconnect as --certificate",
     )
     cert_group.add_argument(
         "--cert-key",
         dest="cert_key",
         default=None,
         metavar="FILE",
-        help="Path to the client cert's private key (PEM) — passed as --sslkey",
+        help="Path to the client cert's private key (PEM) - passed as --sslkey",
     )
     connection_group.add_argument("--timeout", dest="timeout", type=int, default=None)
     connection_group.add_argument(
@@ -431,7 +471,12 @@ def _add_connection_args(parser):
 
     ui_group = parser.add_argument_group("UI options")
     ui_group.add_argument("--window-size", dest="window_size", default=None)
-    ui_group.add_argument("--useragent", dest="useragent", default=None)
+    ui_group.add_argument(
+        "--useragent",
+        dest="useragent",
+        default=None,
+        help="User agent openconnect sends to the gateway (not used during the login)",
+    )
     return parser
 
 
@@ -450,7 +495,7 @@ def _add_global_args(parser):
         dest="quiet",
         action="store_true",
         default=False,
-        help="Suppress informational output; only errors are printed",
+        help="Print only warnings and errors",
     )
 
 
@@ -698,7 +743,7 @@ def create_argparser():
     # tui
     subparsers.add_parser("tui", help="Interactive terminal UI (rich-based)")
 
-    # run — connect, run a command, disconnect on exit
+    # run - connect, run a command, disconnect on exit
     run_parser = subparsers.add_parser(
         "run",
         help="Connect to a profile, run a command, then disconnect (transient session)",
@@ -927,7 +972,7 @@ def _recover_connect_options_from_remainder(args):
 
     1. Cover legacy callers that build ``args.openconnect_args`` manually.
     2. Hoist wrapper-only flags that the user mistakenly placed after a
-       ``--`` separator (e.g. ``connect work -- --no-cert-check`` — the
+       ``--`` separator (e.g. ``connect work -- --no-cert-check`` - the
        ``--`` tells argparse to stop parsing, so ``--no-cert-check`` ends
        up forwarded to ``openconnect`` instead of activating wrapper-side
        TLS bypass). When we recognise such a flag, we hoist it back onto
@@ -939,7 +984,7 @@ def _recover_connect_options_from_remainder(args):
         return
 
     # Wrapper-only flags that don't exist in openconnect's own argv vocabulary.
-    # Putting them after ``--`` is almost always a user mistake — they expected
+    # Putting them after ``--`` is almost always a user mistake - they expected
     # the wrapper to act on them but the ``--`` makes argparse skip past.
     bool_flags = {
         "--no-cert-check": "no_cert_check",
@@ -1200,6 +1245,9 @@ def _handle_disconnect_command(args):
     import difflib
 
     available = [s.profile for s in list_active()]
+    if profile in available:
+        print(f"Could not disconnect '{profile}'; it is still connected.")
+        return 1
     close = difflib.get_close_matches(profile, available, n=3, cutoff=0.6)
     print(f"No active session for profile '{profile}'.")
     if close:
@@ -1392,6 +1440,36 @@ _GLOBAL_FLAGS: dict[str, int] = {
 }
 
 
+def _subcommand_first(argv):
+    """Accept options of ``connect`` before the word itself.
+
+    ``--no-totp connect work`` becomes ``connect --no-totp work``.
+    """
+    if not _is_legacy_invocation(argv):
+        return argv
+    end = argv.index("--") if "--" in argv else len(argv)
+    for i, token in enumerate(argv[:end]):
+        if token in _KNOWN_SUBCOMMANDS:
+            # Is it a word of its own, or the value of the option before it?
+            parser = create_legacy_argparser()
+            _, unknown = parser.parse_known_args([*argv[:i], "word"])
+            if unknown != ["word"]:
+                continue
+            if token != "connect":
+                parser.error(f"{token!r} must come before its options")
+            # --config and --quiet belong to the main parser.
+            main, rest = [], argv[:i]
+            for flag, values in _GLOBAL_FLAGS.items():
+                while flag in rest:
+                    at = rest.index(flag)
+                    main += rest[at : at + 1 + values]
+                    del rest[at : at + 1 + values]
+            main += [word for word in rest if word.startswith("--config=")]
+            rest = [word for word in rest if not word.startswith("--config=")]
+            return [*main, token, *rest, *argv[i + 1 :]]
+    return argv
+
+
 def _is_legacy_invocation(argv):
     """Check if the invocation uses legacy (no-subcommand) style.
 
@@ -1463,7 +1541,7 @@ def _maybe_first_run_hint(argv) -> None:
     if cfg.profiles or cfg.default_profile:
         return
     print(
-        "👋 Looks like this is your first run — no profiles configured yet.",
+        "Looks like this is your first run - no profiles configured yet.",
         file=sys.stderr,
     )
     print(
@@ -1489,6 +1567,22 @@ def _print_version(check: bool = False) -> int:
     return 0
 
 
+def _configure_default_logging() -> None:
+    """Log to stderr and render tracebacks without local variables.
+
+    This covers everything logged before ``app.run`` sets up its own logger.
+    By default structlog writes to stdout and, with rich installed, prints the
+    local variables of every frame.
+    """
+    structlog.configure(
+        processors=[
+            structlog.stdlib.add_log_level,
+            structlog.dev.ConsoleRenderer(exception_formatter=structlog.dev.plain_traceback),
+        ],
+        logger_factory=lambda *_: structlog.PrintLogger(sys.stderr),
+    )
+
+
 def _force_utf8_streams() -> None:
     """On Windows the default console codepage (cp1252) can't encode
     Unicode glyphs we use freely in CLI output (``→``, ``✓``, ``✗``, …).
@@ -1509,7 +1603,8 @@ def _force_utf8_streams() -> None:
 
 def main():
     _force_utf8_streams()
-    argv = sys.argv[1:]
+    _configure_default_logging()
+    argv = _subcommand_first(sys.argv[1:])
 
     # 'service' has its own parser because it conflicts with the main one
     if len(argv) > 0 and argv[0] == "service":

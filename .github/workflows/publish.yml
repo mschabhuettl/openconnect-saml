@@ -17,7 +17,7 @@ permissions:
 jobs:
   tests:
     # Re-run the full test matrix on the tagged commit. PyPI only sees
-    # builds where every job here was green — including the Windows runner.
+    # builds where every job here was green - including the Windows runner.
     name: Tests (gate)
     uses: ./.github/workflows/test.yml
 
@@ -25,10 +25,10 @@ jobs:
     needs: tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: uv build
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
@@ -51,7 +51,7 @@ jobs:
   # Smoke-only download-artifact exerciser for non-tag runs (manual
   # workflow_dispatch + the temporary branch-test trigger). Validates
   # the upload→download round-trip without actually pushing to PyPI.
-  # On a real tag push this job is skipped — the publish job
+  # On a real tag push this job is skipped - the publish job
   # already exercises download-artifact for real.
   artifact-roundtrip-check:
     name: Artifact round-trip (non-tag runs)

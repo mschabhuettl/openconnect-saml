@@ -18,7 +18,7 @@ permissions:
 jobs:
   tests:
     # Re-run the full test matrix on the tagged commit. Releases only ship
-    # if every job here is green — including the Windows runner.
+    # if every job here is green - including the Windows runner.
     name: Tests (gate)
     uses: ./.github/workflows/test.yml
 
@@ -27,12 +27,12 @@ jobs:
     needs: tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@v10.4.2
       - run: uv build
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
@@ -44,7 +44,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - uses: actions/download-artifact@v8
@@ -76,7 +76,7 @@ jobs:
   # Smoke-only download-artifact exerciser for non-tag runs (manual
   # workflow_dispatch + the temporary branch-test trigger). Validates
   # the upload→download round-trip without firing github-release or
-  # trigger-aur. On a real tag push this job is skipped — the
+  # trigger-aur. On a real tag push this job is skipped - the
   # github-release job already exercises download-artifact for real.
   artifact-roundtrip-check:
     name: Artifact round-trip (non-tag runs)

@@ -42,7 +42,7 @@ def headless_auth_with_script(mock_credentials):
     )
 
 
-# ─── HeadlessAuthenticator init ───────────────────────────────────────────────
+# HeadlessAuthenticator init
 
 
 class TestAuthScriptHeadlessInit:
@@ -58,7 +58,7 @@ class TestAuthScriptHeadlessInit:
         assert auth.auth_script == "/path/to/script.sh"
 
 
-# ─── _run_auth_script unit tests ──────────────────────────────────────────────
+# _run_auth_script unit tests
 
 
 class TestRunAuthScriptExecution:
@@ -89,7 +89,7 @@ class TestRunAuthScriptExecution:
             # Script-runner uses the authenticator's configurable timeout
             # (set via fixture to 5s) rather than the previous hardcoded 30s.
             assert call_args[1]["timeout"] == 5
-            # Subprocess env is restricted to PATH + HOME — the script
+            # Subprocess env is restricted to PATH + HOME - the script
             # explicitly does not inherit our REQUESTS_CA_BUNDLE / AWS keys
             # / keyring tokens etc.
             env = call_args[1]["env"]
@@ -142,7 +142,7 @@ class TestRunAuthScriptExecution:
             )
 
 
-# ─── Async authenticate integration ───────────────────────────────────────────
+# Async authenticate integration
 
 
 class TestAuthScriptAsyncIntegration:
@@ -210,7 +210,7 @@ class TestAuthScriptAsyncIntegration:
             mock_callback.assert_not_called()
 
 
-# ─── CLI argument parsing ─────────────────────────────────────────────────────
+# CLI argument parsing
 
 
 class TestAuthScriptCLI:
@@ -243,7 +243,7 @@ class TestAuthScriptCLI:
         assert args.auth_script is None
 
 
-# ─── ProfileConfig persistence ────────────────────────────────────────────────
+# ProfileConfig persistence
 
 
 class TestAuthScriptProfilePersistence:
@@ -300,7 +300,7 @@ class TestAuthScriptProfilePersistence:
         assert profile.auth_script is None
 
 
-# ─── Profile-source security warning ───────────────────────────────────────────
+# Profile-source security warning
 
 
 class TestAuthScriptProfileSourceWarning:
@@ -318,7 +318,7 @@ class TestAuthScriptProfileSourceWarning:
         from unittest.mock import patch
 
         # Recreate the resolution logic from app.py: CLI > profile.
-        # We don't need the full _run() path — just the resolution
+        # We don't need the full _run() path - just the resolution
         # block + the warning side effect.
         args = SimpleNamespace(auth_script=None, profile_name="work")
         selected_profile = SimpleNamespace(auth_script="/usr/local/bin/x.sh")
@@ -384,7 +384,7 @@ class TestAuthScriptProfileSourceWarning:
         """
         from types import SimpleNamespace
 
-        # SimpleNamespace without auth_script — analogue of HostProfile.
+        # SimpleNamespace without auth_script - analogue of HostProfile.
         host_profile = SimpleNamespace(name="x")
         # Should not raise.
         result = getattr(host_profile, "auth_script", None)

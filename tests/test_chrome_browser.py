@@ -70,6 +70,14 @@ class TestChromeBrowser:
             "https://login.example.com/saml", "https://login.example.com/other"
         )
 
+    @staticmethod
+    def _browser():
+        """A browser whose page has the synchronous set_default_timeout()."""
+        browser = AsyncMock()
+        page = browser.new_context.return_value.new_page.return_value
+        page.set_default_timeout = MagicMock()
+        return browser
+
     @patch("openconnect_saml.browser.chrome.ChromeBrowser.spawn", new_callable=AsyncMock)
     @patch("openconnect_saml.browser.chrome.ChromeBrowser.close", new_callable=AsyncMock)
     def test_context_manager(self, mock_close, mock_spawn):
@@ -93,7 +101,7 @@ class TestChromeBrowser:
             browser = ChromeBrowser(channel="chrome")
 
             mock_chromium = MagicMock()
-            mock_chromium.launch = AsyncMock()
+            mock_chromium.launch = AsyncMock(return_value=self._browser())
             mock_pw = MagicMock()
             mock_pw.chromium = mock_chromium
             mock_pw.stop = AsyncMock()
@@ -110,9 +118,24 @@ class TestChromeBrowser:
         asyncio.run(_test())
 
     @_skip_no_playwright
+    def test_missing_display_is_named(self):
+        from openconnect_saml.browser.chrome import ChromeBrowser
+
+        error = Exception("BrowserType.launch: ... headed browser without having a XServer running")
+        mock_pw = MagicMock(stop=AsyncMock())
+        mock_pw.chromium.launch = AsyncMock(side_effect=error)
+        mock_async_pw = MagicMock(start=AsyncMock(return_value=mock_pw))
+
+        with (
+            patch("playwright.async_api.async_playwright", return_value=mock_async_pw),
+            pytest.raises(RuntimeError, match="--browser-display-mode hidden"),
+        ):
+            asyncio.run(ChromeBrowser(headless=False).spawn())
+
+    @_skip_no_playwright
     def test_no_channel_means_no_channel_arg(self):
         """When ``channel`` is None (default), Playwright's launch() must
-        NOT receive a ``channel`` kwarg — otherwise we'd accidentally
+        NOT receive a ``channel`` kwarg - otherwise we'd accidentally
         pin to a non-existent channel."""
         from openconnect_saml.browser.chrome import ChromeBrowser
 
@@ -120,7 +143,7 @@ class TestChromeBrowser:
             browser = ChromeBrowser()  # channel defaults to None
 
             mock_chromium = MagicMock()
-            mock_chromium.launch = AsyncMock()
+            mock_chromium.launch = AsyncMock(return_value=self._browser())
             mock_pw = MagicMock()
             mock_pw.chromium = mock_chromium
             mock_pw.stop = AsyncMock()
@@ -156,7 +179,7 @@ class TestChromeBrowser:
             browser = ChromeBrowser(executable_path=str(fake_bin))
 
             mock_chromium = MagicMock()
-            mock_chromium.launch = AsyncMock()
+            mock_chromium.launch = AsyncMock(return_value=self._browser())
             mock_pw = MagicMock()
             mock_pw.chromium = mock_chromium
             mock_pw.stop = AsyncMock()
@@ -184,7 +207,7 @@ class TestChromeBrowser:
             browser = ChromeBrowser(executable_path=str(fake_bin), channel="chrome")
 
             mock_chromium = MagicMock()
-            mock_chromium.launch = AsyncMock()
+            mock_chromium.launch = AsyncMock(return_value=self._browser())
             mock_pw = MagicMock()
             mock_pw.chromium = mock_chromium
             mock_pw.stop = AsyncMock()
@@ -535,3 +558,68 @@ class TestPersistentProfile:
             assert profile_dir.is_dir()
 
         asyncio.run(_test())
+
+
+class TestTokenAndNumber:
+    LOGIN = "https://vpn.example.com/login"
+    FINAL = "https://vpn.example.com/final"
+
+    def _run(self, steps, monkeypatch):
+        """``steps`` are (address, cookie value) per round, returns the cookies and the rounds."""
+        from openconnect_saml.browser import chrome
+
+        rounds = iter(steps)
+        page, context = AsyncMock(), AsyncMock()
+        hidden = AsyncMock(is_visible=AsyncMock(return_value=False))
+        hidden.first = hidden
+        page.locator = MagicMock(return_value=hidden)
+
+        def follow(*_, **__):
+            page.url, value = next(rounds)
+            context.cookies.return_value = [{"name": "token", "value": value}] if value else []
+
+        page.goto.side_effect = follow
+        page.wait_for_load_state.side_effect = follow
+        monkeypatch.setattr(chrome.asyncio, "sleep", AsyncMock())
+        browser = chrome.ChromeBrowser()
+        browser._page, browser._context = page, context
+        cookies = asyncio.run(
+            browser.authenticate_at(self.LOGIN, final_url=self.FINAL, token_cookie_name="token")
+        )
+        return cookies, len(steps) - len(list(rounds))
+
+    def test_placeholder_cookie_is_not_the_token(self, monkeypatch):
+        steps = [
+            (self.LOGIN, "placeholder"),
+            ("https://idp.example.com/saml", "placeholder"),
+            ("https://vpn.example.com/idp", "placeholder"),
+            (self.FINAL, "real"),
+        ]
+        assert self._run(steps, monkeypatch) == ({"token": "real"}, 4)
+
+    def test_token_is_taken_at_once_if_the_final_page_redirects(self, monkeypatch):
+        steps = [(self.LOGIN, None), ("https://vpn.example.com/portal", "real"), ("never", None)]
+        assert self._run(steps, monkeypatch) == ({"token": "real"}, 2)
+
+    def test_single_sign_on_without_a_page_in_between(self, monkeypatch):
+        steps = [("https://vpn.example.com/portal", "real"), ("never", None)]
+        assert self._run(steps, monkeypatch) == ({"token": "real"}, 1)
+
+    def test_number_is_shown_once(self, monkeypatch):
+        from openconnect_saml.browser import chrome
+
+        texts = iter(["42", "42", " 7 ", "\x1b[2J", ""])
+        element = AsyncMock(inner_text=AsyncMock(side_effect=lambda: next(texts)))
+        element.first = element
+        browser = chrome.ChromeBrowser()
+        browser._page = MagicMock(locator=MagicMock(return_value=element))
+        log = MagicMock()
+        monkeypatch.setattr(chrome, "logger", log)
+
+        async def detect():
+            for _ in range(5):
+                assert await browser._detect_mfa_challenge()
+
+        asyncio.run(detect())
+        shown = [call.args[0] for call in log.info.call_args_list]
+        assert shown == ["Enter 42 in the authenticator app", "Enter 7 in the authenticator app"]

@@ -171,7 +171,7 @@ class TestRunSetupWizard:
         mock_config.save.assert_not_called()
 
 
-# --------------------------------------------------------------- prompt edge cases
+# prompt edge cases
 
 
 class TestPromptInterruption:
@@ -202,7 +202,7 @@ class TestPromptInterruption:
         assert exc_info.value.code == 1
 
 
-# ---------------------------------------------------- _scan_anyconnect_xml_dirs
+# _scan_anyconnect_xml_dirs
 
 
 class TestScanAnyConnectXmlDirs:
@@ -228,7 +228,7 @@ class TestScanAnyConnectXmlDirs:
         assert not any(p.endswith("ignore.txt") for p in result)
 
 
-# ------------------------------------------------------- _maybe_offer_xml_import
+# _maybe_offer_xml_import
 
 
 class TestMaybeOfferXmlImport:
@@ -319,7 +319,7 @@ class TestMaybeOfferXmlImport:
         assert "could not parse" in capsys.readouterr().out
 
 
-# --------------------------------------------------------- additional wizard branches
+# additional wizard branches
 
 
 class TestRunWizardExtras:

@@ -1,8 +1,6 @@
-"""Tests for interactive_tui — import safety and entrypoint guards.
+"""Tests for interactive_tui - import safety and entrypoint guards.
 
-interactive_tui.py is excluded from coverage measurement (it requires a real
-terminal), but the POSIX-guard logic and the friendly Windows error message
-are fully testable via unit tests.
+The interface itself needs a real terminal and is not tested here.
 """
 
 from __future__ import annotations
@@ -11,9 +9,7 @@ import importlib
 import sys
 from unittest.mock import MagicMock, patch
 
-# ---------------------------------------------------------------------------
 # Import-safety: module must load without termios/tty present
-# ---------------------------------------------------------------------------
 
 
 class TestModuleImportSafety:
@@ -39,9 +35,7 @@ class TestModuleImportSafety:
                 importlib.import_module(mod_name)
 
 
-# ---------------------------------------------------------------------------
 # Entrypoint guard: friendly message when POSIX TTY support is absent
-# ---------------------------------------------------------------------------
 
 
 class TestRunPosixGuard:

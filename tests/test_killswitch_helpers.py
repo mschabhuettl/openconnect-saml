@@ -1,10 +1,7 @@
 """Tests for openconnect_saml.killswitch helper functions.
 
-Targets the small platform / resolve / privilege-tool helpers
-that don't need a real iptables / pf running. Improves the
-killswitch.py coverage from ~64% upward. The full-pipeline
-tests (apply / teardown of actual iptables rules) live in
-``test_killswitch.py`` and are skipped off Linux.
+These need no real iptables or pf. Applying and removing rules is tested
+in ``test_killswitch.py``, which is skipped off Linux.
 """
 
 from __future__ import annotations
@@ -14,7 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
-# ---------------------------------------------------------------- _platform_check
+# _platform_check
 
 
 class TestPlatformCheck:
@@ -46,7 +43,7 @@ class TestPlatformCheck:
             _platform_check()
 
 
-# ---------------------------------------------------------------- _backend_name
+# _backend_name
 
 
 class TestBackendName:
@@ -63,7 +60,7 @@ class TestBackendName:
         assert _backend_name() == "pf"
 
 
-# ---------------------------------------------------------------- _find_privilege_tool
+# _find_privilege_tool
 
 
 class TestFindPrivilegeTool:
@@ -112,7 +109,7 @@ class TestFindPrivilegeTool:
         assert _find_privilege_tool(None) is None
 
 
-# ---------------------------------------------------------------- _resolve_server_ips
+# _resolve_server_ips
 
 
 class TestResolveServerIps:
@@ -160,7 +157,7 @@ class TestResolveServerIps:
             _resolve_server_ips("nope.example.invalid")
 
 
-# ---------------------------------------------------------------- _is_ipv6
+# _is_ipv6
 
 
 class TestIsIpv6:

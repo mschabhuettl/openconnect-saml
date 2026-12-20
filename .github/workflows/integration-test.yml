@@ -16,10 +16,10 @@ jobs:
         os: [ubuntu-latest, macos-latest]
         python-version: ["3.10", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -35,7 +35,7 @@ jobs:
       - name: CLI smoke test
         run: |
           openconnect-saml --help
-          openconnect-saml --version || true
+          openconnect-saml --version
 
       - name: Module import test
         run: |
@@ -53,7 +53,7 @@ jobs:
           from openconnect_saml.authenticator import Authenticator
           print('Authenticator module OK')
           
-          print('All imports successful ✅')
+          print('All imports successful')
           "
 
       - name: Config creation test
@@ -71,27 +71,27 @@ jobs:
           print(f'Default rules: {len(rules)} entries')
           assert len(rules) > 0, 'No default rules!'
           
-          print('Config tests OK ✅')
+          print('Config tests OK')
           "
 
       - name: Security features test
         run: |
           python -c "
           from openconnect_saml.authenticator import Authenticator, SSLLegacyAdapter
-          print('Authenticator + SSL Legacy Adapter OK ✅')
+          print('Authenticator + SSL Legacy Adapter OK')
           
           from openconnect_saml.config import Credentials
           c = Credentials(username='test')
           r = repr(c)
           assert 'password' not in r.lower() or '***' in r, 'Password leaked in repr!'
-          print('Credential safety OK ✅')
+          print('Credential safety OK')
           "
 
   pip-install-test:
     name: pip install from PyPI
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -105,3 +105,34 @@ jobs:
         run: |
           openconnect-saml --help
           python -c "from openconnect_saml import __version__; print(f'PyPI version: {__version__}')"
+
+  local-mode:
+    name: Local mode with a test gateway
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the test gateway
+        run: docker build -t local-gateway tests/local_gateway
+
+      - name: Run the tests
+        run: docker run --rm --privileged -v "$PWD:/src:ro" local-gateway
+
+  local-mode-macos:
+    name: Local mode on macOS
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Install
+        run: |
+          brew install ocproxy
+          pip install ".[dev]"
+
+      - name: Run the tests
+        run: python -m pytest -v -rs tests/test_local_mode.py

@@ -2,8 +2,10 @@ import asyncio
 import contextlib
 import json
 import multiprocessing
+import os
 import signal
 import sys
+import time
 from importlib import resources
 from urllib.parse import urlparse
 
@@ -30,10 +32,11 @@ try:
 
     _HAS_WEBAUTHN_UX = True
 except ImportError:  # pragma: no cover - depends on Qt build
-    QWebEngineWebAuthUxRequest = None
+    QWebEngineWebAuthUxRequest = None  # type: ignore[assignment,misc]
     _HAS_WEBAUTHN_UX = False
 
 from openconnect_saml import config
+from openconnect_saml.redact import url_for_log
 
 app = None
 profile = None
@@ -41,7 +44,7 @@ logger = structlog.get_logger("webengine")
 
 
 def configure_webengine_logger():
-    """Configure structlog for the webengine subprocess to use stderr (#208)."""
+    """Configure structlog for the webengine subprocess to use stderr."""
     import logging as _logging
 
     structlog.configure(
@@ -81,7 +84,9 @@ class StartupInfo:
 @attr.s
 class SetCookie:
     name = attr.ib()
-    value = attr.ib()
+    # Messages from the browser process are logged at DEBUG; the value may
+    # be the SSO token.
+    value = attr.ib(repr=False)
 
 
 class Process(multiprocessing.Process):
@@ -112,7 +117,7 @@ class Process(multiprocessing.Process):
         global app
         global profile
 
-        # Redirect all logging to stderr to avoid polluting stdout (#208)
+        # Redirect all logging to stderr to avoid polluting stdout
         configure_webengine_logger()
 
         signal.signal(signal.SIGTERM, on_sigterm)
@@ -123,15 +128,20 @@ class Process(multiprocessing.Process):
         argv = sys.argv.copy()
         if self.display_mode == config.DisplayMode.HIDDEN:
             argv += ["-platform", "minimal"]
+            # Nothing is drawn, but Chromium still tries GPU compositing
+            # against the minimal platform and logs D3D/Skia errors per frame.
+            os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (
+                os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "") + " --disable-gpu"
+            ).strip()
         app = QApplication(argv)
         profile = QWebEngineProfile("openconnect-saml")
 
         if self.proxy:
             parsed = urlparse(self.proxy)
             if parsed.scheme.startswith("socks5"):
-                proxy_type = QNetworkProxy.Socks5Proxy
+                proxy_type = QNetworkProxy.ProxyType.Socks5Proxy
             elif parsed.scheme.startswith("http"):
-                proxy_type = QNetworkProxy.HttpProxy
+                proxy_type = QNetworkProxy.ProxyType.HttpProxy
             else:
                 raise ValueError("Unsupported proxy type", parsed.scheme)
             proxy = QNetworkProxy(proxy_type, parsed.hostname, parsed.port)
@@ -210,7 +220,7 @@ class WebBrowser(QWebEngineView):
         """
         if not _HAS_WEBAUTHN_UX:
             logger.warning(
-                "QtWebEngine < 6.7 detected — hardware security keys (FIDO2/WebAuthn) "
+                "QtWebEngine < 6.7 detected - hardware security keys (FIDO2/WebAuthn) "
                 "are not supported in qt mode. Use --browser chrome instead."
             )
             return
@@ -223,7 +233,7 @@ class WebBrowser(QWebEngineView):
         )
         if signal_name is None:
             logger.warning(
-                "QtWebEngine has QWebEngineWebAuthUxRequest but no UX signal — "
+                "QtWebEngine has QWebEngineWebAuthUxRequest but no UX signal - "
                 "hardware security keys may not work."
             )
             return
@@ -234,7 +244,7 @@ class WebBrowser(QWebEngineView):
         """Verbose tracing for the WebAuthn-not-firing follow-up on #24.
 
         QtWebEngine doesn't reliably surface "DUO asked for a security
-        key but the OS-level WebAuthn API was unreachable" — the
+        key but the OS-level WebAuthn API was unreachable" - the
         ``webAuthUxRequested`` signal simply never fires. Without the
         usual JS console + permission-request hooks the user sees
         nothing in ``--log-level DEBUG`` either.
@@ -245,7 +255,7 @@ class WebBrowser(QWebEngineView):
         - every ``console.log/warn/error`` from the IdP page (DUO is
           chatty about WebAuthn capability detection);
         - every ``featurePermissionRequested`` (Geolocation, Mic,
-          Camera, Notifications) — gives a hint when DUO probes for
+          Camera, Notifications) - gives a hint when DUO probes for
           capabilities the IdP needs;
         - libfido2 availability on the host. QtWebEngine on Linux
           delegates the actual hardware-key ceremony to libfido2; if
@@ -253,21 +263,21 @@ class WebBrowser(QWebEngineView):
           key won't blink even when the JS-side WebAuthn API is
           available.
         """
-        # JavaScript console messages — re-route through our logger.
+        # JavaScript console messages - re-route through our logger.
         # ``QWebEnginePage.javaScriptConsoleMessage`` is normally a
         # virtual we'd subclass, but assigning a callable on the
         # instance also works and keeps the diagnostic local.
         page.javaScriptConsoleMessage = self._log_js_console
         # ``featurePermissionRequested`` / ``selectClientCertificate``
         # fire when JS asks for capabilities QtWebEngine gates. WebHID
-        # / WebUSB are *not* available in QtWebEngine 6.x at all —
+        # / WebUSB are *not* available in QtWebEngine 6.x at all -
         # if DUO falls back to the WebUSB path on key-detection, that
         # explains the no-blink behaviour.
         if hasattr(page, "featurePermissionRequested"):
             page.featurePermissionRequested.connect(
                 lambda url, feat: logger.debug(
                     "Feature permission probed by IdP",
-                    url=url.toString(),
+                    url=url_for_log(url.toString()),
                     feature=int(feat),
                 )
             )
@@ -282,7 +292,9 @@ class WebBrowser(QWebEngineView):
         # the WebAuthn redirect happens via a hash fragment that
         # ``loadFinished`` alone misses.
         if hasattr(page, "urlChanged"):
-            page.urlChanged.connect(lambda url: logger.debug("URL changed", url=url.toString()))
+            page.urlChanged.connect(
+                lambda url: logger.debug("URL changed", url=url_for_log(url.toString()))
+            )
 
         self._log_libfido2_availability()
 
@@ -392,7 +404,7 @@ class WebBrowser(QWebEngineView):
             request.cancel()
 
     def createWindow(self, type):
-        if type == QWebEnginePage.WebDialog:
+        if type == QWebEnginePage.WebWindowType.WebDialog:
             self._popupWindow = WebPopupWindow(self.page().profile())
             return self._popupWindow.view()
 
@@ -425,7 +437,43 @@ autoFill();
                 )
                 self.page().scripts().insert(script)
 
+            self._credentials = credentials
+            self._code = None
+            self._code_expires = 0
+            self._code_timer = QTimer(self)
+            self._code_timer.timeout.connect(self._check_code)
+            self._code_timer.start(500)
+
         self.load(QUrl(url))
+
+    def _check_code(self):
+        self.page().runJavaScript(
+            "window.autoFillState?.codeExpired",
+            QWebEngineScript.ScriptWorldId.ApplicationWorld.value,
+            self._renew_code,
+        )
+
+    def _renew_code(self, expired):
+        """Give the page a new one-time code if it shows the field and the old code expired."""
+        if not expired or not self._code_timer.isActive():
+            return
+        if time.time() >= self._code_expires:
+            # Getting a code can open a dialog, do not ask for another one meanwhile.
+            self._code_timer.stop()
+            expires = code_expires()  # Before the call, which can take seconds.
+            self._code = self._credentials.totp
+            if not self._code:
+                logger.warning("No new one-time code available, please enter it yourself")
+                return
+            self._code_expires = expires
+            self._code_timer.start()
+            if time.time() >= expires:
+                return  # Too old already, the next round gets another one.
+        self.page().runJavaScript(
+            f"Object.assign(window.autoFillState ?? {{}}, {{code: {json.dumps(self._code)}, "
+            f"codeExpires: {self._code_expires * 1000}, codeExpired: false}})",
+            QWebEngineScript.ScriptWorldId.ApplicationWorld.value,
+        )
 
     def _on_cookie_added(self, cookie):
         logger.debug("Cookie set", name=to_str(cookie.name()))
@@ -433,7 +481,7 @@ autoFill();
 
     def _on_load_finished(self, success):
         url = self.page().url().toString()
-        logger.debug("Page loaded", url=url)
+        logger.debug("Page loaded", url=url_for_log(url))
 
         self._on_update(Url(url))
 
@@ -444,7 +492,7 @@ class WebPopupWindow(QWidget):
         self._view = QWebEngineView(self)
 
         super().setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        super().setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Minimum)
+        super().setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Minimum)
 
         layout = QVBoxLayout()
         super().setLayout(layout)
@@ -471,19 +519,56 @@ def to_str(qval):
     return bytes(qval).decode()
 
 
+def code_expires():
+    """The time when a one-time code from now expires."""
+    return (int(time.time()) // 30 + 1) * 30
+
+
+# Runs once a second. A click ends the round, and the next one has to wait: a
+# second click while the page still works on the first breaks logins at Entra.
+# The same element gets another one if other fields are visible now, or much later.
+CLICK_SCRIPT = """
+var state = window.autoFillState ??= {last: -Infinity};
+var clicks = [], visible = [];
+function clickOne() {
+    var now = performance.now();
+    if (visible.join() !== state.visible) {
+        state.visible = visible.join();
+        state.clicked = new WeakMap();
+    }
+    if (now - state.last < 5000) { return; }
+    // Only now, because filling a field can make the page draw its buttons again.
+    var elem = clicks.map(selector => document.querySelector(selector))
+        .find(e => e && now - (state.clicked.get(e) ?? -Infinity) >= 15000);
+    if (!elem) { return; }
+    state.last = now;
+    state.clicked.set(elem, now);
+    elem.dispatchEvent(new Event("focus"));
+    elem.click();
+}
+"""
+
+
 def get_selectors(rules, credentials):
-    statements = []
+    statements = [CLICK_SCRIPT]
     for rule in rules:
         selector = json.dumps(rule.selector)
         if rule.action == "stop":
             statements.append(
-                f"""var elem = document.querySelector({selector}); if (elem) {{ return; }}"""
+                f"""var elem = document.querySelector({selector}); if (elem) {{ clickOne(); return; }}"""
             )
         elif rule.fill:
-            value = json.dumps(getattr(credentials, rule.fill, None))
+            expires = code_expires()
+            value = getattr(credentials, rule.fill, None)
             if value:
+                value = json.dumps(value)
+                expired = renewed = ""
+                if rule.fill == "totp":
+                    # Without a valid code, wait for WebBrowser._renew_code().
+                    expired = f"if (elem.getClientRects().length && Date.now() >= (state.codeExpires ?? {expires * 1000})) {{ state.codeExpired = true; setTimeout(autoFill, 1000); return; }}"
+                    renewed = "if (state.code) { elem.value = state.code; }"
                 statements.append(
-                    f"""var elem = document.querySelector({selector}); if (elem) {{ elem.dispatchEvent(new Event("focus")); elem.value = {value}; elem.dispatchEvent(new Event("change", {{bubbles: true}})); elem.dispatchEvent(new Event("input", {{bubbles: true}})); elem.dispatchEvent(new Event("blur")); }}"""
+                    f"""var elem = document.querySelector({selector}); if (elem) {{ {expired} if (elem.getClientRects().length) {{ visible.push({selector}); }} elem.dispatchEvent(new Event("focus")); elem.value = {value}; {renewed} elem.dispatchEvent(new Event("change", {{bubbles: true}})); elem.dispatchEvent(new Event("input", {{bubbles: true}})); elem.dispatchEvent(new Event("blur")); }}"""
                 )
             else:
                 logger.warning(
@@ -493,6 +578,7 @@ def get_selectors(rules, credentials):
                 )
         elif rule.action == "click":
             statements.append(
-                f"""var elem = document.querySelector({selector}); if (elem) {{ elem.dispatchEvent(new Event("focus")); elem.click(); }}"""
+                f"""var elem = document.querySelector({selector}); if (elem) {{ clicks.push({selector}); }}"""
             )
+    statements.append("clickOne();")
     return "\n".join(statements)

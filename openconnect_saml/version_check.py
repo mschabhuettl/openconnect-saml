@@ -5,7 +5,7 @@ hit PyPI's JSON endpoint to surface a "newer version available" hint.
 The check is best-effort with a hard 3 second timeout, never raises,
 and always falls back gracefully if PyPI is unreachable.
 
-The module deliberately doesn't cache results — a CLI invocation that
+The module deliberately doesn't cache results - a CLI invocation that
 fails offline shouldn't be slowed down by stale cache logic, and the
 check is rare enough that "fresh data on demand" is the right
 default.
@@ -62,7 +62,7 @@ def get_latest_pypi_version() -> str | None:
         resp = requests.get(PYPI_URL, timeout=TIMEOUT_S)
         resp.raise_for_status()
         data = resp.json()
-    except Exception:  # noqa: BLE001 — best effort
+    except Exception:  # noqa: BLE001 - best effort
         return None
     info = data.get("info") if isinstance(data, dict) else None
     if not isinstance(info, dict):

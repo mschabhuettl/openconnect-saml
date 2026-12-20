@@ -1,4 +1,4 @@
-"""Diagnostics command — ``openconnect-saml doctor``.
+"""Diagnostics command - ``openconnect-saml doctor``.
 
 Runs a series of checks to help users debug common setup issues:
 install status, PATH, permissions, network reachability, Python deps, etc.
@@ -7,6 +7,7 @@ Each check is a :class:`Check` with ``ok``/``warn``/``fail`` outcomes.
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import json
 import os
@@ -68,9 +69,7 @@ class CheckResult:
         return glyphs.get(self.status, "?")
 
 
-# ---------------------------------------------------------------------------
 # Individual checks
-# ---------------------------------------------------------------------------
 
 
 def _check_python_version() -> CheckResult:
@@ -88,6 +87,13 @@ def _check_python_version() -> CheckResult:
         f"{version.major}.{version.minor}.{version.micro}",
         hint=f"Python >= {required_major}.{required_minor} is required.",
     )
+
+
+def _check_ocproxy() -> CheckResult:
+    path = shutil.which("ocproxy")
+    if path:
+        return CheckResult("ocproxy", STATUS_OK, path)
+    return CheckResult("ocproxy", STATUS_SKIP, "not found, only needed for --socks and --forward")
 
 
 def _check_openconnect() -> CheckResult:
@@ -133,7 +139,7 @@ def _check_openconnect() -> CheckResult:
 def _check_system_browser() -> CheckResult:
     """Detect installed Chrome/Chromium/Edge and suggest --chrome-executable if found."""
     candidates = [
-        # Linux — common names
+        # Linux - common names
         "google-chrome",
         "google-chrome-stable",
         "chromium",
@@ -207,7 +213,7 @@ def _check_sudo() -> CheckResult:
         return CheckResult(
             "Privilege escalation",
             STATUS_SKIP,
-            "Windows — runs under Administrator directly",
+            "Windows - runs under Administrator directly",
         )
     return CheckResult(
         "Privilege escalation",
@@ -252,7 +258,6 @@ def _check_python_deps() -> list[CheckResult]:
         ("attrs", "attrs"),
         ("keyring", "keyring"),
         ("lxml", "lxml"),
-        ("pyotp", "pyotp"),
         ("requests", "requests"),
         ("structlog", "structlog"),
         ("toml", "toml"),
@@ -300,7 +305,7 @@ def _check_optional_deps() -> list[CheckResult]:
             ["PyQt6", "PyQt6.QtWebEngineCore"],
             (
                 "pip install 'openconnect-saml[gui]'\n"
-                "Note: FIDO2/hardware tokens require a system Chromium — use --browser chrome instead."
+                "Note: security keys (FIDO2) need --browser chrome."
             ),
         ),
         (
@@ -310,16 +315,6 @@ def _check_optional_deps() -> list[CheckResult]:
                 "pip install 'openconnect-saml[chrome]' && playwright install chromium\n"
                 "Or, if you already have Chrome/Chromium installed, skip the download:\n"
                 "  --browser chrome --chrome-executable /path/to/chrome"
-            ),
-        ),
-        (
-            "FIDO2/YubiKey",
-            ["fido2"],
-            (
-                "pip install 'openconnect-saml[fido2]'\n"
-                "Linux also needs libfido2: sudo apt install libfido2-1  (Debian/Ubuntu)\n"
-                "                          sudo pacman -S libfido2       (Arch)\n"
-                "                          sudo dnf install libfido2     (Fedora)"
             ),
         ),
         ("Status TUI (rich)", ["rich"], "pip install 'openconnect-saml[tui]'"),
@@ -337,57 +332,7 @@ def _check_optional_deps() -> list[CheckResult]:
             results.append(CheckResult(label, STATUS_OK, ", ".join(found)))
         else:
             results.append(CheckResult(label, STATUS_SKIP, "not installed", hint=hint))
-
-    # Separately check for the libfido2 system library (ctypes-based probe)
-    results.append(_check_libfido2())
     return results
-
-
-def _check_libfido2() -> CheckResult:
-    """Check whether libfido2 is loadable (needed for the fido2 Python package)."""
-    # Only meaningful when fido2 Python package is present.
-    try:
-        importlib.import_module("fido2")
-    except ImportError:
-        return CheckResult(
-            "libfido2 (system)",
-            STATUS_SKIP,
-            "fido2 Python package not installed",
-        )
-    # The fido2 package uses ctypes to load libfido2. Try to import the
-    # internal binding to verify the native library is available.
-    import contextlib
-
-    with contextlib.suppress(ImportError):
-        importlib.import_module("fido2._pyu2f.hid")
-    try:
-        import ctypes
-        import ctypes.util
-
-        lib_name = ctypes.util.find_library("fido2")
-        if lib_name:
-            return CheckResult("libfido2 (system)", STATUS_OK, lib_name)
-        # find_library failed — try loading by guessed names
-        for candidate in ("libfido2.so.1", "libfido2.so", "fido2"):
-            try:
-                ctypes.CDLL(candidate)
-                return CheckResult("libfido2 (system)", STATUS_OK, candidate)
-            except OSError:
-                pass
-        return CheckResult(
-            "libfido2 (system)",
-            STATUS_WARN,
-            "shared library not found",
-            hint=(
-                "Install the system library for FIDO2 hardware token support:\n"
-                "  Debian/Ubuntu: sudo apt install libfido2-1\n"
-                "  Arch:          sudo pacman -S libfido2\n"
-                "  Fedora:        sudo dnf install libfido2\n"
-                "  macOS:         brew install libfido2"
-            ),
-        )
-    except Exception:  # noqa: BLE001
-        return CheckResult("libfido2 (system)", STATUS_SKIP, "cannot probe")
 
 
 def _check_keyring_backend() -> CheckResult:
@@ -406,7 +351,7 @@ def _check_keyring_backend() -> CheckResult:
                     "Credentials cannot be stored securely without a keyring backend.\n"
                     "  Linux (GNOME/KDE): install and start gnome-keyring or kwallet\n"
                     "  Linux (headless):  pip install 'keyrings.alt'  (plain-text fallback)\n"
-                    "  macOS:             Keychain is built in — no action needed\n"
+                    "  macOS:             Keychain is built in - no action needed\n"
                     "  Windows:           Windows Credential Manager is built in"
                 ),
             )
@@ -460,7 +405,7 @@ def _check_dns_resolution(host: str | None) -> CheckResult:
     hostname = parsed.hostname or host
     try:
         ips = socket.getaddrinfo(hostname, None)
-        unique = sorted({i[4][0] for i in ips})
+        unique = sorted({str(i[4][0]) for i in ips})
         return CheckResult(
             f"DNS: {hostname}",
             STATUS_OK,
@@ -539,7 +484,12 @@ def _check_saml_endpoint(host: str | None, timeout: float = 8.0) -> CheckResult:
             "SAML endpoint",
             STATUS_FAIL,
             f"TLS error: {exc}",
-            hint="Server certificate may be invalid or self-signed.",
+            hint=(
+                "Server certificate may be invalid or self-signed (try --no-cert-check)."
+                if "CERTIFICATE_VERIFY_FAILED" in str(exc)
+                else "The TLS handshake failed before any certificate was checked; "
+                "the gateway probably needs --ssl-legacy."
+            ),
         )
     except requests.exceptions.RequestException as exc:
         return CheckResult(
@@ -589,6 +539,27 @@ def _check_sessions() -> CheckResult:
     )
 
 
+def _check_old_units() -> list[CheckResult]:
+    """Units from versions before 0.28.0, which systemd restarts every 5 minutes."""
+    from openconnect_saml.service import UNIT_DIR, UNIT_PREFIX, USER_UNIT_DIR
+
+    results = []
+    for directory in (UNIT_DIR, USER_UNIT_DIR):
+        for path in directory.glob(f"{UNIT_PREFIX}@*.service"):
+            with contextlib.suppress(OSError):
+                if "WatchdogSec=300" in path.read_text().splitlines():
+                    results.append(
+                        CheckResult(
+                            "systemd unit",
+                            STATUS_WARN,
+                            f"systemd restarts the VPN of {path} every 5 minutes",
+                            hint="Run the same `service install` command again, then "
+                            "`service stop` and `service start`.",
+                        )
+                    )
+    return results
+
+
 def _check_killswitch_state() -> CheckResult:
     """Check whether the kill-switch is currently active (Linux only)."""
     if platform.system() != "Linux":
@@ -611,7 +582,7 @@ def _check_killswitch_state() -> CheckResult:
             return CheckResult(
                 "Kill-switch state",
                 STATUS_WARN,
-                "ACTIVE — non-VPN traffic is being blocked",
+                "ACTIVE - non-VPN traffic is being blocked",
                 hint="Disable with: sudo openconnect-saml killswitch disable",
             )
         return CheckResult("Kill-switch state", STATUS_OK, "inactive")
@@ -639,9 +610,7 @@ def _check_env_hygiene() -> CheckResult:
     return CheckResult("Environment hygiene", STATUS_OK, "no credential env vars set")
 
 
-# ---------------------------------------------------------------------------
 # Runner
-# ---------------------------------------------------------------------------
 
 
 def run_all(server: str | None = None) -> list[CheckResult]:
@@ -649,6 +618,7 @@ def run_all(server: str | None = None) -> list[CheckResult]:
     results.append(CheckResult("Platform", STATUS_OK, f"{platform.system()} {platform.release()}"))
     results.append(_check_python_version())
     results.append(_check_openconnect())
+    results.append(_check_ocproxy())
     results.append(_check_system_browser())
     results.append(_check_sudo())
     results.append(_check_tun_device())
@@ -663,6 +633,7 @@ def run_all(server: str | None = None) -> list[CheckResult]:
         results.append(_check_saml_endpoint(server))
     results.append(_check_sessions())
     results.append(_check_killswitch_state())
+    results.extend(_check_old_units())
     return results
 
 

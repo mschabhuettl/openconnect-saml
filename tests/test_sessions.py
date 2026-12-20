@@ -113,7 +113,7 @@ class TestKill:
 
         def fake_kill(pid, sig):
             if sig == 0:
-                # liveness probe — pretend the process dies after the first
+                # liveness probe - pretend the process dies after the first
                 # SIGTERM by raising ProcessLookupError on the next probe
                 if signals_sent:
                     raise ProcessLookupError

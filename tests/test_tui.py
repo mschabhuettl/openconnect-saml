@@ -1,5 +1,7 @@
 """Tests for TUI status display."""
 
+import shutil
+import subprocess
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
@@ -176,7 +178,7 @@ class TestCollectStatus:
         assert status["profile"] == "work"
 
 
-# ─── _format_rate ─────────────────────────────────────────────────────────────
+# _format_rate
 
 
 class TestFormatRate:
@@ -186,7 +188,7 @@ class TestFormatRate:
         from openconnect_saml.tui import _format_rate
 
         # None is rendered as an em-dash in the live status panel.
-        assert _format_rate(None) == "—"
+        assert _format_rate(None) == "-"
 
     def test_bytes_per_second(self):
         from openconnect_saml.tui import _format_rate
@@ -204,7 +206,7 @@ class TestFormatRate:
         assert "MB/s" in _format_rate(50_000_000)
 
 
-# ─── _augment_with_rate ───────────────────────────────────────────────────────
+# _augment_with_rate
 
 
 class TestAugmentWithRate:
@@ -216,7 +218,7 @@ class TestAugmentWithRate:
 
         status = {"tx": 1000, "rx": 2000, "_sampled_at": 100.0}
         _augment_with_rate(status, None)
-        # No prior sample — rates left None.
+        # No prior sample - rates left None.
         assert status.get("tx_rate") is None
         assert status.get("rx_rate") is None
 
@@ -237,13 +239,13 @@ class TestAugmentWithRate:
 
         prev = {"tx": 100, "rx": 200, "_sampled_at": 100.0, "interface": "tun0"}
         cur = {"tx": 500, "rx": 800, "_sampled_at": 100.0, "interface": "tun0"}
-        # Same timestamp — function must not raise.
+        # Same timestamp - function must not raise.
         _augment_with_rate(cur, prev)
         # And tx_rate / rx_rate are not set (dt <= 0 short-circuits).
         assert "tx_rate" not in cur or cur.get("tx_rate") is None
 
 
-# ─── _find_vpn_process ────────────────────────────────────────────────────────
+# _find_vpn_process
 
 
 class TestFindVpnProcess:
@@ -268,6 +270,22 @@ class TestFindVpnProcess:
         assert pid == 1234
         assert "vpn.example.com" in cmdline
 
+    @pytest.mark.skipif(not shutil.which("pgrep"), reason="needs pgrep")
+    def test_openconnect_saml_itself_is_not_a_vpn(self, tmp_path):
+        from openconnect_saml.tui import _find_vpn_process
+
+        program = tmp_path / "openconnect-saml"
+        program.write_text("#!/bin/sh\necho started\nread line\n")
+        program.chmod(0o755)
+        with subprocess.Popen(
+            [program, "connect"], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+        ) as proc:
+            proc.stdout.readline()
+            found = _find_vpn_process()
+            proc.stdin.close()
+        # Another VPN may be running on the computer.
+        assert found is None or found[0] != proc.pid
+
     @patch("openconnect_saml.tui.subprocess.run", side_effect=FileNotFoundError)
     def test_pgrep_missing_returns_none(self, mock_run):
         """``pgrep`` isn't on Windows / minimal Linux containers; the
@@ -277,7 +295,7 @@ class TestFindVpnProcess:
         assert _find_vpn_process() is None
 
 
-# ─── _get_traffic_stats ───────────────────────────────────────────────────────
+# _get_traffic_stats
 
 
 class TestGetTrafficStats:
@@ -292,7 +310,7 @@ class TestGetTrafficStats:
         assert (tx, rx) == (None, None)
 
 
-# ─── _print_status_json ───────────────────────────────────────────────────────
+# _print_status_json
 
 
 class TestPrintStatusJson:
@@ -329,7 +347,7 @@ class TestPrintStatusJson:
         assert data["tx"] == 1024
 
 
-# ─── _plain_output ────────────────────────────────────────────────────────────
+# _plain_output
 
 
 class TestPlainOutput:
@@ -350,7 +368,7 @@ class TestPlainOutput:
             assert _plain_output() is True
 
 
-# ─── _check_killswitch_active ─────────────────────────────────────────────────
+# _check_killswitch_active
 
 
 class TestCheckKillswitchActive:
@@ -359,7 +377,7 @@ class TestCheckKillswitchActive:
         from openconnect_saml.tui import _check_killswitch_active
 
         # Either the function shells out and parses output, or it
-        # checks a marker file. Whichever — calling with subprocess
+        # checks a marker file. Whichever - calling with subprocess
         # patched and a representative successful return shouldn't
         # crash and must return a bool.
         mock_run.return_value = MagicMock(returncode=0, stdout="openconnect-saml-killswitch")
@@ -374,7 +392,7 @@ class TestCheckKillswitchActive:
         assert _check_killswitch_active() is False
 
 
-# ─── _format_rate (large) ─────────────────────────────────────────────────────
+# _format_rate (large)
 
 
 class TestFormatRateGB:
@@ -384,27 +402,27 @@ class TestFormatRateGB:
         assert "GB/s" in _format_rate(2 * 1024**3)
 
 
-# ─── _get_reconnect_count ─────────────────────────────────────────────────────
+# _get_reconnect_count
 
 
 class TestGetReconnectCount:
     def test_returns_zero(self):
         from openconnect_saml.tui import _get_reconnect_count
 
-        # Hard-coded placeholder — there's no per-connection counter
+        # Hard-coded placeholder - there's no per-connection counter
         # without a state file. Documenting the contract here so a
         # future change has to update the test alongside the code.
         assert _get_reconnect_count() == 0
 
 
-# ─── _get_process_start_time ──────────────────────────────────────────────────
+# _get_process_start_time
 
 
 class TestGetProcessStartTime:
     def test_invalid_pid_returns_none(self):
         from openconnect_saml.tui import _get_process_start_time
 
-        # /proc/0/stat doesn't exist — function returns None.
+        # /proc/0/stat doesn't exist - function returns None.
         assert _get_process_start_time(0) is None
 
     def test_handles_oserror(self):
@@ -415,7 +433,7 @@ class TestGetProcessStartTime:
             assert _get_process_start_time(1) is None
 
 
-# ─── _get_vpn_interface ───────────────────────────────────────────────────────
+# _get_vpn_interface
 
 
 class TestGetVpnInterface:
@@ -450,7 +468,7 @@ class TestGetVpnInterface:
             assert _get_vpn_interface() is None
 
 
-# ─── _get_interface_ip ────────────────────────────────────────────────────────
+# _get_interface_ip
 
 
 class TestGetInterfaceIP:
@@ -476,7 +494,7 @@ class TestGetInterfaceIP:
             assert _get_interface_ip("tun0") is None
 
 
-# ─── _augment_with_rate (interface change) ────────────────────────────────────
+# _augment_with_rate (interface change)
 
 
 class TestAugmentInterfaceMismatch:
@@ -490,7 +508,7 @@ class TestAugmentInterfaceMismatch:
         assert "tx_rate" not in cur
 
 
-# ─── _print_status_plain (rate + killswitch row) ──────────────────────────────
+# _print_status_plain (rate + killswitch row)
 
 
 class TestPlainOutputExtras:
@@ -514,7 +532,7 @@ class TestPlainOutputExtras:
         assert "Kill-switch" in out
 
 
-# ─── _print_status_rich ───────────────────────────────────────────────────────
+# _print_status_rich
 
 
 class TestPrintStatusRich:
@@ -549,7 +567,7 @@ class TestPrintStatusRich:
         assert "work" in out
 
 
-# ─── _collect_all_statuses ────────────────────────────────────────────────────
+# _collect_all_statuses
 
 
 class TestCollectAllStatuses:
@@ -576,7 +594,7 @@ class TestCollectAllStatuses:
         assert mock_collect.call_args_list[1].args[1] == "vpn.home"
 
 
-# ─── handle_status_command ────────────────────────────────────────────────────
+# handle_status_command
 
 
 class TestHandleStatusCommand:

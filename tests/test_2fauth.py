@@ -7,9 +7,7 @@ from unittest.mock import MagicMock, patch
 from openconnect_saml.config import Config, Credentials, TwoFAuthConfig
 from openconnect_saml.totp_providers import LocalTotpProvider, TwoFAuthProvider
 
-# ---------------------------------------------------------------------------
 # TwoFAuthConfig
-# ---------------------------------------------------------------------------
 
 
 class TestTwoFAuthConfig:
@@ -35,9 +33,7 @@ class TestTwoFAuthConfig:
         assert d == {"url": "https://x.com", "token": "t", "account_id": 5}
 
 
-# ---------------------------------------------------------------------------
 # Config with [2fauth] section
-# ---------------------------------------------------------------------------
 
 
 class TestConfigWith2FAuth:
@@ -75,9 +71,7 @@ class TestConfigWith2FAuth:
         assert cfg.credentials.totp_source == "local"
 
 
-# ---------------------------------------------------------------------------
 # Credentials with totp_source
-# ---------------------------------------------------------------------------
 
 
 class TestCredentialsTotp:
@@ -107,9 +101,7 @@ class TestCredentialsTotp:
         assert cred.totp == "111111"
 
 
-# ---------------------------------------------------------------------------
 # LocalTotpProvider
-# ---------------------------------------------------------------------------
 
 
 class TestLocalTotpProvider:
@@ -132,9 +124,7 @@ class TestLocalTotpProvider:
             assert provider.get_totp() is None
 
 
-# ---------------------------------------------------------------------------
 # TwoFAuthProvider
-# ---------------------------------------------------------------------------
 
 
 class TestTwoFAuthProvider:
@@ -236,13 +226,11 @@ class TestTwoFAuthProvider:
 
         with caplog.at_level(logging.WARNING):
             _provider = self._make_provider(url="http://insecure.example.com")
-        # structlog might not use caplog — check via the provider itself
+        # structlog might not use caplog - check via the provider itself
         # The warning is logged during __init__, we verify no crash
 
 
-# ---------------------------------------------------------------------------
 # CLI flags
-# ---------------------------------------------------------------------------
 
 
 class TestCLIFlags:
@@ -307,9 +295,7 @@ class TestCLIFlags:
         assert args.twofauth_account_id == 7
 
 
-# ---------------------------------------------------------------------------
 # Integration: provider via pytest-httpserver
-# ---------------------------------------------------------------------------
 
 
 class TestTwoFAuthHTTPServer:

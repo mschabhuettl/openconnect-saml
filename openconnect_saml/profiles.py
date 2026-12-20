@@ -3,7 +3,7 @@
 Provides CLI handlers for listing, adding, removing, exporting, and importing
 named VPN profiles from the configuration file.
 
-Export/import default format is plain JSON for portability — a single profile is a
+Export/import default format is plain JSON for portability - a single profile is a
 JSON object; multiple profiles exported at once are wrapped in a top-level
 ``{"profiles": {...}}`` envelope.
 
@@ -19,9 +19,11 @@ from __future__ import annotations
 import json
 import sys
 import uuid as _uuid
+from collections.abc import Callable
 from pathlib import Path
 
 from openconnect_saml import config
+from openconnect_saml.redact import describe_config_error
 
 
 def _prompt_for_decrypt_passphrase() -> str:
@@ -83,9 +85,7 @@ def _copy_profile(args):
     return 0
 
 
-# ---------------------------------------------------------------------------
 # list
-# ---------------------------------------------------------------------------
 
 
 def _list_profiles():
@@ -114,9 +114,7 @@ def _list_profiles():
     return 0
 
 
-# ---------------------------------------------------------------------------
 # add
-# ---------------------------------------------------------------------------
 
 
 def _add_profile(args):
@@ -200,9 +198,7 @@ def _add_profile(args):
     return 0
 
 
-# ---------------------------------------------------------------------------
 # remove
-# ---------------------------------------------------------------------------
 
 
 def _remove_profile(args):
@@ -227,9 +223,7 @@ def _remove_profile(args):
     return 0
 
 
-# ---------------------------------------------------------------------------
 # rename
-# ---------------------------------------------------------------------------
 
 
 def _rename_profile(args):
@@ -256,9 +250,7 @@ def _rename_profile(args):
     return 0
 
 
-# ---------------------------------------------------------------------------
 # show
-# ---------------------------------------------------------------------------
 
 
 def _show_profile(args):
@@ -286,16 +278,14 @@ def _show_profile(args):
     return 0
 
 
-# ---------------------------------------------------------------------------
 # export
-# ---------------------------------------------------------------------------
 
 
 def _profile_to_exportable(name: str, prof) -> dict:
     """Turn a profile into a JSON-safe dict, redacting secrets."""
     data = prof.as_dict() if hasattr(prof, "as_dict") else dict(prof)
     data["_name"] = name
-    # Strip credentials that contain secrets — export usernames but never
+    # Strip credentials that contain secrets - export usernames but never
     # tokens/passwords
     if "credentials" in data and isinstance(data["credentials"], dict):
         creds = dict(data["credentials"])
@@ -311,9 +301,7 @@ def _profile_to_exportable(name: str, prof) -> dict:
     return data
 
 
-# ---------------------------------------------------------------------------
-# set — programmatically modify a profile field
-# ---------------------------------------------------------------------------
+# set - programmatically modify a profile field
 
 
 # Fields the user is allowed to edit via ``profiles set``. Booleans coerce
@@ -406,16 +394,14 @@ def _set_profile_field(args):
     return 0
 
 
-# ---------------------------------------------------------------------------
-# import-xml — read Cisco AnyConnect .xml profiles and create entries
-# ---------------------------------------------------------------------------
+# import-xml - read Cisco AnyConnect .xml profiles and create entries
 
 
 def _import_xml_profile(args):
     """Import VPN profiles from a Cisco AnyConnect ``.xml`` profile file.
 
     The format is the same one ``openconnect`` itself reads from
-    ``/opt/cisco/anyconnect/profile/*.xml`` — it lists ``HostEntry`` blocks
+    ``/opt/cisco/anyconnect/profile/*.xml`` - it lists ``HostEntry`` blocks
     with HostName / HostAddress / UserGroup. We turn each entry into a
     saved openconnect-saml profile.
 
@@ -435,7 +421,7 @@ def _import_xml_profile(args):
 
     try:
         host_profiles = _get_profiles_from_one_file(Path(source))
-    except Exception as exc:  # noqa: BLE001 — surface XML parser errors directly
+    except Exception as exc:  # noqa: BLE001 - surface XML parser errors directly
         print(f"Error: failed to parse '{source}': {exc}", file=sys.stderr)
         return 1
 
@@ -473,15 +459,13 @@ def _import_xml_profile(args):
     return 0 if imported else 1
 
 
-# ---------------------------------------------------------------------------
 # migrate
-# ---------------------------------------------------------------------------
 
 
 # Each entry: (description, predicate(cfg) -> bool, fix(cfg) -> None).
-# Predicates and fixes operate on a loaded ``Config`` instance — the caller
+# Predicates and fixes operate on a loaded ``Config`` instance - the caller
 # saves only when at least one fix has run.
-_MIGRATIONS: list[tuple[str, callable, callable]] = []
+_MIGRATIONS: list[tuple[str, Callable, Callable]] = []
 
 
 def _register_migration(description: str):
@@ -625,7 +609,7 @@ def _profile_to_nmconnection(name: str, prof) -> str:
     if creds is not None:
         username = getattr(creds, "username", "") or ""
 
-    # SEC-02: Strip newline characters to prevent NM connection-file injection.
+    # Strip newline characters to prevent NM connection-file injection.
     # A username containing '\n' could inject extra INI sections/keys.
     username = username.replace("\r", "").replace("\n", "")
     user_group = user_group.replace("\r", "").replace("\n", "")
@@ -779,9 +763,7 @@ def _export_nmconnection(cfg, name, target):
     return 0
 
 
-# ---------------------------------------------------------------------------
 # import
-# ---------------------------------------------------------------------------
 
 
 def _import_profile(args):
@@ -871,7 +853,7 @@ def _import_profile(args):
             imported += 1
             print(f"  ✓ imported '{name}'")
         except Exception as exc:
-            print(f"  ✗ failed to import '{name}': {exc}", file=sys.stderr)
+            print(f"  ✗ failed to import '{name}': {describe_config_error(exc)}", file=sys.stderr)
             skipped += 1
 
     if imported > 0:

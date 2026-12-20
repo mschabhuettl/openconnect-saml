@@ -220,7 +220,7 @@ class TestPfBackend:
 
 class TestChainExistsMissingBinary:
     """_chain_exists() must return False (not raise) when iptables/ip6tables
-    is not installed — simulating a minimal container or Windows path."""
+    is not installed - simulating a minimal container or Windows path."""
 
     @patch("openconnect_saml.killswitch.platform.system", return_value="Linux")
     def test_chain_exists_returns_false_on_file_not_found(self, mock_sys):
@@ -229,7 +229,7 @@ class TestChainExistsMissingBinary:
             side_effect=FileNotFoundError("iptables: command not found"),
         ):
             ks = KillSwitch(KillSwitchConfig(sudo=""))
-            # Must not raise FileNotFoundError — must return False gracefully
+            # Must not raise FileNotFoundError - must return False gracefully
             assert ks._chain_exists("iptables") is False
 
     @patch("openconnect_saml.killswitch.platform.system", return_value="Linux")

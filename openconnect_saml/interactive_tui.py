@@ -24,7 +24,7 @@ try:
     import tty as _tty
 
     _HAS_POSIX_TTY = True
-except ImportError:  # pragma: no cover — only reachable on Windows
+except ImportError:  # pragma: no cover - only reachable on Windows
     _termios = None  # type: ignore[assignment]
     _tty = None  # type: ignore[assignment]
     _HAS_POSIX_TTY = False
@@ -110,7 +110,7 @@ def _read_key(timeout: float = 0.5) -> str | None:
         if ch == "\r" or ch == "\n":
             return "ENTER"
         return ch
-    # Escape sequence — read up to two more bytes for arrow keys
+    # Escape sequence - read up to two more bytes for arrow keys
     rlist2, _, _ = select.select([fd], [], [], 0.05)
     if not rlist2:
         return "ESC"
@@ -136,7 +136,7 @@ class InteractiveTUI:
         self.view: str = "main"  # main | history
         self._prev_status: dict | None = None
 
-    # ---------------------------------------------------------- helpers
+    # helpers
 
     def _flash(self, msg: str, seconds: float = 3.0) -> None:
         self.message = msg
@@ -157,10 +157,10 @@ class InteractiveTUI:
     def _connect(self) -> None:
         name = self._selected_profile()
         if not name:
-            self._flash("No profile selected — add one with: openconnect-saml setup")
+            self._flash("No profile selected - add one with: openconnect-saml setup")
             return
         if self.proc and self.proc.poll() is None:
-            self._flash("Already connecting / connected — press [d] to disconnect first.")
+            self._flash("Already connecting / connected - press [d] to disconnect first.")
             return
         cmd = [sys.executable, "-m", "openconnect_saml.cli", "connect", name]
         self.proc = subprocess.Popen(  # nosec
@@ -173,11 +173,11 @@ class InteractiveTUI:
     def _disconnect(self) -> None:
         if self.proc and self.proc.poll() is None:
             self.proc.terminate()
-            self._flash("Disconnect signal sent — connection will close shortly.")
+            self._flash("Disconnect signal sent - connection will close shortly.")
         else:
             self._flash("No managed connection to disconnect.")
 
-    # -------------------------------------------------------------- ui
+    # ui
 
     def _render(self, console) -> None:
         from rich.layout import Layout
@@ -197,7 +197,7 @@ class InteractiveTUI:
         )
 
         # Header
-        title = Text("openconnect-saml — interactive TUI", style="bold cyan")
+        title = Text("openconnect-saml - interactive TUI", style="bold cyan")
         layout["header"].update(Panel(title, border_style="cyan"))
 
         # Left: profile list
@@ -273,7 +273,7 @@ class InteractiveTUI:
 
         console.print(layout)
 
-    # ------------------------------------------------------------ main
+    # main
 
     def run(self) -> int:
         if not _HAS_POSIX_TTY:

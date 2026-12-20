@@ -1,5 +1,8 @@
 import asyncio
+import contextlib
 import getpass
+import importlib.util
+import ipaddress
 import json
 import logging
 import os
@@ -8,18 +11,24 @@ import shutil
 import signal
 import subprocess  # nosec
 import sys
+import tempfile
+import threading
 from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
 
 import structlog
 from prompt_toolkit import HTML
 from prompt_toolkit.shortcuts import radiolist_dialog
-from requests.exceptions import HTTPError, SSLError
+from requests.exceptions import RequestException, SSLError
 
 from openconnect_saml import config
 from openconnect_saml.authenticator import (
+    CHROME_HIDDEN_MODE,
     CHROME_MODE,
     HEADLESS_MODE,
     Authenticator,
+    AuthGroupSelectionError,
     AuthResponseError,
 )
 from openconnect_saml.browser import Terminated
@@ -32,7 +41,9 @@ from openconnect_saml.config import (
     TwoFAuthConfig,
 )
 from openconnect_saml.history import ConnectionTracker
+from openconnect_saml.local_mode import LocalMode, LocalModeError, check_openconnect_args
 from openconnect_saml.profile import get_profiles
+from openconnect_saml.redact import command_for_log
 from openconnect_saml.totp_providers import (
     BitwardenProvider,
     KeePassXCProvider,
@@ -67,6 +78,54 @@ def _read_password(prompt: str) -> str:
     return line.rstrip("\r\n")
 
 
+def _tls_error_message(exc, ssl_legacy: bool) -> str:
+    """Explain a TLS failure of the SAML auth phase and name the option that helps."""
+    if "CERTIFICATE_VERIFY_FAILED" in str(exc):
+        # Most users hit this with self-signed corporate gateways. Point
+        # them at the wrapper-only flag rather than letting the bare
+        # SSLError trail off into "unable to get local issuer certificate".
+        return (
+            "TLS verification failed against the gateway during the SAML "
+            "auth phase. If the gateway uses a self-signed or "
+            "internal-CA certificate, retry with `--no-cert-check` "
+            "(BEFORE any `--` separator). The cert hash is still pinned "
+            "via openconnect's `--servercert` so the bypass only affects "
+            "the requests-side SAML handshake."
+        )
+    if ssl_legacy:
+        return (
+            "The TLS handshake with the gateway failed during the SAML auth "
+            "phase, even with `--ssl-legacy`. This is not a certificate "
+            "problem, so `--no-cert-check` will not help. Run `openssl "
+            "s_client -connect HOST:443` to see which protocol versions and "
+            "ciphers the gateway offers."
+        )
+    return (
+        "The TLS handshake with the gateway failed during the SAML auth "
+        "phase. This is not a certificate problem, so `--no-cert-check` "
+        "will not help. The gateway probably only offers ciphers or "
+        "renegotiation that Python refuses by default: retry with "
+        "`--ssl-legacy` (BEFORE any `--` separator)."
+    )
+
+
+def _running_session(args):
+    """The running VPN whose record this connection would overwrite."""
+    from openconnect_saml.sessions import load
+
+    name = getattr(args, "profile_name", None)
+    session = load(name or "default")
+    # Without a profile, connections to different servers share one record.
+    if session and not name and urlparse(session.server).hostname != _hostname(args.server):
+        return None
+    return session
+
+
+def _hostname(server):
+    server = server or ""
+    return urlparse(server if "://" in server else f"https://{server}").hostname
+
+
 def run(args):
     configure_logger(logging.getLogger(), args.log_level)
 
@@ -79,11 +138,71 @@ def run(args):
             handle_error(on_error_cmd, rc)
         return rc
 
+    connects = not (args.authenticate or getattr(args, "reset_credentials", False))
+    if connects and (running := _running_session(args)):
+        logger.error(
+            f"'{running.profile}' is already connected (process {running.pid}). End it first "
+            f"with: openconnect-saml disconnect {shlex.quote(running.profile)}"
+        )
+        return _bail(1)
+
+    try:
+        # Before the login, so that a port in use is reported right away.
+        local = None if args.authenticate else _open_local_mode(args, cfg)
+    except LocalModeError as exc:
+        logger.error(str(exc))
+        return _bail(exc.code)
+
+    try:
+        rc = _login_and_connect(args, cfg, local, _bail)
+        if local:
+            local.report("disconnected", exit_code=rc)
+        return rc
+    finally:
+        if local:
+            from openconnect_saml.sessions import remove
+
+            if getattr(args, "reconnect", False):
+                remove(getattr(args, "profile_name", None) or "default")
+            local.close()
+
+
+def _open_local_mode(args, cfg):
+    """Open the ports of --socks and --forward, or return None without them."""
+    profile = cfg.get_profile(getattr(args, "profile_name", None) or "")
+    socks = getattr(args, "socks", None) or (profile.socks if profile else None)
+    forwards = getattr(args, "forwards", None) or (profile.forwards if profile else None) or []
+    as_json = getattr(args, "json", False)
+    if not socks and not forwards:
+        if as_json:
+            raise LocalModeError("--json needs --socks or --forward", 2)
+        return None
+
+    ks_cfg = profile.kill_switch if profile and profile.kill_switch else cfg.kill_switch
+    for option, used in {
+        "--route": getattr(args, "routes", None) or (profile and profile.routes),
+        "--no-route": getattr(args, "no_routes", None) or (profile and profile.no_routes),
+        "--kill-switch": getattr(args, "kill_switch", False) or (ks_cfg and ks_cfg.enabled),
+    }.items():
+        if used:
+            raise LocalModeError(f"{option} cannot be combined with --socks or --forward", 2)
+    check_openconnect_args(args.openconnect_args or [])
+    return LocalMode(socks, forwards, as_json=as_json)
+
+
+def _login_and_connect(args, cfg, local, _bail):
     try:
         auth_response, selected_profile = asyncio.run(_run(args, cfg))
     except KeyboardInterrupt:
         logger.warning("CTRL-C pressed, exiting")
         return _bail(130)
+    # Before ValueError: an invalid URL raises an exception that is both.
+    except SSLError as exc:
+        logger.error(_tls_error_message(exc, getattr(args, "ssl_legacy", False)), error=str(exc))
+        return _bail(4)
+    except RequestException as exc:
+        logger.error(f"Request error: {exc}")
+        return _bail(4)
     except ValueError as e:
         msg, retval = e.args
         logger.error(msg)
@@ -91,29 +210,15 @@ def run(args):
     except Terminated:
         logger.warning("Browser window terminated, exiting")
         return _bail(2)
+    except AuthGroupSelectionError as exc:
+        logger.error(str(exc))
+        return _bail(3)
     except AuthResponseError as exc:
         logger.error(
             f'Required attributes not found in response ("{exc}", '
             "does this endpoint do SSO?), exiting"
         )
         return _bail(3)
-    except SSLError as exc:
-        # Most users hit this with self-signed corporate gateways. Point
-        # them at the wrapper-only flag rather than letting the bare
-        # SSLError trail off into "unable to get local issuer certificate".
-        logger.error(
-            "TLS verification failed against the gateway during the SAML "
-            "auth phase. If the gateway uses a self-signed or "
-            "internal-CA certificate, retry with `--no-cert-check` "
-            "(BEFORE any `--` separator). The cert hash is still pinned "
-            "via openconnect's `--servercert` so the bypass only affects "
-            "the requests-side SAML handshake.",
-            error=str(exc),
-        )
-        return _bail(4)
-    except HTTPError as exc:
-        logger.error(f"Request error: {exc}")
-        return _bail(4)
 
     config.save(cfg)
 
@@ -153,7 +258,7 @@ def run(args):
         if not no_routes and profile.no_routes:
             no_routes = profile.no_routes
 
-    # Kill-switch — resolve CLI > per-profile > top-level config
+    # Kill-switch - resolve CLI > per-profile > top-level config
     ks_cli_enabled = getattr(args, "kill_switch", False)
     ks_cfg = profile.kill_switch if profile and profile.kill_switch else cfg.kill_switch
     ks_persisted = ks_cfg.enabled if ks_cfg else False
@@ -173,29 +278,12 @@ def run(args):
             user=username,
         )
 
-    if reconnect:
-        return _run_with_reconnect(
-            args,
-            cfg,
-            auth_response,
-            selected_profile,
-            max_retries=max_retries,
-            notify=notify,
-            routes=routes,
-            no_routes=no_routes,
-            killswitch=killswitch,
-            tracker=tracker,
-        )
+    cert = getattr(args, "cert", None)
+    cert_key = getattr(args, "cert_key", None)
+    if profile is not None:
+        cert = cert or profile.cert
+        cert_key = cert_key or profile.cert_key
 
-    if notify:
-        from openconnect_saml.notify import notify_connected
-
-        notify_connected(selected_profile.vpn_url)
-
-    if tracker:
-        tracker.start()
-
-    detach = getattr(args, "detach", False)
     session_username = args.user or (cfg.credentials.username if cfg.credentials else "")
     session_profile_name = profile_name or "default"
 
@@ -209,15 +297,38 @@ def run(args):
                 user=session_username,
                 pid=pid,
                 parent_pid=os.getpid(),
+                local=local.describe() if local else {},
             )
         )
 
-    cert = getattr(args, "cert", None)
-    cert_key = getattr(args, "cert_key", None)
-    if profile is not None:
-        cert = cert or profile.cert
-        cert_key = cert_key or profile.cert_key
+    if reconnect:
+        return _run_with_reconnect(
+            args,
+            cfg,
+            auth_response,
+            selected_profile,
+            max_retries=max_retries,
+            notify=notify,
+            routes=routes,
+            no_routes=no_routes,
+            killswitch=killswitch,
+            tracker=tracker,
+            cert=cert,
+            cert_key=cert_key,
+            local=local,
+            on_pid=_record_pid if local else None,
+        )
 
+    if notify:
+        from openconnect_saml.notify import notify_connected
+
+        notify_connected(selected_profile.vpn_url)
+
+    if tracker:
+        tracker.start()
+
+    detach = getattr(args, "detach", False)
+    detached = False
     try:
         rc = run_openconnect(
             auth_response,
@@ -237,34 +348,39 @@ def run(args):
             cert_key=cert_key,
             wait_seconds=getattr(args, "wait_seconds", 0),
             no_cert_check=getattr(args, "no_cert_check", False),
+            local=local,
         )
+        detached = detach and rc == 0
         return rc
     except KeyboardInterrupt:
         logger.warning("CTRL-C pressed, exiting")
         return 0
     finally:
-        if notify:
-            from openconnect_saml.notify import notify_disconnected
+        # A detached VPN is still up when we return: its kill switch,
+        # history entry and disconnect hook must not be ended here.
+        if not detached:
+            if notify:
+                from openconnect_saml.notify import notify_disconnected
 
-            notify_disconnected(selected_profile.vpn_url)
-        if tracker:
-            tracker.stop()
-        if not detach:
-            # In foreground mode, remove the session record on exit so
-            # status / sessions list stay accurate. Detached sessions are
-            # cleaned up by `disconnect` or the next `sessions list` (which
-            # prunes stale records).
-            from openconnect_saml.sessions import remove
+                notify_disconnected(selected_profile.vpn_url)
+            if tracker:
+                tracker.stop()
+            if not detach:
+                # In foreground mode, remove the session record on exit so
+                # status / sessions list stay accurate. Detached sessions are
+                # cleaned up by `disconnect` or the next `sessions list` (which
+                # prunes stale records).
+                from openconnect_saml.sessions import remove
 
-            remove(session_profile_name)
-        # Only auto-disable kill-switch if it was a CLI-session enablement.
-        # If the user persisted it in config, keep it active.
-        if killswitch and ks_cli_enabled and not ks_persisted:
-            try:
-                killswitch.disable()
-            except Exception as exc:
-                logger.warning("Could not disable kill-switch on exit", error=str(exc))
-        handle_disconnect(cfg.on_disconnect)
+                remove(session_profile_name)
+            # Only auto-disable kill-switch if it was a CLI-session enablement.
+            # If the user persisted it in config, keep it active.
+            if killswitch and ks_cli_enabled and not ks_persisted:
+                try:
+                    killswitch.disable()
+                except Exception as exc:
+                    logger.warning("Could not disable kill-switch on exit", error=str(exc))
+            handle_disconnect(cfg.on_disconnect)
 
 
 def _setup_killswitch(args, cfg, selected_profile):
@@ -302,7 +418,7 @@ def _setup_killswitch(args, cfg, selected_profile):
     try:
         ks = KillSwitch(ks_config)
         ks.enable()
-        logger.info("Kill-switch active — traffic locked to VPN")
+        logger.info("Kill-switch active - traffic locked to VPN")
         return ks
     except KillSwitchNotSupported as exc:
         logger.warning("Kill-switch not supported on this platform", error=str(exc))
@@ -327,6 +443,10 @@ def _run_with_reconnect(
     no_routes=None,
     killswitch=None,
     tracker=None,
+    cert=None,
+    cert_key=None,
+    local=None,
+    on_pid=None,
 ):
     """Run openconnect with automatic reconnection on failure."""
     import time
@@ -360,6 +480,11 @@ def _run_with_reconnect(
                     routes=routes,
                     no_routes=no_routes,
                     useragent=getattr(args, "useragent", None),
+                    cert=cert,
+                    cert_key=cert_key,
+                    no_cert_check=getattr(args, "no_cert_check", False),
+                    local=local,
+                    on_pid=on_pid,
                 )
             except KeyboardInterrupt:
                 logger.warning("CTRL-C pressed, stopping reconnect loop")
@@ -394,6 +519,8 @@ def _run_with_reconnect(
 
             backoff_idx = min(attempt - 1, len(RECONNECT_BACKOFF) - 1)
             delay = RECONNECT_BACKOFF[backoff_idx]
+            if local:
+                local.report("reconnecting")
             logger.warning(
                 "VPN connection dropped, reconnecting",
                 attempt=attempt,
@@ -429,7 +556,7 @@ def _run_with_reconnect(
                     tracker.error(f"re-auth failed: {exc}")
                 continue
     finally:
-        # Only clear transient kill-switch — persistent ones stay.
+        # Only clear transient kill-switch - persistent ones stay.
         if (
             killswitch
             and getattr(args, "kill_switch", False)
@@ -464,7 +591,7 @@ def resolve_totp_source(args, credentials) -> str:
     """Return the effective TOTP source name from CLI flags + saved credentials.
 
     Precedence: ``--no-totp`` > ``--totp-source`` > saved-credentials default
-    > ``"local"``. Pure function — no side effects, no logging.
+    > ``"local"``. Pure function - no side effects, no logging.
     """
     if getattr(args, "no_totp", False):
         return "none"
@@ -572,9 +699,9 @@ def configure_totp_provider(args, cfg, credentials) -> None:
         return
 
     if source == "2fauth":
-        twofauth_url = getattr(args, "twofauth_url", None)
-        twofauth_token = getattr(args, "twofauth_token", None)
-        twofauth_account_id = getattr(args, "twofauth_account_id", None)
+        twofauth_url: Any = getattr(args, "twofauth_url", None)
+        twofauth_token: Any = getattr(args, "twofauth_token", None)
+        twofauth_account_id: Any = getattr(args, "twofauth_account_id", None)
         if cfg.twofauth:
             twofauth_url = twofauth_url or cfg.twofauth.url
             twofauth_token = twofauth_token or cfg.twofauth.token
@@ -601,6 +728,44 @@ def configure_totp_provider(args, cfg, credentials) -> None:
         logger.info("Using 2FAuth TOTP provider")
 
 
+def _select_credentials(cfg, user):
+    """The account to log in with: ``user`` (``--user`` or the profile's own
+    username) if given, else the top-level ``[credentials]``."""
+    if cfg.credentials and user in (None, "", cfg.credentials.username):
+        return cfg.credentials
+    return Credentials(user) if user else None
+
+
+def _ensure_totp_secret(credentials, totp_source, user) -> bool:
+    """Ask for a TOTP secret when the local source has none on file.
+
+    Empty input is remembered as an opt-out (``totp_source = "none"``) so
+    reconnects and later runs do not ask again. A secret that is stored but
+    cannot be used is never deleted or replaced here. Returns True if the
+    credentials were changed.
+    """
+    if (
+        not credentials
+        or totp_source
+        in ("none", "bitwarden", "1password", "pass", "2fauth", "keepassxc", "prompt")
+        or credentials.totp
+    ):
+        return False
+    if credentials.has_stored_totp_secret():
+        logger.error("Continuing without a TOTP code because the stored secret could not be used.")
+        return False
+    entered = _read_password(prompt=f"TOTP secret (leave blank if not required) ({user}): ")
+    if entered.strip():
+        credentials.totp = entered.strip()
+    else:
+        logger.info(
+            "Empty TOTP entered, disabling TOTP prompts for this account "
+            "(set --totp-source local manually to re-enable)."
+        )
+        credentials.totp_source = "none"
+    return True
+
+
 async def _run(args, cfg):
     # Handle --reset-credentials
     if getattr(args, "reset_credentials", False):
@@ -613,48 +778,22 @@ async def _run(args, cfg):
             logger.error("--reset-credentials requires --user")
         raise ValueError("Credentials reset complete", 0)
 
-    credentials = None
-    if cfg.credentials:
-        credentials = cfg.credentials
-    elif args.user:
-        credentials = Credentials(args.user)
+    credentials = _select_credentials(cfg, args.user)
 
     if credentials and not credentials.password:
-        credentials.password = _read_password(prompt=f"Password ({args.user}): ")
-        cfg.credentials = credentials
+        credentials.password = _read_password(prompt=f"Password ({credentials.username}): ")
+        # A profile connect must not replace another account's top-level section.
+        if not getattr(args, "profile_name", None) or cfg.credentials is None:
+            cfg.credentials = credentials
 
     configure_totp_provider(args, cfg, credentials)
     totp_source = resolve_totp_source(args, credentials)
 
-    # Catch-all: if no provider was configured and no TOTP secret is on file,
-    # ask for one (unless the user explicitly opted out via "none"). When the
-    # user responds with empty input, treat that as opting out so we don't
-    # prompt again on every reconnect / next run (#TOTP-loop).
-    if (
-        credentials
-        and totp_source
-        not in ("none", "bitwarden", "1password", "pass", "2fauth", "keepassxc", "prompt")
-        and not credentials.totp
-    ):
-        entered = _read_password(
-            prompt=f"TOTP secret (leave blank if not required) ({args.user}): "
-        )
-        if entered.strip():
-            credentials.totp = entered.strip()
-        else:
-            # Persist the opt-out so subsequent runs / reconnect cycles don't
-            # re-ask. Also clear any stale / corrupt secret previously stored
-            # in the keyring.
-            logger.info(
-                "Empty TOTP entered — disabling TOTP prompts for this account "
-                "(set --totp-source local manually to re-enable)."
-            )
-            try:
-                del credentials.totp
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("Could not clear stale TOTP from keyring", error=str(exc))
-            credentials.totp_source = "none"
-        cfg.credentials = credentials
+    if _ensure_totp_secret(credentials, totp_source, credentials and credentials.username):
+        if credentials.totp_source == "none":
+            args.totp_source = "none"  # do not ask again when reconnecting
+        if not getattr(args, "profile_name", None) or cfg.credentials is None:
+            cfg.credentials = credentials
 
     if cfg.default_profile and not (args.use_profile_selector or args.server):
         selected_profile = cfg.default_profile
@@ -687,7 +826,8 @@ async def _run(args, cfg):
             args.headless = True
 
     if browser_backend == "chrome":
-        display_mode = CHROME_MODE
+        hidden = getattr(args, "browser_display_mode", None) == "hidden"
+        display_mode = CHROME_HIDDEN_MODE if hidden else CHROME_MODE
     elif getattr(args, "headless", False) or browser_backend == "headless":
         display_mode = HEADLESS_MODE
     else:
@@ -722,7 +862,7 @@ async def _run(args, cfg):
     auth_script = getattr(args, "auth_script", None)
     if auth_script is None and selected_profile is not None:
         # ``selected_profile`` is a ``HostProfile`` (parsed from the
-        # AnyConnect XML profile), not a ``ProfileConfig`` — only the
+        # AnyConnect XML profile), not a ``ProfileConfig`` - only the
         # latter exposes ``auth_script``. The CLI / setup-wizard ones
         # are ``ProfileConfig``, which is why ``getattr`` is the safe
         # access pattern here.
@@ -736,6 +876,12 @@ async def _run(args, cfg):
                 script=auth_script,
                 profile=getattr(args, "profile_name", None),
             )
+
+    strap = getattr(args, "strap", False)
+    if strap and importlib.util.find_spec("cryptography") is None:
+        raise ValueError(
+            "--strap needs the 'cryptography' package: pip install 'openconnect-saml[strap]'", 21
+        )
 
     auth_response = await authenticate_to(
         selected_profile,
@@ -753,6 +899,7 @@ async def _run(args, cfg):
         chrome_channel=getattr(args, "chrome_channel", None),
         chrome_executable=getattr(args, "chrome_executable", None),
         chrome_user_data_dir=getattr(args, "chrome_user_data_dir", None),
+        strap=strap,
     )
 
     if credentials:
@@ -792,6 +939,44 @@ async def select_profile(profile_list):
     return selection
 
 
+def _prompt_for_vpn_group(groups, selected, requested):
+    """Ask the user to pick a VPN group when the gateway offers a list.
+
+    Returns ``None`` (→ clear error listing the groups) when stdin is not a
+    terminal, so headless/service runs never block on input.
+    """
+    if not groups or not sys.stdin.isatty():
+        return None
+    out = sys.stderr
+    if requested:
+        out.write(f"\nVPN group '{requested}' is not offered by the gateway.\n")
+    out.write("The gateway offers these groups:\n")
+    for i, group in enumerate(groups, 1):
+        marker = " (default)" if group == selected else ""
+        out.write(f"  {i}) {group}{marker}\n")
+    out.flush()
+    while True:
+        try:
+            # Not as the prompt of input(), which would go to stdout.
+            out.write(f"Select group [1-{len(groups)}]: ")
+            out.flush()
+            answer = input().strip()
+        except EOFError:
+            return None
+        if not answer and selected:
+            choice = selected
+        elif answer.isdigit() and 1 <= int(answer) <= len(groups):
+            choice = groups[int(answer) - 1]
+        else:
+            out.write("Invalid selection.\n")
+            continue
+        out.write(
+            f'Tip: pass --authgroup "{choice}" (or set the profile\'s name to it) '
+            "to skip this prompt next time.\n"
+        )
+        return choice
+
+
 def authenticate_to(
     host,
     proxy,
@@ -808,6 +993,7 @@ def authenticate_to(
     chrome_channel=None,
     chrome_executable=None,
     chrome_user_data_dir=None,
+    strap=False,
 ):
     logger.info("Authenticating to VPN endpoint", name=host.name, address=host.address)
     return Authenticator(
@@ -825,13 +1011,15 @@ def authenticate_to(
         chrome_channel=chrome_channel,
         chrome_executable=chrome_executable,
         chrome_user_data_dir=chrome_user_data_dir,
+        strap=strap,
+        group_selector=_prompt_for_vpn_group,
     ).authenticate(display_mode)
 
 
 def _wait_for_tunnel(deadline_seconds: float) -> bool:
     """Block until a ``tun*``/``utun*`` interface appears, or timeout.
 
-    Uses ``ip link show`` (Linux) or ``ifconfig`` (macOS) — best-effort,
+    Uses ``ip link show`` (Linux) or ``ifconfig`` (macOS) - best-effort,
     failure is silent. Returns True if a tunnel was observed.
     """
     import time as _time
@@ -855,6 +1043,156 @@ def _wait_for_tunnel(deadline_seconds: float) -> bool:
     return False
 
 
+# Where distributions install the vpnc-script that openconnect runs by default.
+_VPNC_SCRIPT_PATHS = (
+    "/usr/share/vpnc-scripts/vpnc-script",
+    "/etc/vpnc/vpnc-script",
+    "/usr/libexec/vpnc-scripts/vpnc-script",
+    "/usr/local/share/vpnc-scripts/vpnc-script",
+    "/usr/local/etc/vpnc/vpnc-script",
+    "/usr/local/etc/vpnc-script",
+    "/opt/homebrew/etc/vpnc/vpnc-script",
+    "/opt/homebrew/etc/vpnc-script",
+)
+
+
+def _locate_vpnc_script() -> str | None:
+    for path in _VPNC_SCRIPT_PATHS:
+        if os.path.isfile(path):
+            return path
+    return shutil.which("vpnc-script")
+
+
+def _split_route_env(routes, no_routes) -> list[str]:
+    """Translate CIDRs into the variables a vpnc-script reads its split routes from."""
+    env = []
+    for kind, cidrs in (("INC", routes or []), ("EXC", no_routes or [])):
+        nets = []
+        for cidr in cidrs:
+            try:
+                net = ipaddress.ip_network(cidr, strict=False)
+            except ValueError as exc:
+                raise ValueError(f"Invalid network in --route/--no-route: {exc}") from None
+            # The values end up in a shell command line. A scope id
+            # ("fe80::%eth0") is free text, so it is not accepted.
+            if getattr(net.network_address, "scope_id", None):
+                raise ValueError(f"Invalid network in --route/--no-route: {cidr!r} has a scope id")
+            nets.append(net)
+        v4 = [n for n in nets if n.version == 4]
+        v6 = [n for n in nets if n.version == 6]
+        # With include routes, both families get a count, also when it is 0:
+        # a family without one would keep its default route through the VPN.
+        if v4 or (kind == "INC" and v6):
+            env.append(f"CISCO_SPLIT_{kind}={len(v4)}")
+        for i, net in enumerate(v4):
+            env.append(f"CISCO_SPLIT_{kind}_{i}_ADDR={net.network_address}")
+            env.append(f"CISCO_SPLIT_{kind}_{i}_MASK={net.netmask}")
+            env.append(f"CISCO_SPLIT_{kind}_{i}_MASKLEN={net.prefixlen}")
+        if v6 or (kind == "INC" and v4):
+            env.append(f"CISCO_IPV6_SPLIT_{kind}={len(v6)}")
+        for i, net in enumerate(v6):
+            env.append(f"CISCO_IPV6_SPLIT_{kind}_{i}_ADDR={net.network_address}")
+            env.append(f"CISCO_IPV6_SPLIT_{kind}_{i}_MASKLEN={net.prefixlen}")
+    return env
+
+
+def _apply_split_routes(openconnect_args, routes, no_routes) -> list[str]:
+    """Return ``openconnect_args`` with ``--route`` / ``--no-route`` applied.
+
+    openconnect has no route options of its own: routes are set up by the
+    vpnc-script, which reads them from ``CISCO_SPLIT_*`` variables. Its
+    ``--script`` value is a shell command line, so the variables are put in
+    front of the script there. They replace the lists the gateway pushed.
+    A ``--script`` the user passed is kept and gets the same variables.
+    """
+    env = _split_route_env(routes, no_routes)
+    args = list(openconnect_args)
+    script = None
+    for i, arg in enumerate(args):
+        if arg in ("--script", "-s") and i + 1 < len(args):
+            script = args[i + 1]
+            del args[i : i + 2]
+            break
+        if arg.startswith("--script="):
+            script = arg.split("=", 1)[1]
+            del args[i]
+            break
+    if script is None:
+        located = _locate_vpnc_script()
+        if not located:
+            raise ValueError(
+                "--route/--no-route need the vpnc-script, which was not found. Install "
+                "the vpnc-scripts package or pass its location after `--` as "
+                "`--script /path/to/vpnc-script`."
+            )
+        script = shlex.quote(located)
+    assignments = [
+        f"{name}={shlex.quote(value)}" for name, _, value in (e.partition("=") for e in env)
+    ]
+    return [*args, "--script", " ".join([*assignments, script])]
+
+
+def _elevates_without_terminal(superuser_cmd: str) -> bool:
+    """True if sudo/doas runs openconnect without asking for a password.
+
+    Asked from a new session, because that is where a detached openconnect
+    is started: with sudo's default ``tty_tickets`` a password typed in the
+    user's terminal does not count there.
+    """
+    probe = subprocess.run(  # nosec
+        [superuser_cmd, "-n", "openconnect", "--version"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    return probe.returncode == 0
+
+
+def _run_detached_after_prompt(superuser_cmd, command_line, session_token, on_pid, on_connect):
+    """Detach when sudo/doas has to ask for a password first.
+
+    openconnect is started attached to the terminal, so the password prompt
+    and any startup error are visible, and goes to the background by itself
+    (``--background``) once the tunnel is up. Its exit status therefore says
+    whether the connection was established.
+    """
+    logger.info(
+        f"{superuser_cmd} needs a password to start openconnect; "
+        "it will ask on this terminal before the VPN goes to the background"
+    )
+    with tempfile.TemporaryDirectory(prefix="openconnect-saml-") as tmp:
+        pid_file = Path(tmp) / "pid"
+        proc = subprocess.Popen(  # nosec
+            [*command_line, "--background", "--pid-file", str(pid_file), "--syslog"],
+            stdin=subprocess.PIPE,
+        )
+        try:
+            proc.stdin.write(session_token)
+            proc.stdin.close()
+        except BrokenPipeError:
+            pass
+        rc = proc.wait()
+        if rc != 0:
+            logger.error("openconnect did not start, no VPN connection was made", exit_code=rc)
+            return rc
+        try:
+            pid = int(pid_file.read_text().strip())
+        except (OSError, ValueError):
+            pid = None
+    if pid is None:
+        logger.warning("openconnect is running in the background, but its PID is unknown")
+    elif on_pid:
+        try:
+            on_pid(pid)
+        except Exception as exc:
+            logger.warning("on_pid callback raised", error=str(exc))
+    if on_connect:
+        handle_connect(on_connect)
+    logger.info("openconnect detached", pid=pid)
+    return 0
+
+
 def run_openconnect(
     auth_info,
     host,
@@ -873,6 +1211,7 @@ def run_openconnect(
     cert_key=None,
     wait_seconds=0,
     no_cert_check=False,
+    local=None,
 ):
     """Spawn the openconnect process.
 
@@ -886,6 +1225,8 @@ def run_openconnect(
         Optional callback invoked with the openconnect process PID right
         after spawn (and before any blocking wait). Used to register the
         session in ``sessions.py`` so other commands can find it.
+    local
+        Optional ``LocalMode``: use the VPN through its ports, without root.
     """
     superuser_cmd = None
 
@@ -895,7 +1236,7 @@ def run_openconnect(
         if not ctypes.windll.shell32.IsUserAnAdmin():
             logger.error("OpenConnect must be run as Administrator on Windows, exiting")
             return 20
-    elif not no_sudo:
+    elif not no_sudo and not local:
         superuser_cmd = next((prog for prog in ("doas", "sudo") if shutil.which(prog)), None)
         if not superuser_cmd:
             logger.error(
@@ -934,12 +1275,15 @@ def run_openconnect(
         # for self-signed gateways: the hash binds to the actual certificate.
         openconnect_args.extend(["--no-system-trust"])
 
-    if routes:
-        for route in routes:
-            openconnect_args.extend(["--route", route])
-    if no_routes:
-        for no_route in no_routes:
-            openconnect_args.extend(["--no-route", no_route])
+    if routes or no_routes:
+        if os.name == "nt":
+            logger.warning("--route/--no-route are not supported on Windows, ignoring them")
+        else:
+            try:
+                openconnect_args = _apply_split_routes(openconnect_args, routes, no_routes)
+            except ValueError as exc:
+                logger.error(str(exc))
+                return 20
 
     if os.name == "nt":
         command_line = ["powershell.exe", "-Command", shlex.join(openconnect_args)]
@@ -949,7 +1293,7 @@ def run_openconnect(
         command_line = openconnect_args
 
     session_token = auth_info.session_token.encode("utf-8")
-    logger.debug("Starting OpenConnect", command_line=command_line)
+    logger.debug("Starting OpenConnect", command_line=command_for_log(openconnect_args))
 
     # Spawning a missing ``openconnect`` (or doas/sudo) binary raises an
     # unhandled FileNotFoundError. Catch it once for all spawn paths below
@@ -957,6 +1301,24 @@ def run_openconnect(
     # used above for "no superuser program found"). Mocked subprocess in
     # tests never raises this, so behaviour there is unchanged.
     try:
+        if local:
+            local.server = host.vpn_url
+
+            def on_up():
+                # The process that holds the ports, not openconnect.
+                if on_pid:
+                    on_pid(os.getpid())
+                if on_connect:
+                    threading.Thread(target=handle_connect, args=(on_connect,)).start()
+
+            if detach:
+                return local.run_detached(command_line, session_token, on_up, wait_seconds)
+            return local.run(command_line, session_token, on_up)
+
+        if detach and superuser_cmd and not _elevates_without_terminal(superuser_cmd):
+            return _run_detached_after_prompt(
+                superuser_cmd, command_line, session_token, on_pid, on_connect
+            )
         if detach:
             # Detach from the controlling terminal so the openconnect process
             # survives when openconnect-saml exits.
@@ -995,26 +1357,46 @@ def run_openconnect(
                 except Exception as exc:
                     logger.warning("on_pid callback raised", error=str(exc))
             handle_connect(on_connect)
-            return proc.wait()
+            return _wait_for_openconnect(proc)
 
-        if on_pid:
-            proc = subprocess.Popen(command_line, stdin=subprocess.PIPE)  # nosec
+        proc = subprocess.Popen(command_line, stdin=subprocess.PIPE)  # nosec
+        # It has ended already. Windows reports that as EINVAL.
+        with contextlib.suppress(OSError):
             proc.stdin.write(session_token)
             proc.stdin.close()
+        if on_pid:
             try:
                 on_pid(proc.pid)
             except Exception as exc:
                 logger.warning("on_pid callback raised", error=str(exc))
-            return proc.wait()
-        return subprocess.run(command_line, input=session_token).returncode  # nosec
+        return _wait_for_openconnect(proc)
     except FileNotFoundError:
         logger.error(
-            "Could not execute the VPN client — binary not found. Install "
+            "Could not execute the VPN client - binary not found. Install "
             "OpenConnect and ensure it is on your PATH (e.g. 'apt install "
             "openconnect', 'brew install openconnect', 'pacman -S openconnect').",
             command=command_line[0] if command_line else "openconnect",
         )
         return 20
+
+
+def _wait_for_openconnect(proc):
+    """Return its exit code. After Ctrl-C, let it restore routes and DNS first."""
+    try:
+        return proc.wait()
+    except KeyboardInterrupt:
+        # It got the Ctrl-C from the terminal as well. A second one stops the wait.
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(OSError):
+                proc.terminate()
+        raise
+
+
+def _hook_name(command):
+    """The program of a hook for the log. Its arguments may contain secrets."""
+    return command.split(maxsplit=1)[0] if command.strip() else ""
 
 
 def _validate_hook_command(command):
@@ -1026,7 +1408,7 @@ def _validate_hook_command(command):
         if pattern in command:
             logger.warning(
                 "Hook command contains suspicious shell metacharacter",
-                command=command,
+                command=_hook_name(command),
                 pattern=pattern,
             )
             return False
@@ -1038,17 +1420,17 @@ def handle_connect(command):
         if not _validate_hook_command(command):
             logger.error(
                 "Refusing to run on-connect command with suspicious content",
-                command_line=command,
+                command=_hook_name(command),
             )
             return 1
-        logger.info("Running on-connect command", command_line=command)
+        logger.info("Running on-connect command", command=_hook_name(command))
         try:
             return subprocess.run(shlex.split(command), timeout=30, shell=False).returncode  # nosec
         except subprocess.TimeoutExpired:
-            logger.warning("On-connect command timed out after 30s", command_line=command)
+            logger.warning("On-connect command timed out after 30s", command=_hook_name(command))
             return 1
-        except (FileNotFoundError, OSError) as exc:
-            logger.error("On-connect command failed", command_line=command, error=str(exc))
+        except (OSError, ValueError) as exc:
+            logger.error("On-connect command failed", command=_hook_name(command), error=str(exc))
             return 1
 
 
@@ -1057,17 +1439,19 @@ def handle_disconnect(command):
         if not _validate_hook_command(command):
             logger.error(
                 "Refusing to run on-disconnect command with suspicious content",
-                command_line=command,
+                command=_hook_name(command),
             )
             return 1
-        logger.info("Running command on disconnect", command_line=command)
+        logger.info("Running command on disconnect", command=_hook_name(command))
         try:
             return subprocess.run(shlex.split(command), timeout=5, shell=False).returncode  # nosec
         except subprocess.TimeoutExpired:
-            logger.warning("On-disconnect command timed out after 5s", command_line=command)
+            logger.warning("On-disconnect command timed out after 5s", command=_hook_name(command))
             return 1
-        except (FileNotFoundError, OSError) as exc:
-            logger.error("On-disconnect command failed", command_line=command, error=str(exc))
+        except (OSError, ValueError) as exc:
+            logger.error(
+                "On-disconnect command failed", command=_hook_name(command), error=str(exc)
+            )
             return 1
 
 
@@ -1078,17 +1462,17 @@ def handle_error(command, exit_code: int):
     if not _validate_hook_command(command):
         logger.error(
             "Refusing to run on-error command with suspicious content",
-            command_line=command,
+            command=_hook_name(command),
         )
         return
     env = dict(os.environ)
     env["RC"] = str(exit_code)
-    logger.info("Running on-error command", command_line=command, exit_code=exit_code)
+    logger.info("Running on-error command", command=_hook_name(command), exit_code=exit_code)
     try:
         subprocess.run(  # nosec
             shlex.split(command), timeout=10, shell=False, env=env, check=False
         )
     except subprocess.TimeoutExpired:
-        logger.warning("On-error command timed out after 10s", command_line=command)
-    except (FileNotFoundError, OSError) as exc:
-        logger.error("On-error command failed", command_line=command, error=str(exc))
+        logger.warning("On-error command timed out after 10s", command=_hook_name(command))
+    except (OSError, ValueError) as exc:
+        logger.error("On-error command failed", command=_hook_name(command), error=str(exc))

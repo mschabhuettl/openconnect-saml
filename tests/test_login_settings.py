@@ -1,4 +1,4 @@
-"""Tests for community-fixes-r2 features."""
+"""Tests for TLS, timeout, window and hook settings, and for unexpected responses."""
 
 from unittest.mock import MagicMock, patch
 
@@ -11,7 +11,7 @@ from openconnect_saml.authenticator import (
 )
 from openconnect_saml.config import Config, Credentials, HostProfile
 
-# --- SSL Legacy (#81) ---
+# SSL Legacy
 
 
 def test_create_http_session_without_ssl_legacy():
@@ -36,6 +36,7 @@ def test_detect_authentication_target_url_uses_plain_probe_session():
     redirected_response = MagicMock()
     redirected_response.url = "https://entry29-vpn.example.com/group"
     redirected_response.raise_for_status.return_value = None
+    redirected_response.__enter__.return_value = redirected_response
 
     probe_session = MagicMock()
     probe_session.get.return_value = redirected_response
@@ -50,11 +51,42 @@ def test_detect_authentication_target_url_uses_plain_probe_session():
     ):
         auth._detect_authentication_target_url()
 
-    probe_session.get.assert_called_once_with(original_url, timeout=auth.timeout)
+    probe_session.get.assert_called_once_with(original_url, timeout=auth.timeout, stream=True)
     assert auth.host.address == redirected_response.url
 
 
-# --- TOTP binascii.Error (#143) ---
+def test_detect_authentication_target_url_does_not_read_endless_body():
+    """Meraki MX answers GET / with headers, then a body that never ends."""
+    import socket
+    import threading
+
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    port = srv.getsockname()[1]
+    done = threading.Event()
+
+    def serve():
+        conn, _ = srv.accept()
+        conn.recv(4096)
+        conn.sendall(
+            b"HTTP/1.0 200 OK\r\nContent-Type: text/html\r\nConnection: Keep-Alive\r\n\r\n"
+        )
+        done.wait(10)  # hold the body open
+        conn.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    try:
+        host = HostProfile(f"http://127.0.0.1:{port}/", "", "")
+        auth = Authenticator(host, version="4.7.00136", timeout=2)
+        auth._detect_authentication_target_url()  # read timeout here before the fix
+        assert auth.host.address == f"http://127.0.0.1:{port}/"
+    finally:
+        done.set()
+        srv.close()
+
+
+# TOTP binascii.Error
 
 
 def test_totp_with_corrupt_secret_in_memory():
@@ -79,19 +111,18 @@ def test_totp_with_valid_secret():
 
 @patch("openconnect_saml.config.keyring")
 def test_totp_with_corrupt_secret_in_keyring(mock_keyring):
-    """Corrupt TOTP secret from keyring should return None and self-clean."""
+    """An undecodable TOTP secret in the keyring returns None and is left in place."""
     mock_keyring.get_password.return_value = "CORRUPT!!!"
     mock_keyring.errors = MagicMock()
     mock_keyring.errors.KeyringError = Exception
     cred = Credentials("testuser")
     result = cred.totp
     assert result is None
-    # Auto-purge: subsequent reads must not keep returning the corrupt value.
-    # The implementation calls keyring.delete_password to clean up.
-    assert mock_keyring.delete_password.call_count >= 1
+    # The stored secret must never be deleted because it could not be used (#70).
+    mock_keyring.delete_password.assert_not_called()
 
 
-# --- Invalid response type (#121) ---
+# Invalid response type
 
 
 def test_parse_response_unknown_type():
@@ -118,7 +149,7 @@ def test_parse_response_none_type():
     assert result.response_type is None
 
 
-# --- Configurable timeout ---
+# Configurable timeout
 
 
 def test_config_default_timeout():
@@ -131,7 +162,7 @@ def test_config_custom_timeout():
     assert cfg.timeout == 60
 
 
-# --- Window size config ---
+# Window size config
 
 
 def test_config_default_window_size():
@@ -146,7 +177,7 @@ def test_config_custom_window_size():
     assert cfg.window_height == 800
 
 
-# --- on_connect config ---
+# on_connect config
 
 
 def test_config_default_on_connect():

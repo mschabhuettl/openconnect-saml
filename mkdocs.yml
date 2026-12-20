@@ -5,9 +5,6 @@ repo_url: https://github.com/mschabhuettl/openconnect-saml
 repo_name: mschabhuettl/openconnect-saml
 edit_uri: edit/main/docs/
 
-# The existing markdown lives in docs/ and was written hand-formatted
-# for plain GitHub rendering. This config layers a navigable site on
-# top of it without rewriting any of the content.
 docs_dir: docs
 
 theme:
@@ -59,7 +56,6 @@ markdown_extensions:
 plugins:
   - search
 
-# Mirrors the table-of-contents in docs/README.md.
 nav:
   - Home: README.md
   - Installation: installation.md
@@ -67,6 +63,8 @@ nav:
   - Browsers: browsers.md
   - Profiles: profiles.md
   - Networking: networking.md
+  - VPN without root: local-mode.md
+  - "VPN without root": local-mode.md
   - Operations: operations.md
   - Configuration: configuration.md
   - Diagnostics: diagnostics.md

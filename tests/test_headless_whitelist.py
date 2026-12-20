@@ -56,7 +56,7 @@ class TestAutoExtendWhitelist:
         fake_resp.raise_for_status = MagicMock()
         fake_resp.text = ""
         h.session.get = MagicMock(return_value=fake_resp)
-        # The auth function will fail (no forms) — we just want to verify
+        # The auth function will fail (no forms) - we just want to verify
         # the whitelist auto-extension happened before the host check.
         with pytest.raises(HeadlessAuthError):
             h._auto_authenticate(
