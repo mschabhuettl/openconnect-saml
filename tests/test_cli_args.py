@@ -1,4 +1,4 @@
-"""Tests for CLI argument parsing — all flags including new ones."""
+"""Tests for CLI argument parsing - all flags including new ones."""
 
 import pytest
 
@@ -281,7 +281,7 @@ class TestQuietFlag:
 
         args = SimpleNamespace(quiet=True, log_level=LogLevel.ERROR)
         _apply_quiet_flag(args)
-        # ERROR is higher than WARNING — quiet shouldn't downgrade it
+        # ERROR is higher than WARNING - quiet shouldn't downgrade it
         assert args.log_level == LogLevel.ERROR
 
 
@@ -674,3 +674,47 @@ class TestOpenConnectArgs:
     def test_unknown_flag_goes_through(self, parser):
         args, unknown = parser.parse_known_args(["-s", "vpn.example.com", "--no-dtls"])
         assert unknown == ["--no-dtls"]
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["--no-totp", "connect", "work"], ["connect", "--no-totp", "work"]),
+        (
+            ["--no-totp", "connect", "work", "--", "--no-dtls"],
+            ["connect", "--no-totp", "work", "--", "--no-dtls"],
+        ),
+        # The last one wins, so the order stays.
+        (
+            ["--user", "a", "connect", "work", "--user", "b"],
+            ["connect", "--user", "a", "work", "--user", "b"],
+        ),
+        (
+            ["--no-totp", "--config", "c", "-q", "connect", "work"],
+            ["--config", "c", "-q", "connect", "--no-totp", "work"],
+        ),
+        (["--no-totp", "--config=c", "connect"], ["--config=c", "connect", "--no-totp"]),
+        # The name of an option value is not a subcommand.
+        (["--server", "x", "--user", "status"], None),
+        (["--user", "connect", "connect", "work"], ["connect", "--user", "connect", "work"]),
+        # Nor is an option of openconnect that this program does not know.
+        (["--server", "x", "--script", "run"], None),
+        (["--server", "x", "--", "status"], None),
+        (["connect", "work", "--no-totp"], None),
+        (["--quiet", "status"], None),
+        ([], None),
+    ],
+)
+def test_options_before_connect(argv, expected):
+    from openconnect_saml import cli
+
+    assert cli._subcommand_first(argv) == (argv if expected is None else expected)
+
+
+def test_options_before_another_subcommand_are_refused(capsys):
+    from openconnect_saml import cli
+
+    with pytest.raises(SystemExit) as exc:
+        cli._subcommand_first(["-l", "INFO", "status", "--json"])
+    assert exc.value.code == 2
+    assert "'status' must come before its options" in capsys.readouterr().err

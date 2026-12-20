@@ -1,9 +1,4 @@
-"""Tests for openconnect_saml.app helper functions.
-
-Targets the small leaf functions that don't need an event loop or
-the full ``_run`` orchestrator: validators, hook handlers, helpers.
-Improves the app.py coverage from ~35% upward.
-"""
+"""Tests for openconnect_saml.app helper functions."""
 
 from __future__ import annotations
 
@@ -13,7 +8,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-# ---------------------------------------------------------------- _validate_hook_command
+# _validate_hook_command
 
 
 class TestValidateHookCommand:
@@ -41,7 +36,7 @@ class TestValidateHookCommand:
         assert _validate_hook_command(f"echo a{metachar}b") is False
 
 
-# ---------------------------------------------------------------- handle_connect / handle_disconnect / handle_error
+# handle_connect / handle_disconnect / handle_error
 
 
 class TestHandleConnect:
@@ -111,7 +106,7 @@ class TestHandleError:
         handle_error("", exit_code=1)
 
 
-# ---------------------------------------------------------------- configure_logger
+# configure_logger
 
 
 class TestConfigureLogger:
@@ -129,7 +124,7 @@ class TestConfigureLogger:
             root.level = original
 
 
-# ---------------------------------------------------------------- _wait_for_tunnel
+# _wait_for_tunnel
 
 
 class TestWaitForTunnel:
@@ -149,7 +144,7 @@ class TestWaitForTunnel:
     def test_swallows_exceptions_and_keeps_polling(self):
         from openconnect_saml.app import _wait_for_tunnel
 
-        # First call raises, second returns interface — we should
+        # First call raises, second returns interface - we should
         # still see True.
         attempts = {"n": 0}
 
@@ -164,7 +159,7 @@ class TestWaitForTunnel:
         assert attempts["n"] >= 2
 
 
-# ---------------------------------------------------------------- _read_password
+# _read_password
 
 
 class TestReadPassword:
@@ -194,3 +189,17 @@ class TestReadPassword:
             patch("sys.stdin.readline", return_value=""),
         ):
             assert app._read_password("Password: ") == ""
+
+
+@pytest.mark.parametrize("server", ["127.0.0.1:1", "https://*.example.com"])
+def test_unreachable_or_invalid_gateway_exits_with_4(server, tmp_path, monkeypatch, capfd):
+    from openconnect_saml import cli
+
+    monkeypatch.setenv("OPENCONNECT_SAML_CONFIG", str(tmp_path / "config.toml"))
+    monkeypatch.setattr("openconnect_saml.config.keyring.get_password", lambda *_: "pw")
+    argv = ["--server", server, "--user", "u", "--no-totp", "--authenticate", "json"]
+    monkeypatch.setattr("sys.argv", ["openconnect-saml", *argv])
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", root.handlers[:])
+    assert cli.main() == 4
+    assert "Traceback" not in capfd.readouterr().err

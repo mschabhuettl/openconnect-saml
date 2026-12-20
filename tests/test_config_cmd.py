@@ -42,7 +42,7 @@ class TestRedact:
     def test_empty_value_not_redacted(self):
         data = {"password": "", "token": None}
         out = config_cmd._redact(data)
-        # Empty / None — leave as-is (don't write "***")
+        # Empty / None - leave as-is (don't write "***")
         assert out["password"] == ""
         assert out["token"] is None
 
@@ -331,3 +331,33 @@ class TestHandler:
 
         rc = config_cmd.handle_config_command(Args())
         assert rc == 1
+
+
+def test_config_commands_honour_the_path_override(tmp_path, monkeypatch, capsys):
+    active = tmp_path / "custom" / "my.toml"
+    incoming = tmp_path / "incoming.toml"
+    incoming.write_text('[profiles.work]\nserver = "vpn.example.com"\n')
+    monkeypatch.setenv("OPENCONNECT_SAML_CONFIG", str(active))
+    assert config_cmd._cmd_import(str(incoming)) == 0
+    assert "vpn.example.com" in active.read_text()
+    assert config_cmd._cmd_show() == 0
+    assert str(active) in capsys.readouterr().out
+
+
+def test_config_edit_creates_the_directory_of_the_path_override(tmp_path, monkeypatch):
+    active = tmp_path / "custom" / "my.toml"
+    monkeypatch.setenv("OPENCONNECT_SAML_CONFIG", str(active))
+    monkeypatch.setenv("EDITOR", "true")
+    assert config_cmd._cmd_edit() == 0
+    assert active.exists()
+
+
+def test_import_keeps_an_active_config_it_cannot_parse(tmp_path, monkeypatch, capsys):
+    active = tmp_path / "config.toml"
+    active.write_text("[broken\n")
+    incoming = tmp_path / "incoming.toml"
+    incoming.write_text('[profiles.work]\nserver = "vpn.example.com"\n')
+    monkeypatch.setenv("OPENCONNECT_SAML_CONFIG", str(active))
+    assert config_cmd._cmd_import(str(incoming), force=True) == 1
+    assert active.read_text() == "[broken\n"
+    assert "left unchanged" in capsys.readouterr().err

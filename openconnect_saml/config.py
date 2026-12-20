@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import binascii
-import contextlib
 import enum
 import os
 from collections.abc import Callable
@@ -12,10 +10,12 @@ from urllib.parse import urlparse, urlunparse
 import attr
 import keyring
 import keyring.errors
-import pyotp
 import structlog
 import toml
 import xdg.BaseDirectory
+
+from openconnect_saml.redact import describe_config_error
+from openconnect_saml.totp import totp_now
 
 logger = structlog.get_logger()
 
@@ -66,31 +66,64 @@ def config_path() -> Path:
     return Path(fallback) / APP_NAME / "config.toml"
 
 
+# Set by ``load`` when the config file exists but could not be read, so that
+# ``save`` keeps it as a backup instead of silently replacing it.
+_unreadable_path: Path | None = None
+
+
 def load():
+    global _unreadable_path
     path = _read_path()
     if path is None or not path.exists():
         return Config()
     with path.open() as config_file:
         try:
-            return Config.from_dict(toml.load(config_file))
-        except Exception:
-            logger.error(
-                "Could not load configuration file, ignoring",
-                path=path,
-                exc_info=True,
-            )
-            return Config()
+            loaded = Config.from_dict(toml.load(config_file))
+            _unreadable_path = None
+            return loaded
+        except Exception as exc:
+            _unreadable_path = path
+            reason = describe_config_error(exc)
+    # Outside the except block, so that the original error, which can quote
+    # values from the file, is not attached to the log record.
+    logger.error(
+        "Could not load configuration file, continuing without it. "
+        "The file is left untouched; if new settings are saved it is "
+        "kept next to them with the suffix .unreadable",
+        path=str(path),
+        error=reason,
+    )
+    return Config()
 
 
 def save(config):
-    path = _write_path()
+    """Write the configuration file, replacing it in one step.
+
+    The new content goes to a temporary file first, so a failure while
+    writing never leaves a truncated configuration behind.
+    """
+    global _unreadable_path
+    path = Path(os.path.realpath(_write_path()))  # keep a symlinked config a symlink
+    tmp = path.with_name(path.name + ".tmp")
     try:
-        path.touch(mode=0o600)
-        path.chmod(0o600)
-        with path.open("w") as config_file:
-            toml.dump(config.as_dict(), config_file)
-    except Exception:
-        logger.error("Could not save configuration file", path=path, exc_info=True)
+        content = toml.dumps(config.as_dict())
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0), 0o600)
+        with os.fdopen(fd, "w") as config_file:
+            config_file.write(content)
+        tmp.chmod(0o600)
+        if _unreadable_path is not None and path.exists() and path.samefile(_unreadable_path):
+            backup = path.with_name(path.name + ".unreadable")
+            os.replace(path, backup)
+            logger.warning("Kept the unreadable configuration file", backup=str(backup))
+        os.replace(tmp, path)
+        _unreadable_path = None
+    except Exception as exc:
+        logger.error(
+            "Could not save configuration file",
+            path=str(path),
+            error=describe_config_error(exc),
+        )
+        tmp.unlink(missing_ok=True)
 
 
 @attr.s
@@ -243,46 +276,34 @@ class Credentials(ConfigNode):
 
         if self._totp_secret:
             try:
-                return pyotp.TOTP(self._totp_secret).now()
-            except (binascii.Error, ValueError) as exc:
+                return totp_now(self._totp_secret)
+            except ValueError as exc:
                 logger.warning(
-                    "Corrupt TOTP secret in memory (#143), ignoring. "
-                    "You will be prompted to re-enter it.",
+                    "Invalid TOTP secret entered, ignoring. You will be prompted to re-enter it.",
                     error=str(exc),
                 )
                 self._totp_secret = None
                 return None
-            except Exception:
-                logger.warning("Invalid TOTP secret in memory, ignoring")
-                return None
 
         try:
             totpsecret = keyring.get_password(APP_NAME, "totp/" + self.username)
-            if totpsecret:
-                try:
-                    return pyotp.TOTP(totpsecret).now()
-                except (binascii.Error, ValueError) as exc:
-                    # Corrupt / non-base32 secret — auto-purge so subsequent
-                    # runs don't keep re-warning + re-prompting (the most
-                    # common cause is a previous empty-input prompt that
-                    # stored "" and now fails to decode).
-                    logger.warning(
-                        "Corrupt TOTP secret in keyring (#143), purging it. "
-                        "If you actually use TOTP, re-enter when next prompted.",
-                        error=str(exc),
-                    )
-                    with contextlib.suppress(keyring.errors.KeyringError):
-                        keyring.delete_password(APP_NAME, "totp/" + self.username)
-                    return None
-                except Exception:
-                    logger.warning("Invalid TOTP secret in keyring, purging it.")
-                    with contextlib.suppress(keyring.errors.KeyringError):
-                        keyring.delete_password(APP_NAME, "totp/" + self.username)
-                    return None
-            return None
         except keyring.errors.KeyringError:
             logger.info("Cannot retrieve saved totp info from keyring.")
             return ""
+        if not totpsecret:
+            return None
+        try:
+            return totp_now(totpsecret)
+        except ValueError as exc:
+            # Never delete the stored secret here: a secret that cannot be
+            # used right now is still the user's only copy.
+            logger.error(
+                "The TOTP secret stored in the keyring could not be used and was "
+                "left in place. Replace it with `--reset-credentials` followed by "
+                "a new login, or pick another `--totp-source`.",
+                error=str(exc),
+            )
+            return None
 
     @totp.setter
     def totp(self, value):
@@ -294,6 +315,13 @@ class Credentials(ConfigNode):
             keyring.delete_password(APP_NAME, "totp/" + self.username)
         except keyring.errors.KeyringError:
             logger.info("Cannot delete saved totp secret from keyring.")
+
+    def has_stored_totp_secret(self):
+        """True if a non-empty TOTP secret is stored in the keyring."""
+        try:
+            return bool(keyring.get_password(APP_NAME, "totp/" + self.username))
+        except keyring.errors.KeyringError:
+            return False
 
     def set_totp_provider(self, provider):
         """Attach a custom :class:`TotpProvider` (e.g. 2FAuth, 1Password, pass)."""
@@ -313,7 +341,7 @@ class Credentials(ConfigNode):
                 logger.info("Cannot save totp secret to keyring.")
 
 
-def _node_converter(cls: type) -> Callable[[Any], Any]:
+def _node_converter(cls: type[ConfigNode]) -> Callable[[Any], Any]:
     """Return an attrs converter that turns ``None`` / dict / instance into ``cls``."""
 
     def _convert(val: Any) -> Any:
@@ -412,13 +440,17 @@ class ProfileConfig(ConfigNode):
     on_disconnect = attr.ib(default=None, converter=_convert_optional_str)
     kill_switch = attr.ib(default=None, converter=_convert_killswitch)
     # Client-cert auth (v0.14.0+). Both files are passed to openconnect
-    # as --certificate / --sslkey — tilde expansion happens at use time.
+    # as --certificate / --sslkey - tilde expansion happens at use time.
     cert = attr.ib(default=None, converter=_convert_optional_str)
     cert_key = attr.ib(default=None, converter=_convert_optional_str)
     # External authentication script (v0.23.0+). When set, runs instead of
     # _auto_authenticate; receives [login_url, token_cookie_name, username]
     # and must print the SSO token to stdout.
     auth_script = attr.ib(default=None, converter=_convert_optional_str)
+    # Local mode: ports on this computer instead of a network interface.
+    socks = attr.ib(default=None, converter=_convert_optional_str)
+    # None and not [], so that older versions can still read a saved profile.
+    forwards = attr.ib(default=None, converter=lambda value: _convert_str_list(value) or None)
 
     @classmethod
     def from_dict(cls, d):
@@ -438,6 +470,8 @@ class ProfileConfig(ConfigNode):
             "cert",
             "cert_key",
             "auth_script",
+            "socks",
+            "forwards",
         ):
             if d.get(key) is None:
                 d.pop(key, None)
@@ -541,9 +575,6 @@ class DisplayMode(enum.Enum):
     HIDDEN = 0
     SHOWN = 1
 
-
-# Supported auto-fill action types (including FIDO2)
-AUTOFILL_ACTIONS = ("click", "stop", "fido2")
 
 # Supported TOTP source names (used for CLI validation and setup wizard)
 TOTP_SOURCES = ("local", "2fauth", "bitwarden", "1password", "pass")

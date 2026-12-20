@@ -1,3 +1,4 @@
+import base64
 import os
 import socket
 import ssl
@@ -17,6 +18,8 @@ from openconnect_saml.xml_utils import make_safe_parser
 HEADLESS_MODE = "headless"
 # Sentinel for chrome browser mode
 CHROME_MODE = "chrome"
+# The same without a window
+CHROME_HIDDEN_MODE = "chrome-hidden"
 
 logger = structlog.get_logger()
 
@@ -104,8 +107,17 @@ class Authenticator:
         chrome_channel=None,
         chrome_executable=None,
         client_os=None,
+        strap=False,
+        group_selector=None,
     ):
         self.host = host
+        # Optional callback ``(groups, selected, requested) -> str | None``
+        # used when the gateway answers with a group-selection form and the
+        # requested --authgroup is not one of the offered groups.
+        self.group_selector = group_selector
+        # Group actually sent in <group-select>; starts as the profile's
+        # authgroup and may be replaced after a group-selection round-trip.
+        self.auth_group = getattr(host, "name", "") or ""
         self.proxy = proxy
         self.chrome_channel = chrome_channel
         self.chrome_executable = chrome_executable
@@ -128,6 +140,15 @@ class Authenticator:
             verify_tls=verify_tls,
             client_os=self.client_os,
         )
+        self._strap_private_key = None
+        if strap:
+            self._strap_private_key, public_key, dh_public_key = generate_strap_keys()
+            self.session.headers.update(
+                {
+                    "X-AnyConnect-STRAP-Pubkey": public_key,
+                    "X-AnyConnect-STRAP-DH-Pubkey": dh_public_key,
+                }
+            )
 
     async def authenticate(self, display_mode):
         self._detect_authentication_target_url()
@@ -135,8 +156,12 @@ class Authenticator:
         response = self._start_authentication()
 
         # Handle client-cert-request by retrying without cert (#164)
+        no_cert = False
         if isinstance(response, CertRequestResponse):
+            no_cert = True
             response = self._start_authentication(no_cert=True)
+
+        response = self._resolve_group_selection(response, no_cert=no_cert)
 
         if not isinstance(response, AuthRequestResponse):
             extra = {}
@@ -145,7 +170,7 @@ class Authenticator:
                 extra["raw_preview"] = response.raw_content[:500].decode("utf-8", errors="replace")
             logger.error(
                 "Could not start authentication. Invalid response type in current state. "
-                "If this happens after 2FA, your server may use an unsupported auth flow (#121)",
+                "If this happens after 2FA, your server may use an unsupported auth flow",
                 response=response,
                 **extra,
             )
@@ -171,35 +196,108 @@ class Authenticator:
                 extra["raw_preview"] = response.raw_content[:500].decode("utf-8", errors="replace")
             logger.error(
                 "Could not finish authentication. Invalid response type in current state. "
-                "If this happens after 2FA, your server may use an unsupported auth flow (#121)",
+                "If this happens after 2FA, your server may use an unsupported auth flow",
                 response=response,
                 **extra,
             )
             raise AuthenticationError(response)
 
+        if self._strap_private_key:
+            # The form openconnect itself prints with --authenticate: it
+            # reads the key back from the cookie and signs the tunnel request.
+            response.session_token = (
+                f"openconnect_strapkey={self._strap_private_key}; webvpn={response.session_token}"
+            )
         return response
 
     def _detect_authentication_target_url(self):
         # Follow possible redirects in a GET request
-        # Authentication will occur using a POST request on the final URL
-        response = create_probe_session(
+        # Authentication will occur using a POST request on the final URL.
+        # stream=True: only the final URL matters, never the body. Some
+        # gateways (Meraki MX) answer GET / with headers and a body that
+        # never ends, which would hang a full read until timeout.
+        with create_probe_session(
             self.proxy, ssl_legacy=self.ssl_legacy, verify_tls=self.verify_tls
         ).get(
             self.host.vpn_url,
             timeout=self.timeout,
-        )
-        response.raise_for_status()
-        self.host.address = response.url
+            stream=True,
+        ) as response:
+            response.raise_for_status()
+            self.host.address = response.url
         logger.debug("Auth target url", url=self.host.vpn_url)
+
+    def _resolve_group_selection(self, response, no_cert=False):
+        """Handle a gateway that answers the init request with a group list.
+
+        When the ``<group-select>`` we sent does not name a valid tunnel
+        group (e.g. after the admins renamed the groups), the ASA falls back
+        to its default group and returns a ``<select name="group_list">``
+        form instead of an SSO login URL. Like openconnect, we pick the
+        right group and redo the init request with it.
+        """
+        tried = set()
+        while isinstance(response, GroupSelectResponse):
+            same = self.auth_group and _match_group(self.auth_group, [response.selected])
+            if response.form_login and (same or not self.auth_group):
+                return response.form_login
+            if self.auth_group and _match_group(self.auth_group, [response.selected]):
+                # We asked for this exact group and the gateway still wants a
+                # non-SSO form: the group exists but does not use SAML.
+                raise AuthGroupSelectionError(
+                    f"VPN group '{response.selected}' does not offer SAML/SSO login "
+                    "(the gateway asked for a username/password form instead). "
+                    f"Available groups: {_format_groups(response.groups)}. "
+                    'Pick a different one with --authgroup "<group>".'
+                )
+
+            choice = _match_group(self.auth_group, response.groups) if self.auth_group else None
+            if choice is None:
+                if self.auth_group:
+                    logger.warning(
+                        "Requested VPN group is not offered by the gateway",
+                        requested=self.auth_group,
+                        available=response.groups,
+                    )
+                if self.group_selector is not None:
+                    choice = self.group_selector(
+                        response.groups, response.selected, self.auth_group
+                    )
+            if response.form_login and not choice:
+                return response.form_login
+            if not choice or choice in tried:
+                raise AuthGroupSelectionError(
+                    "The VPN gateway asks for a group selection and "
+                    + (
+                        f"'{self.auth_group}' is not one of the offered groups. "
+                        if self.auth_group
+                        else "no group was given. "
+                    )
+                    + f"Available groups: {_format_groups(response.groups)}. "
+                    'Use --authgroup "<group>", or set "name" in the profile to the group.'
+                )
+            tried.add(choice)
+            logger.info("Selecting VPN group", group=choice)
+            self.auth_group = choice
+            response = self._start_authentication(no_cert=no_cert)
+            if isinstance(response, CertRequestResponse) and not no_cert:
+                no_cert = True
+                response = self._start_authentication(no_cert=True)
+        return response
 
     def _start_authentication(self, no_cert=False):
         request = _create_auth_init_request(
-            self.host, self.host.vpn_url, self.version, no_cert, client_os=self.client_os
+            self.host,
+            self.host.vpn_url,
+            self.version,
+            no_cert,
+            group=self.auth_group,
+            client_os=self.client_os,
         )
         # Never log raw auth bodies at DEBUG: the request/response envelopes
         # carry SAML/auth material and (in the finish step) the VPN session
         # token. Logging them verbatim at --log-level DEBUG would write
-        # replayable secrets to stderr/log files (audit SEC-01 / INFO-04).
+        # replayable secrets to stderr/log files.
         # Log only a non-sensitive breadcrumb instead.
         logger.debug("Sending auth init request", request_bytes=len(request))
         response = self.session.post(self.host.vpn_url, request, timeout=self.timeout)
@@ -225,11 +323,11 @@ class Authenticator:
             )
             return await headless.authenticate(auth_request_response)
 
-        if display_mode == CHROME_MODE:
+        if display_mode in (CHROME_MODE, CHROME_HIDDEN_MODE):
             from openconnect_saml.browser.chrome import ChromeBrowser
 
             async with ChromeBrowser(
-                headless=False,
+                headless=display_mode == CHROME_HIDDEN_MODE,
                 proxy=self.proxy,
                 timeout=self.timeout * 1000,
                 channel=self.chrome_channel,
@@ -262,8 +360,8 @@ class Authenticator:
             self.host, auth_request_response, sso_token, self.version, client_os=self.client_os
         )
         # The finish request embeds the SSO token and the finish response
-        # carries the VPN *session token* — logging either verbatim at DEBUG
-        # leaks a replayable credential (audit SEC-01). Breadcrumb only.
+        # carries the VPN *session token* - logging either verbatim at DEBUG
+        # leaks a replayable credential. Breadcrumb only.
         logger.debug("Sending auth finish request", request_bytes=len(request))
         response = self.session.post(self.host.vpn_url, request, timeout=self.timeout)
         logger.debug(
@@ -282,21 +380,67 @@ class AuthResponseError(AuthenticationError):
     pass
 
 
-class SSLLegacyAdapter(requests.adapters.HTTPAdapter):
-    """HTTP adapter that enables legacy SSL renegotiation (#81).
+class AuthGroupSelectionError(AuthenticationError):
+    """The gateway wants a group selection we could not satisfy."""
 
-    Some older VPN appliances require unsafe legacy renegotiation.
-    This adapter creates an SSL context with ``OP_LEGACY_SERVER_CONNECT``
-    so that ``requests`` can talk to those servers.
+
+def generate_strap_keys():
+    """Create the client keys for Cisco's STRAP session binding.
+
+    Returns ``(private_key, public_key, dh_public_key)``, each Base64 of
+    the DER encoding, in the formats openconnect uses: the gateway binds
+    the session to ``public_key`` and openconnect proves possession of
+    ``private_key`` when it opens the tunnel. The second key pair is only
+    announced; it serves the external-browser flow, which is not used here.
     """
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    def public_b64(key):
+        der = key.public_key().public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+        return base64.b64encode(der).decode("ascii")
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    private_der = key.private_bytes(
+        serialization.Encoding.DER,
+        serialization.PrivateFormat.TraditionalOpenSSL,
+        serialization.NoEncryption(),
+    )
+    dh_key = ec.generate_private_key(ec.SECP256R1())
+    return base64.b64encode(private_der).decode("ascii"), public_b64(key), public_b64(dh_key)
+
+
+class SSLLegacyAdapter(requests.adapters.HTTPAdapter):
+    """HTTP adapter for old VPN appliances that current TLS defaults refuse.
+
+    Allows unsafe legacy renegotiation (``OP_LEGACY_SERVER_CONNECT``) and
+    the cipher suites Python leaves out by default: RSA key exchange and
+    SHA-1 MACs, which is all some older gateways offer. Without them the
+    handshake ends in ``SSLV3_ALERT_HANDSHAKE_FAILURE``.
+    """
+
+    def __init__(self, *args, verify_tls=True, **kwargs):
+        self._verify_tls = verify_tls
+        super().__init__(*args, **kwargs)
 
     def init_poolmanager(self, *args, **kwargs):
         ctx = ssl.create_default_context()
+        if not self._verify_tls:
+            # requests cannot switch verification off on a context that
+            # still checks host names; it raises ValueError instead.
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
         try:
             ctx.options |= ssl.OP_LEGACY_SERVER_CONNECT  # type: ignore[attr-defined]
         except AttributeError:
             # OP_LEGACY_SERVER_CONNECT not available on older Python/OpenSSL
             logger.warning("ssl.OP_LEGACY_SERVER_CONNECT not available, skipping")
+        try:
+            ctx.set_ciphers("DEFAULT:@SECLEVEL=0")
+        except ssl.SSLError:
+            logger.warning("Legacy TLS cipher suites not available, skipping")
         kwargs["ssl_context"] = ctx
         return super().init_poolmanager(*args, **kwargs)
 
@@ -333,12 +477,12 @@ def create_http_session(proxy, version, ssl_legacy=False, verify_tls=True, clien
         except Exception:  # noqa: BLE001
             pass
         logger.warning(
-            "TLS certificate verification disabled — only do this for "
+            "TLS certificate verification disabled - only do this for "
             "self-signed corporate gateways you trust."
         )
     if ssl_legacy:
         logger.info("Enabling SSL legacy renegotiation support")
-        adapter = SSLLegacyAdapter()
+        adapter = SSLLegacyAdapter(verify_tls=verify_tls)
         session.mount("https://", adapter)
     return session
 
@@ -353,7 +497,7 @@ def create_probe_session(proxy, ssl_legacy=False, verify_tls=True):
         session.trust_env = False
     if ssl_legacy:
         logger.info("Enabling SSL legacy renegotiation support")
-        adapter = SSLLegacyAdapter()
+        adapter = SSLLegacyAdapter(verify_tls=verify_tls)
         session.mount("https://", adapter)
     return session
 
@@ -361,7 +505,7 @@ def create_probe_session(proxy, ssl_legacy=False, verify_tls=True):
 E = objectify.ElementMaker(annotate=False)
 
 
-def _create_auth_init_request(host, url, version, no_cert=False, client_os=None):
+def _create_auth_init_request(host, url, version, no_cert=False, group=None, client_os=None):
     ConfigAuth = getattr(E, "config-auth")
     Version = E.version
     DeviceId = getattr(E, "device-id")
@@ -375,7 +519,7 @@ def _create_auth_init_request(host, url, version, no_cert=False, client_os=None)
         {"client": "vpn", "type": "init", "aggregate-auth-version": "2"},
         Version({"who": "vpn"}, version),
         DeviceId(resolve_client_platform(client_os)),
-        GroupSelect(host.name),
+        GroupSelect(host.name if group is None else group),
         GroupAccess(url),
         Capabilities(AuthMethod("single-sign-on-v2")),
     )
@@ -428,6 +572,40 @@ def _first_form_action(auth_node, response_url=None):
     return None
 
 
+def _group_list(auth_node):
+    """Return ``(options, selected)`` from a ``<select name="group_list">``.
+
+    Cisco gateways send this when the requested ``<group-select>`` is not a
+    valid group. Options may carry a ``value`` attribute; when they don't,
+    the visible text is the value openconnect sends back.
+    """
+    selects = auth_node.xpath('.//*[local-name()="select"][@name="group_list"]')
+    if not selects:
+        return [], None
+    options, selected = [], None
+    for opt in selects[0].xpath('./*[local-name()="option"]'):
+        value = (opt.get("value") or (opt.text or "")).strip()
+        if not value or not value.isprintable():
+            continue
+        options.append(value)
+        if (opt.get("selected") or "").lower() == "true":
+            selected = value
+    return options, selected
+
+
+def _match_group(requested, groups):
+    """Case-insensitive exact match of *requested* against *groups*."""
+    want = (requested or "").strip().casefold()
+    for group in groups:
+        if group and group.strip().casefold() == want:
+            return group
+    return None
+
+
+def _format_groups(groups):
+    return ", ".join(f"'{g}'" for g in groups) or "(none)"
+
+
 def _auth_field(auth_node, name):
     try:
         return auth_node[name]
@@ -449,12 +627,15 @@ def parse_auth_request_response(xml, response_url=None):
         raise AuthResponseError(f"Expected auth id 'main', got '{xml.auth.get('id')}'")
 
     try:
-        login_url = _auth_field(xml.auth, "sso-v2-login") or _first_form_action(
-            xml.auth, response_url
-        )
+        sso_url = _auth_field(xml.auth, "sso-v2-login")
+        login_url = sso_url or _first_form_action(xml.auth, response_url)
+        groups, selected = ([], None) if sso_url else _group_list(xml.auth)
         login_final_url = _auth_field(xml.auth, "sso-v2-login-final") or login_url
         token_cookie_name = _auth_field(xml.auth, "sso-v2-token-cookie-name") or "webvpn"
         if not login_url:
+            if groups:
+                logger.info("Gateway requested a group selection", groups=groups, selected=selected)
+                return GroupSelectResponse(groups=groups, selected=selected)
             child_names = [etree.QName(child).localname for child in xml.auth.iterchildren()]
             raise AuthResponseError(
                 "SAML auth-request is missing sso-v2-login and no form action fallback "
@@ -483,6 +664,8 @@ def parse_auth_request_response(xml, response_url=None):
         title=resp.auth_title,
         message=resp.auth_message,
     )
+    if groups:
+        return GroupSelectResponse(groups=groups, selected=selected, form_login=resp)
     return resp
 
 
@@ -499,6 +682,16 @@ class AuthRequestResponse:
 
 
 @attr.s
+class GroupSelectResponse:
+    """Init response that offers a group list instead of an SSO login URL."""
+
+    groups = attr.ib(factory=list)
+    selected = attr.ib(default=None)
+    # The form has an address of its own, at which the login may go on.
+    form_login = attr.ib(default=None)
+
+
+@attr.s
 class CertRequestResponse:
     """Returned when server requests a client certificate."""
 
@@ -507,7 +700,7 @@ class CertRequestResponse:
 
 @attr.s
 class UnexpectedResponse:
-    """Returned when the server sends an unrecognised response type (#121)."""
+    """Returned when the server sends an unrecognised response type."""
 
     response_type = attr.ib(default=None)
     raw_content = attr.ib(default=b"", repr=False)
@@ -539,7 +732,8 @@ def parse_auth_complete_response(xml):
 class AuthCompleteResponse:
     auth_id = attr.ib(converter=str)
     auth_message = attr.ib(converter=str)
-    session_token = attr.ib(converter=str)
+    # Not in the repr: error paths log and raise this object.
+    session_token = attr.ib(converter=str, repr=False)
     server_cert_hash = attr.ib(converter=str)
 
 

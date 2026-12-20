@@ -21,7 +21,7 @@ def _find_vpn_process():
     """Find running openconnect process and return (pid, cmdline) or None."""
     try:
         result = subprocess.run(  # nosec
-            ["pgrep", "-a", "openconnect"],
+            ["pgrep", "-x", "-a", "openconnect"],
             capture_output=True,
             text=True,
             timeout=5,
@@ -141,7 +141,7 @@ def _format_bytes(b):
 def _format_rate(bps):
     """Format bytes/sec as a human-readable rate string."""
     if bps is None:
-        return "—"
+        return "-"
     if bps < 1024:
         return f"{bps:.0f} B/s"
     if bps < 1024 * 1024:
@@ -186,9 +186,12 @@ def _check_killswitch_active() -> bool:
         return False
 
 
-def _collect_status_for_pid(pid: int, cmdline: str, profile: str = "", user: str = ""):
+def _collect_status_for_pid(
+    pid: int, cmdline: str, profile: str = "", user: str = "", local: dict | None = None
+):
     """Build a status dict for a single openconnect pid."""
-    iface = _get_vpn_interface()
+    # Local mode has no interface. One that exists belongs to another VPN.
+    iface = None if local else _get_vpn_interface()
     status = {
         "connected": True,
         "pid": pid,
@@ -202,6 +205,7 @@ def _collect_status_for_pid(pid: int, cmdline: str, profile: str = "", user: str
         "profile": profile or "default",
         "user": user or "N/A",
         "kill_switch": _check_killswitch_active(),
+        **(local or {}),
     }
 
     start_time = _get_process_start_time(pid)
@@ -238,7 +242,11 @@ def _collect_status():
         if proc and proc[0] == sess.pid:
             cmdline = proc[1]
         return _collect_status_for_pid(
-            sess.pid, cmdline or sess.server, profile=sess.profile, user=sess.user
+            sess.pid,
+            cmdline or sess.server,
+            profile=sess.profile,
+            user=sess.user,
+            local=getattr(sess, "local", None),
         )
 
     proc = _find_vpn_process()
@@ -264,7 +272,15 @@ def _collect_all_statuses():
         pid_to_cmdline[proc[0]] = proc[1]
     for sess in _sessions.list_active():
         cmdline = pid_to_cmdline.get(sess.pid, sess.server)
-        out.append(_collect_status_for_pid(sess.pid, cmdline, profile=sess.profile, user=sess.user))
+        out.append(
+            _collect_status_for_pid(
+                sess.pid,
+                cmdline,
+                profile=sess.profile,
+                user=sess.user,
+                local=getattr(sess, "local", None),
+            )
+        )
     return out
 
 
@@ -277,11 +293,21 @@ def _plain_output() -> bool:
     return not sys.stdout.isatty()
 
 
+def _port_rows(status):
+    """The ports of local mode as (label, text)."""
+    if status.get("mode") != "local":
+        return []
+    rows = [("SOCKS proxy", f"127.0.0.1:{status['socks']}")] if status["socks"] else []
+    return rows + [
+        ("Forward", f"127.0.0.1:{item['port']} -> {item['target']}") for item in status["forwards"]
+    ]
+
+
 def _print_status_plain(status):
     """Print status without rich (fallback)."""
     plain = _plain_output()
-    disconnected_glyph = "[Disconnected]" if plain else "❌ openconnect-saml — Disconnected"
-    connected_glyph = "[Connected]" if plain else "🔐 openconnect-saml — Connected"
+    disconnected_glyph = "[Disconnected]" if plain else "❌ openconnect-saml - Disconnected"
+    connected_glyph = "[Connected]" if plain else "openconnect-saml - Connected"
     if not status:
         print(disconnected_glyph)
         print("No active VPN connection found.")
@@ -304,8 +330,10 @@ def _print_status_plain(status):
         rx_rate = _format_rate(status.get("rx_rate"))
         print(f"  Rate (↑/↓):   {tx_rate} / {rx_rate}")
     print(f"  Reconnects:   {status['reconnects']}")
+    for label, text in _port_rows(status):
+        print(f"  {label + ':':<14}{text}")
     if status.get("kill_switch"):
-        print("  Kill-switch:  ACTIVE — non-VPN traffic is blocked")
+        print("  Kill-switch:  ACTIVE - non-VPN traffic is blocked")
 
 
 def _print_status_rich(status):
@@ -320,12 +348,12 @@ def _print_status_rich(status):
     console = Console()
 
     if not status:
-        console.print("[bold red]❌ openconnect-saml — Disconnected[/]")
+        console.print("[bold red]❌ openconnect-saml - Disconnected[/]")
         console.print("No active VPN connection found.")
         console.print("[dim]Start a connection with: openconnect-saml connect <profile>[/]")
         return
 
-    console.print("[bold green]🔐 openconnect-saml — Connected[/]")
+    console.print("[bold green]openconnect-saml - Connected[/]")
 
     table = Table(show_header=False, box=None, padding=(0, 2))
     table.add_column("Key", style="bold cyan", min_width=14)
@@ -344,8 +372,10 @@ def _print_status_rich(status):
         rate_str = f"{_format_rate(status.get('tx_rate'))} / {_format_rate(status.get('rx_rate'))}"
         table.add_row("Rate (↑/↓)", rate_str)
     table.add_row("Reconnects", str(status["reconnects"]))
+    for label, text in _port_rows(status):
+        table.add_row(label, text)
     if status.get("kill_switch"):
-        table.add_row("Kill-switch", "[bold red]ACTIVE — non-VPN traffic is blocked[/]")
+        table.add_row("Kill-switch", "[bold red]ACTIVE - non-VPN traffic is blocked[/]")
 
     console.print(table)
 

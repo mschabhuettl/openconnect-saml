@@ -1,11 +1,11 @@
-"""`config` subcommand — inspect and validate the config file.
+"""`config` subcommand - inspect and validate the config file.
 
 Provides:
 
-- ``config show`` — print the current configuration (with secrets redacted)
-- ``config path`` — print the config file path
-- ``config validate`` — syntactically and semantically check the config
-- ``config edit`` — open the config file in ``$EDITOR``
+- ``config show`` - print the current configuration (with secrets redacted)
+- ``config path`` - print the config file path
+- ``config validate`` - syntactically and semantically check the config
+- ``config edit`` - open the config file in ``$EDITOR``
 
 Does not reinvent TOML editing; ``edit`` just launches the user's editor.
 """
@@ -23,17 +23,19 @@ import toml
 import xdg.BaseDirectory
 
 from openconnect_saml import config
+from openconnect_saml.local_mode import LocalModeError, parse_forward, parse_port
+from openconnect_saml.redact import describe_config_error
 
 APP_NAME = "openconnect-saml"
 
 
-# ---------------------------------------------------------------------------
 # Path helpers
-# ---------------------------------------------------------------------------
 
 
 def resolve_config_path(create: bool = False) -> Path:
     """Return the config file path, optionally creating the dir."""
+    if (override := config._override_path()) is not None:
+        return config._write_path() if create else override
     if create:
         base = xdg.BaseDirectory.save_config_path(APP_NAME)
     else:
@@ -46,9 +48,7 @@ def resolve_config_path(create: bool = False) -> Path:
     return Path(base) / "config.toml"
 
 
-# ---------------------------------------------------------------------------
 # Secret redaction
-# ---------------------------------------------------------------------------
 
 
 # Keys whose values should be redacted when shown. Matched case-insensitively
@@ -77,9 +77,7 @@ def _redact(data):
     return data
 
 
-# ---------------------------------------------------------------------------
 # Validation
-# ---------------------------------------------------------------------------
 
 
 def validate_config(path: Path) -> list[tuple[str, str]]:
@@ -109,17 +107,17 @@ def validate_config(path: Path) -> list[tuple[str, str]]:
     try:
         raw = toml.loads(path.read_text())
     except toml.TomlDecodeError as exc:
-        issues.append(("error", f"Invalid TOML syntax: {exc}"))
+        issues.append(("error", f"Invalid TOML syntax: {describe_config_error(exc)}"))
         return issues
     except OSError as exc:
         issues.append(("error", f"Cannot read config file: {exc}"))
         return issues
 
-    # Load via Config — this catches schema errors
+    # Load via Config - this catches schema errors
     try:
         cfg = config.Config.from_dict(raw)
     except Exception as exc:
-        issues.append(("error", f"Config schema error: {exc}"))
+        issues.append(("error", f"Config schema error: {describe_config_error(exc)}"))
         return issues
 
     # Semantic checks
@@ -173,7 +171,7 @@ def validate_config(path: Path) -> list[tuple[str, str]]:
     if "timeout" in raw and not (isinstance(raw["timeout"], int) and raw["timeout"] > 0):
         issues.append(("error", "'timeout' must be a positive integer"))
 
-    # Routes format — simple CIDR-ish check
+    # Routes format - simple CIDR-ish check
     for name, prof in profiles.items() if isinstance(profiles, dict) else []:
         if not isinstance(prof, dict):
             continue
@@ -186,6 +184,14 @@ def validate_config(path: Path) -> list[tuple[str, str]]:
                             f"profile '{name}' has invalid CIDR in {field}: {route!r}",
                         )
                     )
+
+        try:
+            if prof.get("socks"):
+                parse_port(prof["socks"], "socks")
+            for forward in prof.get("forwards", []) or []:
+                parse_forward(forward)
+        except LocalModeError as exc:
+            issues.append(("error", f"profile '{name}': {exc}"))
 
     # External-binary checks for TOTP providers that depend on a CLI tool.
     # Walk every profile + the global creds; warn once per missing binary.
@@ -217,7 +223,7 @@ def validate_config(path: Path) -> list[tuple[str, str]]:
                 issues.append(
                     (
                         "warning",
-                        f"{why} but '{binary}' is not on PATH — install it or switch totp_source",
+                        f"{why} but '{binary}' is not on PATH - install it or switch totp_source",
                     )
                 )
 
@@ -225,9 +231,7 @@ def validate_config(path: Path) -> list[tuple[str, str]]:
     return issues
 
 
-# ---------------------------------------------------------------------------
 # CLI handlers
-# ---------------------------------------------------------------------------
 
 
 def _cmd_path() -> int:
@@ -243,7 +247,7 @@ def _cmd_show(as_json: bool = False) -> int:
     try:
         data = toml.loads(path.read_text())
     except Exception as exc:
-        print(f"Error reading config: {exc}", file=sys.stderr)
+        print(f"Error reading config: {describe_config_error(exc)}", file=sys.stderr)
         return 1
     redacted = _redact(data)
     if as_json:
@@ -306,7 +310,7 @@ def _cmd_diff(other_path: str) -> int:
         current_data = toml.loads(current_path.read_text())
         other_data = toml.loads(other.read_text())
     except Exception as exc:  # noqa: BLE001
-        print(f"Error reading TOML: {exc}", file=sys.stderr)
+        print(f"Error reading TOML: {describe_config_error(exc)}", file=sys.stderr)
         return 1
 
     current_text = toml.dumps(_redact(current_data)).splitlines(keepends=True)
@@ -341,7 +345,7 @@ def _cmd_import(other_path: str, *, merge: bool = True, force: bool = False) -> 
     try:
         incoming = toml.loads(other.read_text())
     except Exception as exc:  # noqa: BLE001
-        print(f"Error reading '{other}': {exc}", file=sys.stderr)
+        print(f"Error reading '{other}': {describe_config_error(exc)}", file=sys.stderr)
         return 1
 
     target_path = resolve_config_path(create=True)
@@ -349,17 +353,22 @@ def _cmd_import(other_path: str, *, merge: bool = True, force: bool = False) -> 
     if target_path.exists():
         try:
             current = toml.loads(target_path.read_text())
-        except Exception:  # noqa: BLE001
-            current = {}
+        except Exception as exc:  # noqa: BLE001
+            print(
+                f"Error: the active config {target_path} cannot be read and was left "
+                f"unchanged: {describe_config_error(exc)}",
+                file=sys.stderr,
+            )
+            return 1
 
     merged = _merge_dicts(current, incoming, force=force) if merge else incoming
 
-    # Validate the merged config before writing — prevent a corrupt import
-    # from silently overwriting the user's working config (BUG-01).
+    # Validate the merged config before writing - prevent a corrupt import
+    # from silently overwriting the user's working config.
     try:
         config.Config.from_dict(config._rename_toml_to_py(merged))
     except Exception as exc:  # noqa: BLE001
-        print(f"Error: merged config is invalid: {exc}", file=sys.stderr)
+        print(f"Error: merged config is invalid: {describe_config_error(exc)}", file=sys.stderr)
         return 1
 
     target_path.parent.mkdir(parents=True, exist_ok=True)

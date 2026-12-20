@@ -1,4 +1,4 @@
-# Dependabot config — keeps Python deps + GitHub Actions versions
+# Dependabot config - keeps Python deps + GitHub Actions versions
 # fresh without manual chasing.
 #
 # Two ecosystems are watched:

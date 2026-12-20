@@ -123,7 +123,7 @@ def notify_connected(server: str, profile: str | None = None) -> None:
     msg = f"Connected to {server}"
     if profile:
         msg += f" (profile: {profile})"
-    send_notification("🔐 VPN Connected", msg, NotificationLevel.INFO)
+    send_notification("VPN Connected", msg, NotificationLevel.INFO)
     logger.info("VPN connected notification sent", server=server)
 
 
@@ -132,14 +132,14 @@ def notify_disconnected(server: str, profile: str | None = None) -> None:
     msg = f"Disconnected from {server}"
     if profile:
         msg += f" (profile: {profile})"
-    send_notification("🔓 VPN Disconnected", msg, NotificationLevel.WARNING)
+    send_notification("VPN Disconnected", msg, NotificationLevel.WARNING)
     logger.info("VPN disconnected notification sent", server=server)
 
 
 def notify_reconnecting(server: str, attempt: int, delay: int) -> None:
     """Send 'Reconnecting' notification."""
     msg = f"Connection to {server} dropped. Reconnecting in {delay}s (attempt #{attempt})"
-    send_notification("🔄 VPN Reconnecting", msg, NotificationLevel.WARNING)
+    send_notification("VPN Reconnecting", msg, NotificationLevel.WARNING)
     logger.info("VPN reconnecting notification sent", server=server, attempt=attempt)
 
 

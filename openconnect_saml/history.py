@@ -1,4 +1,4 @@
-"""Connection history — a lightweight audit log of VPN sessions.
+"""Connection history.
 
 Stores records of connect / disconnect / error events as JSON lines in
 ``$XDG_STATE_HOME/openconnect-saml/history.jsonl`` (falls back to
@@ -7,13 +7,13 @@ exceeds ``MAX_SIZE_BYTES``.
 
 Each record is a JSON object with:
 
-- ``timestamp`` — ISO 8601 UTC string
-- ``event`` — one of ``connected``, ``disconnected``, ``reconnecting``, ``error``
-- ``profile`` — profile name (or ``default``)
-- ``server`` — VPN server URL/host
-- ``user`` — username (never credentials)
-- ``duration_seconds`` — session duration (for ``disconnected`` events)
-- ``message`` — free-text context (optional)
+- ``timestamp`` - ISO 8601 UTC string
+- ``event`` - one of ``connected``, ``disconnected``, ``reconnecting``, ``error``
+- ``profile`` - profile name (or ``default``)
+- ``server`` - VPN server URL/host
+- ``user`` - username (never credentials)
+- ``duration_seconds`` - session duration (for ``disconnected`` events)
+- ``message`` - free-text context (optional)
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ import structlog
 logger = structlog.get_logger()
 
 APP_NAME = "openconnect-saml"
-# Conservative rotation threshold — ~500 KB (plenty for thousands of entries)
+# Conservative rotation threshold - ~500 KB (plenty for thousands of entries)
 MAX_SIZE_BYTES = 512 * 1024
 
 
@@ -168,7 +168,7 @@ def read_history(
 def _parse_since(value: str) -> datetime | None:
     """Convert a since= string into a UTC datetime, or None if unparseable."""
     value = value.strip()
-    # Relative? "<N> <unit>(s) ago" — minutes/hours/days
+    # Relative? "<N> <unit>(s) ago" - minutes/hours/days
     parts = value.split()
     if len(parts) == 3 and parts[2] == "ago":
         try:
@@ -222,9 +222,7 @@ def clear_history() -> bool:
     return False
 
 
-# ---------------------------------------------------------------------------
-# Connection tracker — used by app.py to emit start/end events
-# ---------------------------------------------------------------------------
+# Connection tracker - used by app.py to emit start/end events
 
 
 class ConnectionTracker:
@@ -273,9 +271,7 @@ class ConnectionTracker:
         )
 
 
-# ---------------------------------------------------------------------------
 # CLI handlers
-# ---------------------------------------------------------------------------
 
 
 def _format_duration(seconds: float | None) -> str:
@@ -303,14 +299,14 @@ def compute_stats(entries: list[dict]) -> dict:
 
     Returns a dict with:
 
-    - ``total_connections`` — count of ``connected`` events
-    - ``total_seconds`` — sum of ``duration_seconds`` across ``disconnected`` events
-    - ``avg_seconds`` — mean session duration (only over completed sessions)
-    - ``error_count`` — count of ``error`` events
-    - ``profiles`` — list of {name, count} sorted by count desc
-    - ``most_used_profile`` — convenience accessor for the top profile
-    - ``last_connected`` — ISO timestamp of the most recent ``connected`` event
-    - ``first_seen`` / ``last_seen`` — bounds of the log window
+    - ``total_connections`` - count of ``connected`` events
+    - ``total_seconds`` - sum of ``duration_seconds`` across ``disconnected`` events
+    - ``avg_seconds`` - mean session duration (only over completed sessions)
+    - ``error_count`` - count of ``error`` events
+    - ``profiles`` - list of {name, count} sorted by count desc
+    - ``most_used_profile`` - convenience accessor for the top profile
+    - ``last_connected`` - ISO timestamp of the most recent ``connected`` event
+    - ``first_seen`` / ``last_seen`` - bounds of the log window
     """
     total_connections = 0
     error_count = 0

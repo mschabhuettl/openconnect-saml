@@ -35,7 +35,308 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   flag does *not* pass `--os` to the `openconnect` binary; `--os` keeps
   falling through to it via the usual argument passthrough.
 
+## [0.28.0] – 2026-12-17
+
+### Fixed
+
+- The VPN of a systemd unit from `service install` was ended and started
+  again every 5 minutes. This affects units installed with any version
+  from 0.3.0 to 0.27.0, and an update alone does not change them. Run the
+  same `service install` command as before again, then restart the unit:
+
+  ```bash
+  openconnect-saml service install --user --server vpn.example.com -u alice@example.com
+  openconnect-saml service stop --user --server vpn.example.com
+  openconnect-saml service start --user --server vpn.example.com
+  ```
+
+  For a unit of the whole system, use `sudo` and leave out `--user`.
+  `openconnect-saml doctor` reports units that still have the problem.
+- `--browser qt` clicked the buttons of the login page again every second,
+  also while the page was still working, which could break the login. It
+  now waits 5 seconds between two clicks. (Found by @gazpachoking)
+  This also applies to your own `auto_fill_rules`: all fields are filled in
+  first, then the first matching button is clicked. The same button gets
+  another click when other filled fields are visible, or after 15 seconds.
+  If a page needs several clicks in a row, its login now takes a few
+  seconds longer. You do not have to change your rules.
+- `--browser qt` submitted the page for the one-time code once before it
+  had filled in the code.
+- `--browser qt` used the one-time code from the start of the login, even
+  if it had expired since. It now gets a new one when the page asks for
+  the code. A password manager can therefore ask you to unlock it a second
+  time during the login. Keep it unlocked, or use `--totp-source none` and
+  type the code into the page.
+- Ctrl-C with `--reconnect` ended `openconnect` before it could restore
+  routes and DNS settings. The program now waits for it, at most 10
+  seconds. (Reported for `openconnect-sso` by László Vaskó)
+
+### Not verified
+
+- The changes to `--browser qt` were tested in the Qt browser with copies
+  of login pages, not with a real Microsoft login.
+- `openconnect` ending at once on Windows, which the fix for Ctrl-C has to
+  handle, was only simulated.
+- The new type checks of the source code (mypy) run on Linux only.
+
+## [0.27.0] – 2026-12-16
+
+### Added
+
+- VPN without root: `--socks PORT` opens a SOCKS5 proxy into the VPN,
+  `--forward PORT:HOST:PORT` a port to one server. Network interfaces,
+  routes and DNS settings of the computer stay as they are. Needs
+  `ocproxy`. `--json` reports the ports to other programs. See "VPN
+  without root" in the documentation. Tested on Linux with a test
+  gateway, not tested with a VPN on macOS and against no real company
+  gateway.
+- `--browser-display-mode hidden` now also works with `--browser chrome`.
+  Chrome then needs no display, for example on a server or in a container
+  (#67). Before, the option had no effect there. If the display is
+  missing, the error message now says so.
+
+### Fixed
+
+- `disconnect` could end another program of the same user: if the VPN
+  had ended uncleanly and its process number was in use again, that
+  process got the signal. The start time of the process is now recorded
+  and compared. On Windows, end a VPN started with an older version by
+  hand once.
+- A second `connect` for a profile that is already connected took over the
+  record of the first VPN, which could then no longer be ended with
+  `disconnect`. It is now refused with exit code 1. To connect again, run
+  `disconnect` first. (Found by @universetraveller)
+- The login no longer hangs at gateways that never finish their start page,
+  such as Meraki MX. (Chase Sterling, @gazpachoking)
+- If the login group is unknown to the gateway and it answers with a list
+  of groups, the program now selects the matching one or asks. Without a
+  terminal it stops with exit code 3 and names the groups.
+  (Stan Dragnev, @sdragnev)
+- `--browser chrome` took a placeholder that some gateways set on the login
+  page for the finished login. (Found by @gazpachoking)
+- Microsoft Authenticator with `--browser chrome`: the number to enter is
+  now shown in the terminal, which matters if the browser has no window.
+  Tested with a copy of the page only. (Idea: @salty-flower)
+- Options before `connect`, as in `--no-totp connect work`, no longer send
+  `connect work` to `openconnect`. Before another subcommand they now give
+  an error. (Found by @sdragnev)
+- The hidden Qt window no longer uses the GPU, which filled the log with
+  errors on Windows. (Chase Sterling, @gazpachoking)
+
+### Changed
+
+- The code for using security keys without a browser is gone. No part of the
+  program ever called it. Security keys work with `--browser chrome`, as
+  before. The extra `fido2` is now empty, and `doctor` no longer tells you
+  to install it.
+- The declared licence is now `GPL-3.0-only` instead of `GPL-3.0-or-later`.
+  The projects this one descends from, `openconnect-sso` and
+  `openconnect-lite`, are `GPL-3.0-only`, so the earlier statement was
+  inaccurate. What you may do under version 3 stays the same.
+
+### Known problems
+
+- On Windows `disconnect` may only end the PowerShell process around
+  `openconnect`. This is untested; reports are welcome.
+
+## [0.26.2] – 2026-12-16
+
+### Fixed
+
+- `config import` no longer replaces an active configuration file it
+  cannot read. It now stops with an error and leaves the file as it is.
+  Before, everything in the file was lost.
+- A gateway that cannot be reached, a timeout or an invalid address
+  during login now gives a short error and exit code 4 instead of a
+  Python traceback.
+- Help texts of `--useragent`, `--strap`, `--quiet`, the kill-switch and
+  the browser step of `setup` said something other than what happens.
+- `status` said "connected" when no VPN was running, because it took its
+  own process for the VPN. Scripts that read `status --json` got the same
+  wrong answer.
+- `--headless` with Microsoft Entra ID: the login with user name, password
+  and TOTP code now also starts when the gateway's own login address
+  redirects to Microsoft. Before, it ended at a page saying that
+  JavaScript is required (#19). If Microsoft refuses the login, the
+  program now stops with the reason instead of waiting for a browser.
+- The text of `--headless` with the address to open in a browser goes to
+  stderr, so it no longer breaks `--authenticate json`.
+- A hook with an unbalanced quote gives an error instead of a traceback.
+- The descriptions of the optional packages in the AUR were cut off.
+
+### Changed
+
+- The log names only the program of a hook, not its arguments, which may
+  contain secrets.
+- Unexpected error output of `bw`, `op`, `pass` and `keepassxc-cli` is no
+  longer copied into the log. The message names the command that shows it.
+
+### Documentation
+
+- All pages are rewritten and checked against the program. Corrected
+  among other things: the example config file, the commands for systemd
+  units (the VPN user is `-u`, not `--user`), the location of the config
+  file on macOS and Windows, hook variables that never existed, and
+  security keys with `--headless`, which do not work.
+
+## [0.26.1] – 2026-12-16
+
+### Security
+
+- **A configuration file that cannot be loaded no longer shows its
+  secrets.** If `config.toml` had an unknown key or another mistake and
+  the `rich` package was installed (it comes with the `[tui]` extra),
+  most commands, for example `profiles list`, `status` and
+  `connect PROFILE`, printed an error trace that included the parsed
+  file and with it the 2FAuth token. Versions 0.4.0 to 0.26.0 are
+  affected. Passwords and TOTP secrets in the system keyring are not.
+  In addition, a token written without quotes could be repeated in the
+  error message, with or without `rich`. If you shared such output, for
+  example in a bug report or a CI log, revoke that 2FAuth token and
+  create a new one.
+- DEBUG logs no longer contain the query part of the URLs visited during
+  a login, the login data of a `--proxy` URL, or the values of secret
+  options passed through to `openconnect`, such as `--key-password`.
+
+### Fixed
+
+- Messages logged before a connection starts go to stderr instead of
+  stdout, so they no longer break `status --json` and other output meant
+  for scripts.
+- `config show`, `validate`, `edit`, `diff` and `import` use the file
+  given with `--config` or `$OPENCONNECT_SAML_CONFIG`. Until now they
+  ignored it and worked on the default file.
+
+## [0.26.0] – 2026-12-10
+
+### Security
+
+- **Cookie values from the Qt browser are no longer written to the
+  DEBUG log.** With `--log-level DEBUG` every cookie the embedded
+  browser reported, including the SSO token cookie, was logged with its
+  value. Only the cookie name is logged now. If you shared a DEBUG log
+  of a Qt-browser login made with 0.25.0 or earlier, treat the session
+  it shows as exposed (it expires with the VPN session).
+- The VPN session token is no longer part of the printable form of the
+  authentication result, so it cannot end up in an error message or log
+  line if a gateway answers out of sequence.
+
+### Added
+
+- **`--strap` (experimental): STRAP session key binding (#71).** Some
+  gateways, Cisco Meraki MX among them, accept the SAML login and then
+  refuse the tunnel with `401 Unauthorized` / "Cookie was rejected by
+  server" unless the client proves possession of a key it announced
+  during login. With `--strap`, openconnect-saml creates that key,
+  announces it and passes it to `openconnect` (9.0 or newer), which
+  signs the tunnel request. Needs the `cryptography` package
+  (`pip install 'openconnect-saml[strap]'`). Off by default; tested
+  against `openconnect` only, not against a gateway that enforces STRAP.
+
+### Changed
+
+- `pyotp` is no longer a runtime dependency. Packagers can drop it.
+- **`--user` and a profile's own username are no longer overridden by
+  the top-level `[credentials]`.** If the configuration had a top-level
+  `[credentials]` section (the setup wizard writes one), its account was
+  used for every connection, so a profile for a second organisation
+  logged in with the first organisation's user name, password and TOTP.
+  The top-level account is now only used when no other user is given.
+  Connecting to a named profile also no longer replaces an existing top-level
+  `[credentials]` after a password prompt. If you relied on the old
+  behaviour, remove the `username` from the profile or drop `--user`.
+
+### Fixed
+
+- **A stored TOTP secret is no longer deleted when a code cannot be
+  computed (#70).** pyotp 2.12.0 to 2.12.2 reject secrets shorter than
+  112 bits, which includes the 16-character (80-bit) secrets Microsoft
+  Entra ID hands out. openconnect-saml treated that rejection as a
+  corrupt secret and removed it from the keyring, then pressed "Verify"
+  with an empty code. The secret now always stays in the keyring; an
+  unusable one is reported with an error and the login continues without
+  a code. Leaving the "TOTP secret" prompt empty still disables TOTP for
+  the account (`totp_source = "none"`), but no longer deletes anything.
+  **If your secret was deleted by 0.25.0 or earlier, run once with
+  `--totp-source local` and enter it again at the prompt**; it cannot
+  be recovered from the keyring.
+- TOTP codes are now computed by openconnect-saml itself (RFC 6238,
+  standard library), so secrets of any length the identity provider
+  issues keep working, and secrets pasted with spaces are accepted.
+- **Qt browser no longer crashes with `--proxy` or when the identity
+  provider opens a popup window (#58).** PyQt6 only exposes enum members
+  under their enum type; `QNetworkProxy.HttpProxy`,
+  `QNetworkProxy.Socks5Proxy`, `QWebEnginePage.WebDialog` and
+  `QSizePolicy.Minimum` raised `AttributeError` in the browser
+  subprocess. All four now use the scoped names, which every supported
+  PyQt6 (6.7 and newer) provides. Thanks to @salty-flower for the
+  analysis.
+- **`--route` / `--no-route` (and `routes` / `no_routes` in profiles)
+  work now (#59).** They were passed to `openconnect` as `--route` and
+  `--no-route`, options it does not have, so every connection with
+  routes failed with "unrecognized option". Routes now reach the
+  `vpnc-script` through `openconnect --script`, as `CISCO_SPLIT_INC_*` /
+  `CISCO_SPLIT_EXC_*` variables. IPv6 networks are accepted, invalid
+  networks are rejected before `openconnect` starts, and a `--script`
+  you pass yourself is kept. Needs the `vpnc-script` to be installed;
+  not supported on Windows. See `docs/networking.md`.
+- **A failed TLS handshake is no longer reported as a certificate
+  problem (#63).** `SSLV3_ALERT_HANDSHAKE_FAILURE` and similar errors
+  were answered with the advice to use `--no-cert-check`, which cannot
+  help. The message now names `--ssl-legacy`, and `doctor` gives the
+  same hint.
+- **`--ssl-legacy` now also allows legacy cipher suites** (RSA key
+  exchange, SHA-1 MACs) during the SAML auth phase, not only legacy
+  renegotiation. Gateways that offer nothing else failed the handshake
+  even with the option set.
+- `--ssl-legacy` together with `--no-cert-check` no longer crashes with
+  "Cannot set verify_mode to CERT_NONE when check_hostname is enabled".
+- The help text of `--ssl-legacy` claimed it was forwarded to
+  `openconnect` as `--allow-insecure-crypto`. It never was; the text now
+  says so and how to pass that option yourself.
+- **`--detach` no longer fails silently when `sudo` needs a password
+  (#62).** The detached `openconnect` was started in a new session with
+  its output discarded, where `sudo` has no terminal to ask on, so
+  `connect --detach` returned 0 without a tunnel. openconnect-saml now
+  checks first whether `sudo`/`doas` can start `openconnect` without a
+  password. If not, the password is asked for on the terminal,
+  `openconnect` goes to the background by itself once the tunnel is up,
+  and a failed start is reported with a non-zero exit code. Setups with
+  a `NOPASSWD` rule behave as before. A VPN started this way runs as
+  root, so `disconnect` cannot stop it and prints the `sudo kill PID`
+  command instead. The approach (`openconnect --background` without a
+  new session) is the one @universetraveller proposed in #69.
+- `disconnect` no longer forgets a session it is not allowed to stop
+  and no longer answers "No active session" in that case.
+- **A configuration file that cannot be read is no longer overwritten
+  without a trace.** If `config.toml` had a syntax error or a key this
+  version does not know (for example after a downgrade), it was ignored
+  and the next successful login replaced it with defaults, losing all
+  profiles. The file is now kept next to the new one as
+  `config.toml.unreadable`; fix it and move it back to restore your
+  settings.
+- The configuration file is written to a temporary file and moved into
+  place, so an error while saving can no longer leave it truncated.
+- **`connect --detach` no longer tears the session down the moment it
+  returns.** With `--detach`, a kill switch enabled by `--kill-switch`
+  was removed again as soon as the VPN was in the background, the
+  `on_disconnect` hook and the "disconnected" notification fired at
+  connect time, and the history entry was closed. All of this is now
+  left alone while the detached VPN runs. Note: `disconnect` does not
+  remove a kill switch; run `openconnect-saml killswitch disable` after
+  disconnecting a detached session that was started with `--kill-switch`.
+  `on_disconnect` is not run for detached sessions.
+- `--reconnect` now passes the client certificate (`--cert`,
+  `--cert-key`, or the profile's) and `--no-cert-check` on to
+  `openconnect`. Profiles that need a client certificate failed in
+  reconnect mode, which the systemd service always uses.
+- Qt browser: when no TOTP code (or other credential) is available, the
+  login field is left alone. It was overwritten with an empty value once
+  a second, so a code could not be typed by hand.
+
 ## [0.25.0] – 2026-05-26
+
+Tagged but never published to PyPI or the AUR. Use 0.26.0.
 
 ### Security
 
@@ -45,16 +346,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   finish response carries the VPN **session token**, so running with
   `--log-level DEBUG` (common when troubleshooting) wrote a replayable
   credential to stderr / log files. Both steps now log only a
-  non-sensitive breadcrumb (HTTP status + byte size). Found by the
-  API/auth audit (SEC-01, HIGH).
+  non-sensitive breadcrumb (HTTP status + byte size).
 
 ### Added
 
-- **`--chrome-executable PATH`** — drive a specific installed
+- **`--chrome-executable PATH`** - drive a specific installed
   Chromium / Chrome / Edge binary with `--browser chrome` instead of
   downloading Playwright's ~150 MB bundled Chromium. This is the only
   way to use a plain distro `chromium` (e.g. `/usr/bin/chromium`),
-  because Playwright has no `chromium` *channel* — `--chrome-channel`
+  because Playwright has no `chromium` *channel* - `--chrome-channel`
   can only select Google Chrome / Edge. Also the practical path for
   FIDO2 hardware-key MFA on systems where `--browser qt` can't drive
   WebUSB: a real system Chromium ships WebUSB enabled. Closes #39 and
@@ -62,13 +362,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--chrome-channel`; the path is validated up front with an actionable
   error instead of a dense Playwright traceback.
 - **Shell completion for `--chrome-channel` and `--chrome-executable`**
-  (bash, zsh, fish) — `--chrome-channel` was previously missing from the
+  (bash, zsh, fish) - `--chrome-channel` was previously missing from the
   completion scripts entirely.
 
 ### Fixed
 
-- **Cross-platform robustness** — graceful degradation instead of
-  unhandled tracebacks when a platform binary is absent:
+- A missing program now gives a clear message instead of a
+  traceback:
   `killswitch` when `iptables` is missing; the `service` subcommand
   when `systemctl` is missing (Windows / minimal containers); the
   headless `--auth-script` when the script path doesn't exist; and
@@ -76,34 +376,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (clear message + exit code 20).
 - **`config import` now validates** the merged config before
   overwriting the existing one (a comment promised this but the code
-  skipped it) — a corrupt import can no longer clobber a working config.
+  skipped it) - a corrupt import can no longer clobber a working config.
 - **NetworkManager export** strips newlines from `username` / `user_group`
   so they can't inject arbitrary INI sections into the `.nmconnection`.
 - **`history` export** handles unwritable destinations with a clean
   error + non-zero exit instead of an `OSError` traceback.
 - **FIDO2 base64url padding** made standards-correct
   (`'=' * (-len(s) % 4)`) for all residue classes.
-- **`interactive_tui` no longer crashes on import on Windows** —
+- **`interactive_tui` no longer crashes on import on Windows** -
   `termios`/`tty` are now lazy/guarded, with a clear "requires a POSIX
   terminal" message and a pointer to `status [--watch] [--json]`.
 
 ### Changed
 
-- **Clearer diagnostics & UX** — `doctor` detects a system browser and
+- **Clearer diagnostics & UX** - `doctor` detects a system browser and
   suggests `--chrome-executable`, with sharper keyring / libfido2 /
   openconnect install hints; `setup` wizard gained step labels, clearer
   prompts and URL-scheme stripping; TUI status wording improved.
-
-### Tests
-
-- Test suite grew from 947 to 1082 cases; coverage 76.16 % → 79.36 %
-  (`authenticator.py` 59→89 %, `fido2_auth.py` 59→92 %), floor 73.
 
 ## [0.24.5] – 2026-05-06
 
 ### Added
 
-- **`--totp-source prompt`** — interactive 6-digit-code prompt at
+- **`--totp-source prompt`** - interactive 6-digit-code prompt at
   every connect, with **nothing stored** to the keyring or config.
   Useful for users who'd rather type the code from their phone
   authenticator app every time than persist a TOTP secret on the
@@ -114,12 +409,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   per RFC 6238) so the difference between `local` and `prompt` is
   clearer.
 
-### Tests
-
-- 6 cases in `test_totp_prompt.py` covering typed code, whitespace
-  trimming, empty input, ^C / ^D abort, and end-to-end wiring via
-  `configure_totp_provider`.
-
 ## [0.24.4] – 2026-05-06
 
 ### Changed
@@ -128,7 +417,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   text.** All three Connection-options flags previously had no
   `help=` argument, so they were invisible in
   `openconnect-saml --help` and users had to dig through the
-  source to find them. Triggered by #41 — user couldn't find
+  source to find them. Triggered by #41 - user couldn't find
   `--no-sudo` and asked for the feature it already provides. No
   behaviour change.
 
@@ -142,24 +431,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   'openconnect-saml[chrome]'` *and* AUR's `python-playwright`,
   with a warning that the bare `aur/playwright` package is the
   Node.js library and won't satisfy `import playwright`. Triggered
-  by #39 — Arch user installed the wrong AUR package because the
+  by #39 - Arch user installed the wrong AUR package because the
   naming intuition is "pip's `foo` ↔ AUR's `python-foo`" and got
   the same ImportError.
 
 ## [0.24.2] – 2026-05-06
 
 Documentation + AUR packaging follow-ups on top of v0.24.1. No code
-changes to the runtime — same wheel as v0.24.1 plus updated docs and
+changes to the runtime - same wheel as v0.24.1 plus updated docs and
 a regenerated AUR `PKGBUILD` / `.SRCINFO`.
 
 ### Docs
 
-- `docs/authentication.md` is more honest about distro-vs-PyPI Qt
+- `docs/authentication.md` distinguishes between distro and PyPI Qt
   builds for FIDO2 hardware keys: PyPI's `PyQt6-WebEngine` is
   confirmed broken (WebUSB stripped at compile time, #24), but
   distro `qt6-webengine` packages (Arch, Debian, Fedora, …) build
   from upstream Qt sources and may have WebUSB enabled. Marked as
-  **unverified, please test and report on #24** — replaces the
+  **unverified, please test and report on #24** - replaces the
   earlier blanket "use --browser chrome" recommendation with one
   that depends on how the user installed.
 - New caveat in the `--chrome-channel` section: Playwright doesn't
@@ -175,15 +464,15 @@ a regenerated AUR `PKGBUILD` / `.SRCINFO`.
   sed-patched. That eliminates the drift risk between `PKGBUILD`
   and `.SRCINFO` (deps used to live in two places).
 - New `optdepends` in the AUR package:
-  - `python-rich` — rich-formatted output for the `status` and
+  - `python-rich` - rich-formatted output for the `status` and
     interactive `tui` subcommands (without it, both fall back to
     plain text).
-  - `python-playwright` — required for `--browser chrome` backend
+  - `python-playwright` - required for `--browser chrome` backend
     (run `playwright install chromium` after install).
-  - `python-fido2` — hardware-key (Yubikey / Nitrokey) auth in
+  - `python-fido2` - hardware-key (Yubikey / Nitrokey) auth in
     `--browser headless` mode.
   - `keepassxc`, `bitwarden-cli`, `1password-cli`, `pass`,
-    `pass-otp` — TOTP-source backends, only needed if the user
+    `pass-otp` - TOTP-source backends, only needed if the user
     actually uses the matching `--totp-source`.
 
 ## [0.24.1] – 2026-05-06
@@ -221,9 +510,8 @@ a regenerated AUR `PKGBUILD` / `.SRCINFO`.
 A maintenance + features release: two new authentication
 backends (KeePassXC TOTP, experimental ADFS / WS-Trust scripted
 flow), an mkdocs-material site, contributor docs (CONTRIBUTING,
-CODE_OF_CONDUCT), a CHANGELOG backfill of older releases, a
-coverage push from 60% to 76%, plus pre-commit and Dependabot
-plumbing. No breaking changes.
+CODE_OF_CONDUCT), changelog entries for older releases, pre-commit
+and Dependabot. No breaking changes.
 
 ### Added
 
@@ -241,7 +529,7 @@ plumbing. No breaking changes.
   5. Picks up the regular post-password page, which carries the
      SAMLResponse form bound for the SP / Cisco gateway.
 
-  Marked **experimental** — the flow is well-spec'd but we don't have
+  Marked **experimental** - the flow is well-spec'd but we don't have
   a federated test tenant in CI, so the first real-world failure
   will surface in a user issue. Logs a clear startup warning and
   recommends `--browser chrome` as the fallback. All POST targets
@@ -271,39 +559,6 @@ plumbing. No breaking changes.
 - Backfilled CHANGELOG entries for v0.1.0 through v0.7.1 from the
   per-tag git log so every released version has notes.
 
-### CI / Testing
-
-- Coverage exclusions for `gui.py`, `interactive_tui.py`,
-  `browser/browser.py`, `browser/chrome.py` (Qt / Playwright code
-  that can't honestly run in CI). Baseline rises from 60.65% to
-  76.25% on Linux across five focused rounds; floor raised from
-  50 to 73 (the cross-platform minimum — Windows lands ~3 points
-  lower because `killswitch.py`'s iptables/pf code and a few
-  `pgrep`/`/proc` paths can't run there).
-- `test_headless_entra.py` (18 cases) covering the scripted
-  Microsoft Entra flow: guardrails, federated / passwordless
-  forks, happy path, wrong-password, unscriptable MFA branch,
-  WS-Trust SOAP envelope shape, end-to-end mocked WS-Trust flow.
-- `test_keepassxc.py` (12 cases) for the new TOTP provider.
-- `test_app_helpers.py` + `test_killswitch_helpers.py` (44 cases)
-  for `_validate_hook_command`, hook handlers, logger config,
-  killswitch platform / backend / IP-resolution helpers.
-- `test_cli_handlers.py` (24 cases) for the small subcommand
-  handlers (`disconnect`, `sessions`, `run`, plus the missing
-  groups branches).
-- `test_setup_wizard.py` extended (+16 cases): EOF / ^C interrupt
-  branches, AnyConnect XML scan/import, 1Password + pass +
-  advanced-mode wizard branches.
-- `test_tui.py` extended (+39 cases) covering format helpers,
-  `_augment_with_rate`, `_find_vpn_process`, `_print_status_json`,
-  `_plain_output`, `_check_killswitch_active`, interface helpers
-  (`_get_vpn_interface`, `_get_interface_ip`),
-  `_collect_all_statuses`, the rich renderer, and the watch loop.
-- `.pre-commit-config.yaml` with ruff + EOL/whitespace hygiene
-  (opt-in via `pre-commit install`).
-- Dependabot watching pip + GitHub Actions weekly; pytest+ruff
-  patches grouped, majors individual.
-
 ## [0.23.0] – 2026-05-05
 
 ### Added
@@ -315,7 +570,7 @@ plumbing. No breaking changes.
   password on stdin, must print the SSO token to stdout, and gets
   `--timeout` seconds to do so. Useful for IdPs the built-in
   scripted flow can't drive (in-house SSO, ADFS / WS-Trust, bespoke
-  MFA). The subprocess only inherits `PATH` and `HOME` — anything
+  MFA). The subprocess only inherits `PATH` and `HOME` - anything
   else has to be set explicitly inside the script. When `auth_script`
   is read from a profile config (vs CLI) the wrapper logs a
   `WARNING` so a malicious config edit can't silently inject
@@ -329,7 +584,7 @@ plumbing. No breaking changes.
   (#24 follow-up). The v0.21.0 fix unblocked the slot-signature crash
   on Qt 6.11+, but the follow-up report shows `webAuthUxRequested`
   still never fires for some users when DUO asks for a security key
-  — Yubikey/Nitrokey LEDs don't blink. Existing logging was silent
+  - Yubikey/Nitrokey LEDs don't blink. Existing logging was silent
   on why. v0.22.5 wires four new diagnostic streams behind
   `--log-level DEBUG`:
 
@@ -342,7 +597,7 @@ plumbing. No breaking changes.
   - Every ``urlChanged``, including hash-fragment redirects that
     ``loadFinished`` alone misses.
 
-  Plus a startup `libfido2` availability probe — on Linux,
+  Plus a startup `libfido2` availability probe - on Linux,
   QtWebEngine delegates the actual hardware-key ceremony to libfido2,
   and missing libfido2 / udev rules is a common silent reason
   WebAuthn never reaches the key. If the lib isn't found we log a
@@ -355,7 +610,7 @@ plumbing. No breaking changes.
 
 ### Added
 
-- **Console-only Microsoft Entra ID / Azure AD login** — closes the
+- **Console-only Microsoft Entra ID / Azure AD login** - closes the
   follow-up half of #19. The original cert-verification half was
   already fixed in v0.22.0 + v0.22.2; the reporter then asked
   whether *fully* console-based VPN bring-up was planned for MS365
@@ -368,7 +623,7 @@ plumbing. No breaking changes.
   accept username + password + TOTP. Tenants that mandate FIDO2 /
   phone-push / conditional-access surface a clear
   `HeadlessAuthError` pointing at `--browser chrome` instead (which
-  also runs Chromium headless via Playwright — no DISPLAY needed),
+  also runs Chromium headless via Playwright - no DISPLAY needed),
   since those flows can't be scripted from a pure-HTTP path. Every
   Entra POST target is checked against `--allowed-hosts` before
   credentials or the SAMLResponse leave the process.
@@ -382,7 +637,7 @@ plumbing. No breaking changes.
   subprocess + mock-HTTPS-server interactions that flaked
   intermittently on the Windows GHA runner (slower TIME_WAIT, mock
   gateway thread shutdown timing). Two consecutive identical CI runs
-  on the v0.22.3 commit produced one green and one red Windows job —
+  on the v0.22.3 commit produced one green and one red Windows job -
   the latter held the PyPI publish back. Linux + macOS still cover
   the integration suite, plus all unit tests run on Windows.
 
@@ -399,43 +654,40 @@ plumbing. No breaking changes.
 
 ### Fixed (Windows)
 
-- **`UnicodeEncodeError` on `cp1252` console** — Windows defaults
+- **`UnicodeEncodeError` on `cp1252` console** - Windows defaults
   stdout/stderr to the active console codepage (typically cp1252),
   which can't encode the `→` / `✓` / `✗` glyphs we use in CLI output
   (`profiles add`, `config validate`, etc.). A bare `print(...)`
   containing one of those crashed the whole command on a Windows
   console. The CLI entry point now reconfigures stdout/stderr to
   UTF-8 with `errors="replace"` on Windows.
-- **`getpass.getpass` blocked on Windows when stdin was piped** —
+- **`getpass.getpass` blocked on Windows when stdin was piped** -
   on Windows `getpass.getpass` reads from the console handle
   (``msvcrt.getwch``), not from `sys.stdin`. Subprocess-driven runs
   (CI, scripts, ``run`` mode) that supply a password via stdin
   blocked forever waiting for console input. New `_read_password()`
   helper in app.py uses `sys.stdin.readline` when stdin isn't a
   TTY and `getpass` otherwise.
-- **`_pid_alive` raised `OSError [WinError 87]` for stale PIDs** —
+- **`_pid_alive` raised `OSError [WinError 87]` for stale PIDs** -
   on Windows `os.kill(missing_pid, 0)` raises a generic `OSError`
   instead of `ProcessLookupError`. We now catch the bare `OSError`
   and treat it as "not alive" so stale session records get pruned
   cleanly instead of propagating the error up.
 - **`sessions.kill()` crashed on Windows when the SIGTERM grace period
-  expired** — the escalation step did `os.kill(pid, signal.SIGKILL)`,
+  expired** - the escalation step did `os.kill(pid, signal.SIGKILL)`,
   but `signal.SIGKILL` doesn't exist on Windows (`AttributeError`).
   The function now uses `getattr(signal, "SIGKILL", None)` and skips
   the escalation on platforms without it. Windows' `SIGTERM` is
   already an unconditional `TerminateProcess`, so skipping the
   escalation matches existing runtime behaviour.
-  `tests/test_coverage_additions.py` carries
-  `@pytest.mark.skipif(not hasattr(signal, "SIGKILL"))` for the
-  matching test.
-- **`profiles add` wizard prompted in subprocess-driven test runs** —
+- **`profiles add` wizard prompted in subprocess-driven test runs** -
   `is_interactive = sys.stdin.isatty()` returned `True` on Windows
   even for an inherited `subprocess.DEVNULL` / nul stdin, so the
   wizard fired and EOF'd. Tightened to
   `sys.stdin.isatty() and sys.stdout.isatty()`: scripted callers
   always capture stdout (so isatty=False) and real users at a
   terminal don't.
-- **`cryptography` is now an explicit `[dev]` extra** — the encrypted
+- **`cryptography` is now an explicit `[dev]` extra** - the encrypted
   backup tests and the integration mock gateway both lazy-import
   `cryptography`. On most Linux setups it arrives transitively via
   other deps, but on Windows the dep tree didn't pull it in, so
@@ -452,20 +704,19 @@ plumbing. No breaking changes.
 
 ### Notes
 
-- v0.22.2 was tagged but never reached PyPI / AUR — the release gate
+- v0.22.2 was tagged but never reached PyPI / AUR - the release gate
   added in v0.22.2 caught the Windows matrix failure and held back
   every downstream job (`build`, `publish`, `Create GitHub Release`,
   `Trigger AUR update` all `skipped`). v0.22.3 is what actually
-  ships the v0.22.2 changes (issue #19 follow-up + the Copilot
-  coverage tests from PR #25) plus the four Windows-specific fixes
-  above.
+  ships the v0.22.2 changes (issue #19 follow-up) plus the Windows
+  fixes above.
 
 ## [0.22.2] – 2026-05-01
 
 ### Fixed
 
 - **Wrapper-only flags placed after `--` were silently forwarded to
-  openconnect (#19)** — `openconnect-saml connect work --reconnect --
+  openconnect (#19)** - `openconnect-saml connect work --reconnect --
   --no-cert-check` looked like it should disable cert verification
   for the wrapper, but the `--` made argparse stop and the flag ended
   up appended to openconnect's argv (where it doesn't exist). The
@@ -482,20 +733,12 @@ plumbing. No breaking changes.
   via openconnect's `--servercert`, so the bypass only affects the
   requests-side handshake.
 
-### Tests
-
-- **+38 unit tests across 8 modules** (Copilot coverage analysis,
-  PR #25): `version`, `saml_authenticator`, `completion`,
-  `encrypted_backup`, `sessions`, `version_check`, `profile`, and
-  `notify` are now at 100% line coverage. Overall coverage 59.5%
-  → 61.1%; suite is at 750 tests (was 709).
-
 ## [0.22.1] – 2026-04-30
 
 ### Fixed
 
 - **`connect PROFILE --reconnect` (and other known flags) was forwarded
-  to `openconnect`** — the `openconnect_args` positional used
+  to `openconnect`** - the `openconnect_args` positional used
   `argparse.REMAINDER`, which is greedy and swallows known flags placed
   *after* the profile name. `--reconnect` was prefix-matched as
   `openconnect --reconnect-timeout`, ate the server URL as its value,
@@ -503,7 +746,7 @@ plumbing. No breaking changes.
   `parse_known_args`, so known flags are parsed and only truly-unknown
   args (everything after `--`, or anything argparse can't claim) are
   forwarded. Surfaced by a real-world test against `univpn.uni-graz.at`.
-- **Empty TOTP input caused a forever re-prompt loop** — hitting Enter
+- **Empty TOTP input caused a forever re-prompt loop** - hitting Enter
   at the `TOTP secret (leave blank if not required)` prompt stored the
   empty string in keyring. `pyotp` then logged
   `Non-base32 digit found` on every reconnect, and the prompt came
@@ -512,7 +755,7 @@ plumbing. No breaking changes.
   side also auto-purges any pre-existing corrupt secret on first read
   (#143 follow-up).
 - **`openconnect-saml tui` on Arch suggested the wrong install
-  command** — the error said `pip install openconnect-saml[tui]`, but
+  command** - the error said `pip install openconnect-saml[tui]`, but
   Arch users install `python-rich` from pacman. The hint is now
   distro-aware (Arch / Debian-Ubuntu / Fedora-RHEL) via `/etc/os-release`
   and falls back to the pip command otherwise.
@@ -521,26 +764,26 @@ plumbing. No breaking changes.
 
 ### Fixed
 
-- **`--no-cert-check` had no effect on most Linux distros (#19 redux)** —
+- **`--no-cert-check` had no effect on most Linux distros (#19 redux)** -
   setting `session.verify = False` is silently overridden by the
   `REQUESTS_CA_BUNDLE` / `SSL_CERT_FILE` env vars (which most distros
   set by default). Now we also flip `session.trust_env = False` when
   the user opts out of cert verification, so the flag actually works.
   Affects both the SAML auth session and the headless authenticator.
-- **`profiles add` aborted in non-interactive runs** — the wizard
+- **`profiles add` aborted in non-interactive runs** - the wizard
   prompted for `username` / `user_group` whenever they weren't on the
   command line, even with no controlling TTY. The prompt would receive
   EOF and exit. Now we only prompt when stdin is a TTY, and require
   `--server` explicitly otherwise. Restores CI / scripting use.
 - **`openconnect-saml --quiet status` (and other global-flag-then-
-  subcommand combinations) misclassified as legacy mode** — argparse
+  subcommand combinations) misclassified as legacy mode** - argparse
   ran the legacy connect dispatcher and bailed on missing `--server`.
   The legacy detector now skips past `--config FILE`, `--quiet`,
   `--check` before deciding.
 
 ### Added
 
-- **End-to-end integration test harness** (`tests/integration/`) — an
+- **End-to-end integration test harness** (`tests/integration/`) - an
   in-process mock Cisco AnyConnect gateway + SAML IdP on a single
   HTTPS origin (self-signed cert generated at runtime) lets the test
   suite drive the real CLI through the full auth flow. 38 new
@@ -548,7 +791,7 @@ plumbing. No breaking changes.
   profile lifecycle, sessions / disconnect / groups / history /
   doctor / migrate, and `--no-cert-check` against a real self-signed
   cert. The three bugs above were all surfaced by this harness.
-- **Documentation completion pass** — every CLI surface added in
+- **Documentation completion pass** - every CLI surface added in
   v0.8.2–v0.21.0 is now documented under `docs/` (cli-reference,
   operations, networking, profiles, configuration, authentication,
   diagnostics). Previously-undocumented: `profiles copy`,
@@ -568,7 +811,7 @@ plumbing. No breaking changes.
 
 ### Fixed
 
-- **Qt browser regression in v0.8.2 (#24)** — the WebAuthn UX handler
+- **Qt browser regression in v0.8.2 (#24)** - the WebAuthn UX handler
   was decorated with ``@pyqtSlot(object)``, which PyQt6 6.11+ rejects
   with `TypeError: decorated slot has no signature compatible with
   webAuthUxRequested(QWebEngineWebAuthUxRequest*)`. This broke
@@ -581,45 +824,45 @@ plumbing. No breaking changes.
 
 ### Added
 
-- **`--on-error CMD` hook** — runs a command if authentication or
+- **`--on-error CMD` hook** - runs a command if authentication or
   connect fails. The exit code is exposed to the hook via the `RC`
   environment variable (e.g.
   `--on-error 'curl -X POST -d "vpn failed: $RC" ...'`). Useful for
   alerting / monitoring integrations.
-- **`groups rename OLD NEW`** — round out the group-management API.
+- **`groups rename OLD NEW`** - round out the group-management API.
   Symmetric with `profiles rename`.
 
 ### Notes
 
 - This release is pure-additive *plus* the regression fix. Users on
   v0.8.2–v0.20.0 with `--browser qt` and PyQt6 ≥ 6.11 should
-  upgrade — the previous releases would raise the slot-signature
+  upgrade - the previous releases would raise the slot-signature
   error before the browser even loaded.
 
 ## [0.20.0] – 2026-04-30
 
 ### Added
 
-- **`profiles copy SRC DST`** — duplicate a saved profile under a new
+- **`profiles copy SRC DST`** - duplicate a saved profile under a new
   name. ``--force`` overwrites an existing target.
-- **`config import FILE`** — merge another TOML config into the
+- **`config import FILE`** - merge another TOML config into the
   active one. By default existing keys win (keeps your overrides
   safe); ``--force`` lets the incoming file replace them. Dicts are
   merged recursively, lists/scalars wholesale.
 - **`service install --user`** (and the rest of the `service` actions)
-  — install per-user systemd units under
+  - install per-user systemd units under
   ``~/.config/systemd/user/`` and manage them with `systemctl --user`.
   No `sudo` required. Existing system-unit deployments are
   auto-detected so you don't have to remember which mode you used.
-- **`--no-cert-check`** — disables TLS verification for the SAML
+- **`--no-cert-check`** - disables TLS verification for the SAML
   auth phase (and passes `--no-system-trust` through to openconnect).
   Closes the gap that left issue #19 reachable.
-- **`--allowed-hosts HOST,HOST,...`** for headless mode — explicit
+- **`--allowed-hosts HOST,HOST,...`** for headless mode - explicit
   hostname whitelist for the redirect chain (supports `*.suffix`
   globs). The gateway and login URL hosts are auto-allowed; any
   redirect off that path is refused with a clear `HeadlessAuthError`.
   Closes the long-open #11 security gap.
-- **`schema_version` bumped to 2** — first real migration in the
+- **`schema_version` bumped to 2** - first real migration in the
   framework. ``profiles migrate`` adds `schema_version = 2` to
   configs that don't have it; existing v1 configs continue to load
   unchanged.
@@ -634,7 +877,7 @@ plumbing. No breaking changes.
 
 ### Added
 
-- **`run PROFILE -- COMMAND ARGS`** — transient session subcommand:
+- **`run PROFILE -- COMMAND ARGS`** - transient session subcommand:
   brings the profile up in detached mode, waits for the tunnel,
   runs `COMMAND` with `ARGS` in the foreground, and tears the
   tunnel down on exit. Useful for one-shot tasks that need the VPN:
@@ -642,17 +885,17 @@ plumbing. No breaking changes.
   openconnect-saml run work -- curl https://internal.example.com
   openconnect-saml run --wait 30 work -- ssh prod.internal
   ```
-- **`history export`** — write the JSONL audit log to CSV or JSON
+- **`history export`** - write the connection history to CSV or JSON
   (`--format csv|json`, `-o FILE` for output, stdout otherwise).
   CSV columns: timestamp, event, profile, user, server,
-  duration_seconds, message — directly importable into spreadsheets
+  duration_seconds, message - directly importable into spreadsheets
   or BI tools.
-- **`config validate` checks external TOTP binaries** — when a
+- **`config validate` checks external TOTP binaries** - when a
   profile uses `totp_source = 1password / bitwarden / pass`, the
   validator now warns if the corresponding `op` / `bw` / `pass`
   binary isn't on PATH, so misconfigurations surface before the
   first connect attempt rather than during one.
-- **Kill-switch state in status** — the `status` command's plain,
+- **Kill-switch state in status** - the `status` command's plain,
   rich, and JSON outputs now include a `kill_switch` field. When
   active, the rich/plain renderers show a bold-red `ACTIVE` row.
 
@@ -665,26 +908,26 @@ plumbing. No breaking changes.
 
 ### Added
 
-- **`NO_COLOR` support** — when the env var is set (any value, per
+- **`NO_COLOR` support** - when the env var is set (any value, per
   https://no-color.org) or stdout isn't a TTY, `doctor` and the plain
   `status` renderer fall back to ASCII glyphs (`OK` / `FAIL` / `--`)
   instead of UTF-8 symbols. Easier to grep, friendlier for log
   collectors and CI.
-- **`connect --background`** — alias for `--detach`. Same semantics,
+- **`connect --background`** - alias for `--detach`. Same semantics,
   the more obvious spelling for new users.
-- **`connect --wait SECONDS`** — when used with `--detach`, blocks
+- **`connect --wait SECONDS`** - when used with `--detach`, blocks
   the supervisor for up to `SECONDS` until the tunnel interface
   appears. Useful in scripts that need the VPN actually up before
   proceeding (e.g. ``openconnect-saml connect work --detach --wait 30``).
-- **`config diff FILE`** — produces a redacted unified diff between
+- **`config diff FILE`** - produces a redacted unified diff between
   the active config and another TOML file. Secrets are stripped on
   both sides before diffing, so it's safe to share the output for
   troubleshooting.
-- **`setup --advanced`** — adds prompts for client certificate path,
+- **`setup --advanced`** - adds prompts for client certificate path,
   on-connect / on-disconnect hooks, and a per-profile kill-switch
   flag. The default (non-advanced) wizard is unchanged for
   beginners.
-- **`doctor` reports active sessions** — new "Active sessions" check
+- **`doctor` reports active sessions** - new "Active sessions" check
   shows how many recorded VPN sessions are currently live, with the
   profile names listed.
 
@@ -698,7 +941,7 @@ plumbing. No breaking changes.
 
 ### Added
 
-- **`profiles set NAME FIELD VALUE`** — programmatic, scriptable
+- **`profiles set NAME FIELD VALUE`** - programmatic, scriptable
   field editor for saved profiles. No editor invocation required:
 
   ```bash
@@ -716,7 +959,7 @@ plumbing. No breaking changes.
 
 ### Notes
 
-- Pure-additive UX release — no behaviour changes for existing
+- Pure-additive UX release - no behaviour changes for existing
   workflows. Useful primarily in CI / automation scripts where
   `config edit` (which spawns `$EDITOR`) is impractical.
 
@@ -724,7 +967,7 @@ plumbing. No breaking changes.
 
 ### Added
 
-- **`history show` filters** — three new flags for slicing the
+- **`history show` filters** - three new flags for slicing the
   connection log:
   - `--filter PROFILE` keeps only events for the named profile
   - `--event {connected,disconnected,reconnecting,error}`
@@ -744,16 +987,16 @@ plumbing. No breaking changes.
 
 ### Added
 
-- **`--version --check`** — opt-in PyPI lookup that surfaces a hint
+- **`--version --check`** - opt-in PyPI lookup that surfaces a hint
   when a newer release is available. Best-effort with a 3-second
   timeout; never blocks normal startup. Plain `--version` still
   works exactly as before.
-- **First-run hint** — running an interactive command on a system
-  with no profiles configured prints a one-line "👋 Looks like
-  this is your first run — try `openconnect-saml setup`" reminder.
+- **First-run hint** - running an interactive command on a system
+  with no profiles configured prints a one-line "Looks like
+  this is your first run - try `openconnect-saml setup`" reminder.
   Skipped on non-TTYs and for `setup` / `completion` / `doctor` /
   `config` / `--version`.
-- **`--auth-only`** — friendly alias for `--authenticate shell`,
+- **`--auth-only`** - friendly alias for `--authenticate shell`,
   the most-used auth-only invocation. Useful for CI / scripts that
   just want to print the cookie and exit.
 
@@ -763,30 +1006,30 @@ plumbing. No breaking changes.
   for users who don't opt in to the new flags.
 - Network requests for `--version --check` go to
   `https://pypi.org/pypi/openconnect-saml/json` and respect a 3s
-  timeout. Failure is silent — offline use is unaffected.
+  timeout. Failure is silent - offline use is unaffected.
 
 ## [0.14.0] – 2026-04-30
 
 ### Added
 
-- **Client-certificate authentication** — `--cert FILE` and
+- **Client-certificate authentication** - `--cert FILE` and
   `--cert-key FILE` flags. Profiles also gain `cert` and `cert_key`
   fields under `[profiles.<name>]` so each VPN can carry its own
   client cert. The paths are passed through to openconnect as
   `--certificate` / `--sslkey`. Tilde expansion happens at use time
   so `~/certs/work.pem` works as expected.
-- **Encrypted profile backups** — `profiles export --format encrypted`
+- **Encrypted profile backups** - `profiles export --format encrypted`
   produces a passphrase-protected file (Fernet AES-128-CBC + HMAC,
   PBKDF2-SHA256 with 480 000 iterations and a per-file random salt).
   The corresponding `profiles import FILE` autodetects the
   ``OPENCONNECT_SAML_BACKUP`` magic header and prompts for the
-  passphrase. No new runtime dependency — `cryptography` ships with
+  passphrase. No new runtime dependency - `cryptography` ships with
   `keyring`/`secretstorage` on Linux.
 
 ### Notes
 
 - Pure-additive release. Existing JSON exports / imports continue to
-  work; encrypted backups are interchangeable with JSON ones — the
+  work; encrypted backups are interchangeable with JSON ones - the
   payload format is identical, only the on-disk representation
   differs.
 
@@ -794,21 +1037,21 @@ plumbing. No breaking changes.
 
 ### Added
 
-- **`-q` / `--quiet` global flag** — raises the log threshold to
+- **`-q` / `--quiet` global flag** - raises the log threshold to
   `WARNING` for the duration of an invocation. Suppresses
   informational output without forcing the user to remember
   `--log-level WARNING`. Explicit `--log-level ERROR` still wins.
-- **"Did you mean…?" suggestions** — when `connect <profile>` or
+- **"Did you mean…?" suggestions** - when `connect <profile>` or
   `disconnect <profile>` cannot find the requested name,
   Python's `difflib.get_close_matches` surfaces the three most
   similar candidates so typos are immediately fixable.
-- **Setup wizard XML auto-discovery** — at startup, `setup` scans
+- **Setup wizard XML auto-discovery** - at startup, `setup` scans
   `/opt/cisco/anyconnect/profile`,
   `/opt/cisco/secureclient/anyconnect/profile`, and `~/.cisco/profile`
   for `.xml` profiles. If any are found, it offers to bulk-import
-  them — same logic as `profiles import-xml` but pre-applied so new
+  them - same logic as `profiles import-xml` but pre-applied so new
   users don't have to know about that subcommand.
-- **Shell-completion coverage** — the `bash` script now completes
+- **Shell completion** - the `bash` script now completes
   `disconnect`, `sessions`, `groups`, `history`, `killswitch`, and
   `config` subcommands and their actions / arguments. New hidden
   helpers `completion _groups` / `_sessions` feed dynamic name
@@ -823,7 +1066,7 @@ plumbing. No breaking changes.
 
 ### Added
 
-- **`profiles import-xml FILE`** — bulk-import VPN profiles from an
+- **`profiles import-xml FILE`** - bulk-import VPN profiles from an
   AnyConnect ``.xml`` profile file (the same format
   ``openconnect`` already reads from
   ``/opt/cisco/anyconnect/profile/*.xml``). Each ``HostEntry`` becomes
@@ -831,7 +1074,7 @@ plumbing. No breaking changes.
   the imports; ``--force`` overwrites existing profiles with the same
   name.
 
-- **Profile groups** — `[profile_groups.<name>]` lists profile keys
+- **Profile groups** - `[profile_groups.<name>]` lists profile keys
   to connect / disconnect together:
 
   ```toml
@@ -856,23 +1099,23 @@ plumbing. No breaking changes.
 
 ### Added
 
-- **Per-profile setting overrides** — `[profiles.<name>]` now accepts
+- **Per-profile setting overrides** - `[profiles.<name>]` now accepts
   five optional fields that take precedence over the corresponding
   top-level config / CLI defaults:
-  - `browser` — `qt` / `chrome` / `headless`
-  - `notify` — `true` / `false`
-  - `on_connect` / `on_disconnect` — shell command strings
-  - `kill_switch` — full `[kill_switch]`-shaped subsection (per-profile
+  - `browser` - `qt` / `chrome` / `headless`
+  - `notify` - `true` / `false`
+  - `on_connect` / `on_disconnect` - shell command strings
+  - `kill_switch` - full `[kill_switch]`-shaped subsection (per-profile
     enabled / allow_lan / ipv6 / dns_servers)
 
-  When unset (default), behaviour is unchanged — top-level config or
+  When unset (default), behaviour is unchanged - top-level config or
   CLI flag wins. Resolution order is always **CLI > per-profile >
   top-level config**.
 
-- **`profiles add --browser BACKEND` and `--notify`** — set those
+- **`profiles add --browser BACKEND` and `--notify`** - set those
   fields directly when creating a profile.
 
-- **Config schema versioning** — new `schema_version = 1` field on the
+- **Config schema versioning** - new `schema_version = 1` field on the
   top-level `Config`. Future breaking changes bump this and surface a
   hint in `profiles migrate`. Existing configs without the field
   default to schema 1 transparently.
@@ -888,7 +1131,7 @@ plumbing. No breaking changes.
 
 ### Added
 
-- **Multi-session support** — connect to several VPN gateways
+- **Multi-session support** - connect to several VPN gateways
   simultaneously without juggling shells:
   - `connect --detach` daemonises the openconnect process after auth so
     `openconnect-saml` exits while the tunnel keeps running.
@@ -897,11 +1140,11 @@ plumbing. No breaking changes.
   - `sessions list [--json]` enumerates every recorded live session
     (profile, pid, server, started_at). Stale records are pruned on
     read.
-- **Session state file** — `$XDG_STATE_HOME/openconnect-saml/sessions/<profile>.json`
+- **Session state file** - `$XDG_STATE_HOME/openconnect-saml/sessions/<profile>.json`
   (mode `0600`). Owned by the user, holds metadata only (profile name,
   server, username, pid, parent pid, start timestamp). Never any
   secrets.
-- **Status / TUI / GUI now consume session records** — when one or
+- **Status / TUI / GUI now consume session records** - when one or
   more recorded sessions are live, `status` prefers the recorded
   metadata over `pgrep` output; falls back to pgrep when no record
   matches.
@@ -920,32 +1163,32 @@ plumbing. No breaking changes.
 
 ### Added
 
-- **Interactive TUI** — new `openconnect-saml tui` subcommand opens a
+- **Interactive TUI** - new `openconnect-saml tui` subcommand opens a
   full-screen, keyboard-driven terminal UI with:
   profile list (↑/↓ to select, Enter / `c` to connect), live status
   pane with traffic counters and rate, history view (`h`), refresh
   (`r`), disconnect (`d`), quit (`q`). Requires the `[tui]` extra
   (`rich`).
-- **Expanded GUI** — `openconnect-saml gui` got a tabbed Tk interface:
+- **Expanded GUI** - `openconnect-saml gui` got a tabbed Tk interface:
   *Profiles* tab (list with full schema, Add / Edit / Delete dialogs,
   Connect / Disconnect, log pane), *Status* tab (live counters / rate
   refreshed every 2s), *History* tab (recent events refreshed every
   5s), and a global Browser-backend selector in the toolbar.
-- **macOS kill-switch via `pf`** *(experimental)* — second backend for
+- **macOS kill-switch via `pf`** *(experimental)* - second backend for
   the existing `killswitch enable / disable / status` commands. Loads
   a self-contained pf anchor (`openconnect-saml-killswitch`) without
   touching `/etc/pf.conf`. Linux iptables behaviour is unchanged.
-- **`profiles migrate` subcommand** — schema clean-ups for existing
+- **`profiles migrate` subcommand** - schema clean-ups for existing
   configs:
   - lift legacy `[default_profile]` into `[profiles.default]` so
     everything is multi-profile-aware
   - drop unused `[2fauth]` / `[bitwarden]` / `[1password]` / `[pass]`
     sections that no profile references anymore
   Dry-run by default; `--apply` persists changes.
-- **`doctor --json`** — machine-readable diagnostics output for
+- **`doctor --json`** - machine-readable diagnostics output for
   monitoring / scripting. Mirrors the exit-code logic of the
   human-readable variant (0 OK / 1 fail / 2 warn).
-- **`status --watch` bandwidth rate** — TX / RX deltas computed
+- **`status --watch` bandwidth rate** - TX / RX deltas computed
   between samples; surfaced as a new `Rate ↑/↓` row in plain / rich /
   JSON output.
 
@@ -972,7 +1215,7 @@ plumbing. No breaking changes.
 
 ### Changed
 
-- **Documentation overhaul** — the previous 750-line README.md is now
+- **Documentation overhaul** - the previous 750-line README.md is now
   a 100-line landing page that links into a topic-per-file `docs/`
   reference. Eleven new files cover installation, browser backends,
   authentication / TOTP / FIDO2, profiles, networking (split-tunnel +
@@ -992,22 +1235,21 @@ plumbing. No breaking changes.
 
 ### Added
 
-- **`--config FILE` global flag** — overrides the default XDG config
+- **`--config FILE` global flag** - overrides the default XDG config
   path for the duration of one invocation. Also reads
   `OPENCONNECT_SAML_CONFIG` from the environment for non-interactive
   use (CI, multi-tenant setups, automated tests). Works with every
   subcommand and the legacy CLI form.
-- **`status --json`** — machine-readable output for monitoring
+- **`status --json`** - machine-readable output for monitoring
   scripts / Prometheus exporters / dashboards. Emits a single JSON
   object per invocation with `connected`, `server`, `interface`, `ip`,
   `uptime`, `tx`, `rx`, `profile`, `user`, `reconnects`. Compatible
   with `--watch`.
-- **`history stats` subcommand** — aggregates connect/disconnect
+- **`history stats` subcommand** - aggregates connect/disconnect
   events into a summary: total connections, total time online, mean
   session length, error count, profile usage breakdown, last-connect
-  timestamp. Accepts `--json`. Uses the existing `history.jsonl`
-  audit log; no extra storage.
-- **`doctor` SAML endpoint probe** — when `--server <host>` is
+  timestamp. Accepts `--json`. Uses the existing `history.jsonl`.
+- **`doctor` SAML endpoint probe** - when `--server <host>` is
   provided, runs an HTTPS probe of the URL and verifies the response
   looks like an AnyConnect SAML page (200/302/303/307 or
   `Server: ... AnyConnect ...`). Catches misconfigured URLs (404 to
@@ -1026,33 +1268,33 @@ plumbing. No breaking changes.
 
 ### Changed
 
-- **Refactored `config.py`** — five near-identical `_convert_<provider>`
+- **Refactored `config.py`** - five near-identical `_convert_<provider>`
   helpers replaced with a single `_node_converter(cls)` factory; the
   TOML-key/Python-attr renaming (`2fauth` ↔ `twofauth`,
   `1password` ↔ `onepassword`, `pass` ↔ `pass_`) is now table-driven
   via `_TOML_KEY_ALIASES`, removing duplicated `from_dict` / `as_dict`
   bodies on `ProfileConfig` and `Config`. Behaviour is identical;
   the TOML serialization round-trips byte-for-byte.
-- **Centralized XXE-safe XML parser** — `_make_safe_parser()` in
+- **Centralized XXE-safe XML parser** - `_make_safe_parser()` in
   `authenticator.py` and `profile.py` consolidated into
   `openconnect_saml.xml_utils.make_safe_parser()`. Same
   `resolve_entities=False`, `no_network=True` defaults.
-- **GUI now respects the chosen browser backend** — the `gui` launcher
+- **GUI now respects the chosen browser backend** - the `gui` launcher
   no longer hardcodes `--browser chrome`; it offers a Browser dropdown
   (chrome / qt / headless) so users on platforms where Playwright is
   broken (e.g. Ubuntu 26.04, #22) can pick Qt or headless instead.
-- **`logger.warn()` → `logger.warning()`** — replaced 16 deprecated
+- **`logger.warn()` → `logger.warning()`** - replaced 16 deprecated
   calls across `app.py` and `browser/browser.py` so Python 3.14+
   doesn't emit `DeprecationWarning` at runtime.
 
 ### Fixed
 
-- **AUR `.SRCINFO` generation** — the workflow used to write
+- **AUR `.SRCINFO` generation** - the workflow used to write
   `sha256sums = SKIP` while `PKGBUILD` carried the real checksum, and
   emitted a non-existent `download = …` field. Now both files share the
   same `sha256` and `.SRCINFO` is produced in a single atomic commit
   alongside `PKGBUILD` (no more two-commit churn per release).
-- **Windows test failure** — `test_export_nmconnection_to_file` asserted
+- **Windows test failure** - `test_export_nmconnection_to_file` asserted
   POSIX `0o600` mode bits; split into a portable test plus a
   POSIX-only test gated on `platform.system() != "Windows"`.
 
@@ -1065,36 +1307,33 @@ plumbing. No breaking changes.
 
 ### Added
 
-- **NetworkManager profile export (#22)** — `profiles export` now supports
+- **NetworkManager profile export (#22)** - `profiles export` now supports
   `--format nmconnection` to render a profile as a
   `.nmconnection` file compatible with the `network-manager-openconnect`
   plugin and the Ubuntu/GNOME VPN UI. UUIDs are derived from the profile
   name so re-exports overwrite the same connection in NM rather than
   duplicating it. Single profile → single file (or stdout); multiple
   profiles → write into a directory. Secrets are not written.
-- **`--no-totp` / `--totp-source none` (#22)** — explicitly skip the
+- **`--no-totp` / `--totp-source none` (#22)** - explicitly skip the
   interactive TOTP prompt for accounts that don't use TOTP. Saved into
   profiles by `setup` and `profiles add`, so subsequent `connect` runs
   no longer ask.
-- **1Password & pass options in `setup` wizard** — the interactive setup
+- **1Password & pass options in `setup` wizard** - the interactive setup
   wizard can now configure the 1Password and pass TOTP providers, not
   only `local`/`2fauth`/`bitwarden`/`none`.
 
 ### Fixed
 
-- **Qt-mode hardware security keys (#24)** — Yubikey / Nitrokey / FIDO2
+- **Qt-mode hardware security keys (#24)** - Yubikey / Nitrokey / FIDO2
   keys now work with the Qt WebEngine browser. The `webAuthUxRequested`
   signal is wired to a UX handler that drives the SelectAccount /
   CollectPin / FinishTokenCollection / RequestFailed states. Requires
   Qt-WebEngine ≥ 6.7; older versions log a warning and recommend
   `--browser chrome`.
-- **AUR publish workflow** — switched to `webfactory/ssh-agent`, which
+- **AUR publish workflow** - switched to `webfactory/ssh-agent`, which
   keeps the AUR signing key in memory instead of writing it to disk
   during the workflow run, and dropped debug output that exposed the
   key length and the first 50 characters of the key in CI logs.
-- **`test_detect_device_no_fido2_library`** — robustly intercepts the
-  import so the test passes regardless of whether the optional `fido2`
-  extra is installed in the test environment.
 
 ### Changed
 
@@ -1119,14 +1358,14 @@ plumbing. No breaking changes.
 
 ### Added
 
-- **1Password TOTP provider** — new `--totp-source 1password` that delegates
+- **1Password TOTP provider** - new `--totp-source 1password` that delegates
   OTP generation to the `op` CLI. New flags: `--1password-item`,
   `--1password-vault`, `--1password-account`. New `[1password]` config
   section with `item`, `vault`, `account` keys.
-- **pass (password-store) TOTP provider** — new `--totp-source pass` using
+- **pass (password-store) TOTP provider** - new `--totp-source pass` using
   the `pass otp` extension. New flag `--pass-entry`; new `[pass]` config
   section with an `entry` key. Requires `pass-otp` to be installed.
-- **Kill-switch** (Linux / iptables) — a new `killswitch` subcommand with
+- **Kill-switch** (Linux / iptables) - a new `killswitch` subcommand with
   `enable`, `disable`, and `status` actions. Installs a dedicated chain
   (`OPENCONNECT_SAML_KILLSWITCH`) that allows only loopback, the VPN server
   IP, configured DNS resolvers, and output on `tun*`/`utun*`/`ppp*`
@@ -1134,25 +1373,25 @@ plumbing. No breaking changes.
   (alongside `--ks-allow-dns`, `--ks-allow-lan`, `--ks-no-ipv6`,
   `--ks-port`, `--ks-sudo`). Persistent configuration via
   `[kill_switch]` section.
-- **Profile export / import / rename / show** — export a single profile or
+- **Profile export / import / rename / show** - export a single profile or
   all profiles as JSON, with secrets stripped (`password`, `totp`,
   `totp_secret`, 2fauth `token`); import accepts single-profile or
   multi-profile payloads, supports `--as <name>` renaming and `--force`
   overwrite. New `profiles rename <old> <new>` and
   `profiles show <name> [--json]` commands.
-- **`config` subcommand** — `config path` prints the config file path,
+- **`config` subcommand** - `config path` prints the config file path,
   `config show [--json]` prints the current configuration with secrets
   redacted, `config validate` performs schema and semantic checks (TOML
   syntax, profile `server` required, `active_profile` existence, missing
   `[2fauth]`/`[bitwarden]` sections for profiles that reference them,
   CIDR sanity on `routes`/`no_routes`, file-permission check), and
   `config edit` opens the file in `$EDITOR`.
-- **`doctor` subcommand** — one-shot system diagnostics: Python version,
+- **`doctor` subcommand** - one-shot system diagnostics: Python version,
   `openconnect` binary presence, sudo/doas, `/dev/net/tun`, core and
   optional Python dependencies, keyring backend, config directory
   permissions, DNS resolution and TCP reachability of an optional
   `--server`, and whether the kill-switch is currently active.
-- **Connection history** — every connect / disconnect / reconnect / error
+- **Connection history** - every connect / disconnect / reconnect / error
   event is logged to `$XDG_STATE_HOME/openconnect-saml/history.jsonl`
   (owner-read 0o600, rotated at 512 KiB). New `history` subcommand with
   `show [--limit N] [--json]`, `clear`, and `path` actions. Opt-out per
@@ -1191,7 +1430,7 @@ plumbing. No breaking changes.
 - The auth-target-URL probe (initial GET to discover redirects) used
   the AnyConnect-headered session, which some Cisco entry hosts
   reject with `404`. Switched to a plain `requests.Session` for that
-  one probe — the AnyConnect headers come back for the real auth
+  one probe - the AnyConnect headers come back for the real auth
   POST. Restores connect on gateways like Hungarian universities.
 - AUR publish workflow rewritten end-to-end after multiple
   KSXGitHub-action regressions: direct `git push` instead of the
@@ -1211,12 +1450,12 @@ plumbing. No breaking changes.
 
 ### Security
 
-- Comprehensive second-pass audit (#10) covering credential handling,
-  XML parsing, subprocess invocation, and TLS verification paths.
+- Security fixes in credential handling, XML parsing, starting other
+  programs and TLS verification (#10).
 
 ### Fixed
 
-- Removed the duplicate PyPI publish step from `release.yml` —
+- Removed the duplicate PyPI publish step from `release.yml` -
   `publish.yml` is the canonical PyPI workflow, so the duplicate was
   racing and occasionally double-publishing.
 
@@ -1232,20 +1471,20 @@ plumbing. No breaking changes.
   `--bw-item-id UUID`) via the `bw` CLI.
 - **Desktop notifications** for connect/disconnect events via
   `notify-send` (Linux) / `osascript` (macOS) / Windows-toast.
-- **`setup` wizard** — interactive first-run flow that walks the
+- **`setup` wizard** - interactive first-run flow that walks the
   user through profile creation, credential storage, browser pick,
   TOTP provider, etc. The output gets written to the standard
   config file so subsequent `connect` runs are zero-arg.
-- Misc security fixes from the (#9) audit pass.
+- Several security fixes (#9).
 
 ## [0.5.0] – 2026-03-31
 
 ### Added
 
-- **Multi-profile support** — `profiles add/list/show/remove`
+- **Multi-profile support** - `profiles add/list/show/remove`
   subcommands, `connect <profile-name>`, profile-specific config
   overrides. Replaces the single-server-per-config assumption.
-- **Connection TUI** — live status display via `openconnect-saml
+- **Connection TUI** - live status display via `openconnect-saml
   status` (uptime, traffic, server, IP). `--watch` mode for
   refreshing display.
 - **Shell completion** for bash / zsh / fish via `openconnect-saml
@@ -1256,7 +1495,7 @@ plumbing. No breaking changes.
 ### Added
 
 - **2FAuth TOTP provider** (`--totp-source 2fauth`, `--2fauth-url`,
-  `--2fauth-token`, `--2fauth-account-id`) — fetches the live OTP
+  `--2fauth-token`, `--2fauth-account-id`) - fetches the live OTP
   from a self-hosted [2FAuth](https://docs.2fauth.app/) instance via
   its REST API. Useful when you want TOTP centralised across
   devices without giving keyring access on each machine.
@@ -1265,12 +1504,12 @@ plumbing. No breaking changes.
 
 ### Added
 
-- **`--browser chrome`** — Playwright-driven Chromium backend, runs
+- **`--browser chrome`** - Playwright-driven Chromium backend, runs
   headless without a DISPLAY. Provides the first FIDO2 / hardware
   key path that actually works in this wrapper.
-- **`service` subcommand** — install/start/stop/status/logs for a
+- **`service` subcommand** - install/start/stop/status/logs for a
   systemd user-unit so the VPN can come up at login.
-- **Auto-reconnect** (`--reconnect` / `--max-retries N`) — supervises
+- **Auto-reconnect** (`--reconnect` / `--max-retries N`) - supervises
   the openconnect subprocess and reconnects with backoff when it
   drops.
 - **FIDO2 / Yubikey support** (`[fido2]` extra, `python-fido2`).
@@ -1279,14 +1518,14 @@ plumbing. No breaking changes.
 
 ### Docs
 
-- Modernised README — badges, feature table, collapsible sections,
+- Modernised README - badges, feature table, collapsible sections,
   migration guide from `openconnect-sso`.
 
 ## [0.2.0] – 2026-03-31
 
 ### Added
 
-- **Headless / CLI mode** (`--headless` / `--browser headless`) —
+- **Headless / CLI mode** (`--headless` / `--browser headless`) -
   no Qt, no Chromium, no DISPLAY needed. Drives the SAML form via
   `requests` + `lxml`. Falls back to a localhost callback server
   when scripted form-fill can't satisfy the IdP. Makes PyQt6 truly
@@ -1315,7 +1554,7 @@ Initial public release of the maintained fork.
 - Combines features from
   [vlaci/openconnect-sso](https://github.com/vlaci/openconnect-sso)
   and [kowyo/openconnect-lite](https://github.com/kowyo/openconnect-lite).
-- Initial SSL legacy renegotiation support, robust TOTP handling,
+- Initial SSL legacy renegotiation support, better TOTP handling,
   better error messages, configurable timeouts, on-connect scripts,
   window-size config (#1, #2, #3).
 - AUR PKGBUILD ships from day one.

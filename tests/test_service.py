@@ -71,9 +71,10 @@ class TestGenerateUnit:
         assert "After=network-online.target" in unit
         assert "Wants=network-online.target" in unit
 
-    def test_unit_has_watchdog(self):
+    def test_unit_has_no_watchdog(self):
+        """systemd ends a unit that does not report to its watchdog, and this program does not."""
         unit = generate_unit("vpn.example.com")
-        assert "WatchdogSec=300" in unit
+        assert "Watchdog" not in unit
 
     def test_unit_multi_user_target(self):
         unit = generate_unit("vpn.example.com")
@@ -135,7 +136,7 @@ class TestUninstall:
 
     @patch("pathlib.Path.exists", return_value=False)
     def test_uninstall_nonexistent(self, mock_exists):
-        # Returns 1 before reaching _ensure_systemd_available() — no patch needed.
+        # Returns 1 before reaching _ensure_systemd_available() - no patch needed.
         from openconnect_saml.service import uninstall
 
         result = uninstall("vpn.example.com")
@@ -183,7 +184,7 @@ class TestHandleServiceCommand:
 
 class TestEnsureSystemdAvailable:
     """_ensure_systemd_available() must raise ServiceNotAvailableError when
-    systemctl is absent — this covers the missing-binary case on Windows and
+    systemctl is absent - this covers the missing-binary case on Windows and
     on minimal containers."""
 
     @patch("openconnect_saml.service.shutil.which", return_value=None)

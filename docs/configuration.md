@@ -1,197 +1,99 @@
 # Configuration
 
-`openconnect-saml` keeps state in a single TOML file. Default location:
+The settings are in `~/.config/openconnect-saml/config.toml`, or below
+`$XDG_CONFIG_HOME` if that is set. Use another file with `--config FILE` or
+the environment variable `OPENCONNECT_SAML_CONFIG`.
 
-- Linux: `~/.config/openconnect-saml/config.toml`
-- macOS: `~/Library/Application Support/openconnect-saml/config.toml`
-  (XDG-compatible if `XDG_CONFIG_HOME` is set)
-- Windows: `%APPDATA%\openconnect-saml\config.toml`
+`openconnect-saml setup` creates a profile step by step. `--advanced` also
+asks for client certificate, hooks and kill-switch. If it finds AnyConnect
+profiles it offers to import them.
 
-The file is created automatically with mode `0600` on first save.
-
-## Setup wizard
-
-Easiest way to create the first profile:
+## Commands
 
 ```bash
-openconnect-saml setup
-openconnect-saml setup --advanced     # extra prompts for cert / hooks / kill-switch
+openconnect-saml config path
+openconnect-saml config show                  # secrets replaced by ***
+openconnect-saml config validate
+openconnect-saml config edit
+openconnect-saml config diff other.toml       # secrets replaced by ***
+openconnect-saml config import other.toml
 ```
 
-Asks for: server URL, username, TOTP source (`local` / `2fauth` /
-`bitwarden` / `1password` / `pass` / `none`), provider details if
-applicable, browser backend, auto-reconnect, notifications, profile
-name. Saves a profile and optionally sets it as the default.
+`config import` merges another file into yours and keeps your values. With
+`--force` the values of the other file win.
 
-`--advanced` adds a second pass of prompts for:
+`config validate` finds syntax errors, unknown settings, profiles without a
+server, readable-by-others file permissions and missing password manager
+commands.
 
-- Client certificate path + private key (per-profile `cert` /
-  `cert_key`)
-- `on_connect` / `on_disconnect` shell hook commands
-- A boolean to enable per-profile kill-switch
-
-The wizard also auto-discovers Cisco AnyConnect ``.xml`` profile
-files at the standard locations (`/opt/cisco/anyconnect/profile`,
-`/opt/cisco/secureclient/anyconnect/profile`, `~/.cisco/profile`)
-and offers to bulk-import them on first run.
-
-## Schema version
-
-Configs carry a `schema_version` integer (currently `2` since v0.20.0).
-Older configs without the field are treated as v1; the
-``profiles migrate`` subcommand bumps them on demand:
-
-```bash
-openconnect-saml profiles migrate           # dry-run
-openconnect-saml profiles migrate --apply
-```
-
-Current registered migrations:
-
-- Lift legacy `[default_profile]` into `[profiles.default]`
-- Drop unused `[2fauth]` / `[bitwarden]` / `[1password]` / `[pass]` /
-  `[keepassxc]` sections
-- Bump `schema_version` to the latest value
-
-## TOML structure
+## Example
 
 ```toml
-# Default profile picked when no name / --profile is given
+notifications = false
+connection_history = true
+timeout = 30                  # seconds, for requests during the login
+window_width = 800            # Qt browser
+window_height = 600
+on_connect = ""
+on_disconnect = ""
+
+# Used when neither a profile nor --server is given
 [default_profile]
-server = "vpn.example.com"
+address = "vpn.example.com"
 user_group = ""
-name = "My VPN"
+name = ""
 
 [credentials]
 username = "user@example.com"
-totp_source = "local"        # local | 2fauth | bitwarden | 1password | pass | none
+totp_source = "local"
 
-# Named profiles (zero or more)
 [profiles.work]
-server = "vpn.company.com"
-user_group = "employees"
-name = "Work VPN"
-routes = ["10.0.0.0/8"]
-no_routes = ["192.168.0.0/16"]
+server = "vpn.example.com"
 
 [profiles.work.credentials]
-username = "user@company.com"
-totp_source = "1password"
+username = "user@example.com"
+totp_source = "prompt"
 
-# Provider sections (optional, only when used)
-[2fauth]
-url = "https://2fauth.example.com"
-token = "eyJ0eXAiOiJKV1QiLC..."
-account_id = 42
-
-[bitwarden]
-item_id = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-
-[1password]
-item = "vpn-work-mfa"
-vault = "Engineering"
-
-[pass]
-entry = "vpn/work-totp"
-
-[keepassxc]
-database = "~/.keepass/secrets.kdbx"
-entry = "Work/VPN-TOTP"
-keyfile = ""    # optional .kdbx key-file (in addition to the master password)
+[profile_groups]
+office = ["work"]
 
 [kill_switch]
 enabled = false
-allow_lan = false
-ipv6 = true
-dns_servers = ["1.1.1.1", "9.9.9.9"]
-
-# Behaviour flags
-notifications = false
-connection_history = true
-on_connect = ""
-on_disconnect = ""
-timeout = 30
-window_width = 800
-window_height = 600
-
-# Marks the most recently connected profile (set automatically)
-active_profile = "work"
 ```
 
-See [authentication.md](authentication.md) for full TOTP-provider
-config details and [networking.md](networking.md) for kill-switch
-options.
+Settings without a section must come first, as TOML requires.
+
+More settings: [profiles](profiles.md#in-the-config-file),
+[one-time codes](authentication.md#one-time-codes-totp),
+[kill-switch](networking.md#kill-switch).
+
+If the file contains an error or an unknown setting, the program reports it
+and continues without the file.
 
 ## Auto-fill rules
 
-Custom HTML-element fill rules for unusual IdP login pages:
+These rules tell the Qt browser what to do with the fields of a login page.
+The key is the address they apply to:
 
 ```toml
 [[auto_fill_rules."https://*"]]
 selector = "input[type=email]"
-fill = "username"
+fill = "username"             # username, password or totp
 
 [[auto_fill_rules."https://*"]]
-selector = "input[name=passwd]"
-fill = "password"
-
-[[auto_fill_rules."https://*"]]
-selector = "input[id=idTxtBx_SAOTCC_OTC]"
-fill = "totp"
+selector = "input[type=submit]"
+action = "click"              # click, or stop to leave the page to you
 ```
 
-Default rules cover Azure AD, Microsoft Account, and most Cisco IdPs.
+The browser goes through the rules once a second. It fills in all fields
+first, then clicks the first button that matches and waits at least 5
+seconds before the next click. `stop` ends this for the page.
 
-## `config` subcommand
+Your rules replace the built-in ones, which are made for Microsoft logins.
 
-Inspect, validate, edit, diff, and merge config files:
+## Old files
 
-```bash
-openconnect-saml config path                # print resolved file path
-openconnect-saml config show                # TOML, secrets redacted
-openconnect-saml config show --json
-openconnect-saml config validate            # schema + semantic checks
-openconnect-saml config edit                # opens $EDITOR
-openconnect-saml config diff OTHER.toml     # redacted unified diff
-openconnect-saml config import OTHER.toml   # merge another config in
-openconnect-saml config import OTHER.toml --force   # overwrite conflicts
-```
-
-`validate` catches:
-
-- TOML syntax errors
-- Missing `server` on a profile
-- Unresolvable `active_profile`
-- Missing `[2fauth]` / `[bitwarden]` / `[1password]` / `[pass]` /
-  `[keepassxc]` sections referenced by a profile's `totp_source`
-- Invalid CIDRs in `routes` / `no_routes`
-- Overly-permissive file modes (anything other than `0600`)
-- TOTP-provider binaries missing from `$PATH` (warns when a profile
-  uses `1password` / `bitwarden` / `pass` / `keepassxc` but the
-  corresponding `op` / `bw` / `pass` / `keepassxc-cli` isn't installed)
-
-### diff vs. import
-
-`config diff` produces a redacted unified diff against another TOML
-file. Both sides go through the same redaction the `show` command
-uses, so the output is safe to paste in bug reports / Slack.
-
-`config import` deep-merges another TOML into the active config:
-
-- Existing keys win by default — your overrides are safe.
-- `--force` lets the incoming file replace overlapping keys.
-- Dicts merge recursively. Lists / scalars are replaced wholesale.
-
-## Overriding the config path
-
-```bash
-# CLI flag (per-invocation)
-openconnect-saml --config /etc/openconnect-saml/work.toml status
-
-# Environment variable (persistent in a shell)
-export OPENCONNECT_SAML_CONFIG=/etc/openconnect-saml/work.toml
-openconnect-saml status
-```
-
-Useful for multi-tenant setups, testing, and CI. The override applies
-to every subcommand and the legacy CLI form.
+`openconnect-saml profiles migrate` shows what should change in a file
+written by an old version: the default connection becomes a profile, and
+sections for password managers that no profile uses are removed. `--apply`
+makes the changes.

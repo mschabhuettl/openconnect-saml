@@ -10,9 +10,12 @@ Install with: pip install openconnect-saml[chrome]
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING
+import contextlib
+from typing import TYPE_CHECKING, Any
 
 import structlog
+
+from openconnect_saml.redact import url_for_log
 
 if TYPE_CHECKING:
     from openconnect_saml.config import Credentials
@@ -63,6 +66,9 @@ _MFA_CHALLENGE_SELECTORS = [
     "text=/check your.*app/i",
 ]
 
+# The number to enter in Microsoft Authenticator
+_MFA_NUMBER_SELECTOR = "#idRichContext_DisplaySign"
+
 
 class ChromeBrowser:
     """Playwright-based Chrome/Chromium browser for SAML authentication.
@@ -76,7 +82,7 @@ class ChromeBrowser:
     timeout : int
         Navigation timeout in milliseconds.
     channel : str or None
-        Playwright browser channel — when set, Playwright uses a
+        Playwright browser channel - when set, Playwright uses a
         system-installed Chrome/Edge instead of its bundled Chromium
         download. Valid values: ``chrome``, ``chrome-beta``,
         ``chrome-dev``, ``chrome-canary``, ``msedge``, ``msedge-beta``,
@@ -87,7 +93,7 @@ class ChromeBrowser:
         Absolute path to a Chromium/Chrome/Edge binary to drive directly
         (Playwright ``executable_path=``). Lets users with a system
         ``chromium`` (e.g. ``/usr/bin/chromium``) skip both the bundled
-        Chromium download and the channel mechanism — ``channel`` has no
+        Chromium download and the channel mechanism - ``channel`` has no
         ``chromium`` value, so a plain distro ``chromium`` can only be
         reached this way (#39, #24). Takes precedence over ``channel``
         when both are given.
@@ -108,8 +114,9 @@ class ChromeBrowser:
         self.executable_path = executable_path
         self._playwright = None
         self._browser = None
-        self._context = None
-        self._page = None
+        self._context: Any = None
+        self._page: Any = None
+        self._mfa_number = None
         self.cookies: dict[str, str] = {}
         self.url: str | None = None
 
@@ -122,7 +129,7 @@ class ChromeBrowser:
                 "Playwright is not installed. Install it via:\n"
                 "  • pip:  pip install 'openconnect-saml[chrome]'\n"
                 "  • AUR:  yay -S python-playwright   "
-                "(NOT 'aur/playwright' — that's the Node.js library "
+                "(NOT 'aur/playwright' - that's the Node.js library "
                 "and won't satisfy `import playwright`)\n"
                 "Then run: playwright install chromium"
             ) from exc
@@ -175,7 +182,7 @@ class ChromeBrowser:
             # process. If launch raises, ``__aexit__`` will never run
             # (because ``__aenter__`` aborted), so stop the driver here
             # to avoid leaking node subprocesses + sockets. Swallow
-            # cleanup errors — they shouldn't mask the real failure.
+            # cleanup errors - they shouldn't mask the real failure.
             try:
                 if self._playwright:
                     await self._playwright.stop()
@@ -187,6 +194,11 @@ class ChromeBrowser:
             # binary is missing. Playwright's own message is dense, so
             # we wrap it with the actionable next step.
             msg = str(exc).lower()
+            if "xserver" in msg or "missing x server" in msg:
+                raise RuntimeError(
+                    "There is no display to open the browser on. "
+                    "Use --browser-display-mode hidden to run it without a window."
+                ) from exc
             if "executable" in msg or "browsertype" in msg or "doesn't exist" in msg:
                 raise RuntimeError(
                     "Chromium isn't available to Playwright. Either:\n"
@@ -235,14 +247,19 @@ class ChromeBrowser:
         if not self._page:
             raise RuntimeError("Browser not started. Call spawn() first.")
 
-        logger.info("Chrome: navigating to login URL", url=url)
+        logger.info("Chrome: navigating to login URL", url=url_for_log(url))
         await self._page.goto(url, wait_until="domcontentloaded")
+
+        # Some gateways set the cookie to a placeholder on the login page already.
+        placeholder = None
+        if not self._is_back(self._page.url, url, final_url):
+            placeholder = await self._cookie(token_cookie_name)
 
         max_steps = 30
         clicked_selectors: set[str] = set()
         for step in range(max_steps):
             current_url = self._page.url
-            logger.debug("Chrome: auth step", step=step, url=current_url)
+            logger.debug("Chrome: auth step", step=step, url=url_for_log(current_url))
 
             # Check if we reached the final URL
             if final_url and self._url_matches(current_url, final_url):
@@ -253,7 +270,7 @@ class ChromeBrowser:
             if token_cookie_name:
                 cookies = await self._context.cookies()
                 for cookie in cookies:
-                    if cookie["name"] == token_cookie_name:
+                    if cookie["name"] == token_cookie_name and cookie["value"] != placeholder:
                         logger.info("Chrome: found SSO token cookie")
                         self.cookies = {c["name"]: c["value"] for c in cookies}
                         self.url = current_url
@@ -276,11 +293,9 @@ class ChromeBrowser:
             # Check if URL changed (navigation happened)
             new_url = self._page.url
             if new_url == current_url:
-                # No navigation — click helper choices once, and only submit after filling data.
+                # No navigation - click helper choices once, and only submit after filling data.
                 selectors = _CLICK_SELECTORS + (_SUBMIT_SELECTORS if filled_any else [])
                 await self._try_click_selectors(selectors, clicked_selectors)
-                import contextlib
-
                 with contextlib.suppress(Exception):
                     await self._page.wait_for_url(
                         lambda u: u != current_url,  # noqa: B023
@@ -292,6 +307,20 @@ class ChromeBrowser:
         self.cookies = {c["name"]: c["value"] for c in cookies}
         self.url = self._page.url
         return self.cookies
+
+    async def _cookie(self, name):
+        for cookie in await self._context.cookies() if name else []:
+            if cookie["name"] == name:
+                return cookie["value"]
+        return None
+
+    @staticmethod
+    def _is_back(current, login, final):
+        """True if the page is at the gateway again, after the login page."""
+        from urllib.parse import urlparse
+
+        current, login, final = urlparse(current), urlparse(login), urlparse(final or login)
+        return current.netloc == final.netloc and current.path != login.path
 
     async def _auto_fill(self, credentials: Credentials) -> bool:
         """Auto-fill form fields with credentials. Returns True if a field changed."""
@@ -344,6 +373,14 @@ class ChromeBrowser:
 
     async def _detect_mfa_challenge(self):
         """Log a clear hint when the page is waiting for push/number MFA (#17)."""
+        with contextlib.suppress(Exception):
+            element = self._page.locator(_MFA_NUMBER_SELECTOR).first
+            if await element.is_visible(timeout=200):
+                number = (await element.inner_text()).strip()
+                if number.isdecimal() and number != self._mfa_number:
+                    self._mfa_number = number
+                    logger.info(f"Enter {number} in the authenticator app")
+                return True
         for sel in _MFA_CHALLENGE_SELECTORS:
             try:
                 if await self._page.locator(sel).first.is_visible(timeout=200):

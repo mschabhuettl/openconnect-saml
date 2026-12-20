@@ -1,117 +1,66 @@
 # Authentication
 
-`openconnect-saml` supports several credential / second-factor flows.
+## User name and password
 
-## Username + password
-
-The username comes from `--user`, the saved profile, or the
-`[credentials]` config section. The password is requested interactively
-on first connect and stored in the system keyring afterward (Linux:
-Secret Service / GNOME Keyring / KWallet, macOS: Keychain, Windows:
-Credential Manager).
+The user name comes from `--user`, the profile or the `[credentials]`
+section of the [config file](configuration.md). The password is asked for
+once and then kept in the system keyring (Secret Service or KWallet on
+Linux, Keychain on macOS, Credential Manager on Windows).
 
 ```bash
 openconnect-saml --server vpn.example.com --user alice@example.com
-# → prompted for password once, then cached
 ```
 
-To clear cached credentials:
+To remove the saved password and TOTP secret of a user:
 
 ```bash
 openconnect-saml --user alice@example.com --reset-credentials
 ```
 
-## TOTP providers
+## One-time codes (TOTP)
 
-Supported providers (selected via `--totp-source` or the
-`totp_source` profile field):
+Choose the source with `--totp-source`, or `totp_source` in a profile:
 
-| Provider | Setup |
+| Source | Where the code comes from |
 |---|---|
-| `local` *(default)* | Secret stored in the system keyring; prompted on first use |
-| `prompt` | Type the 6-digit code from your phone every connect, nothing stored |
-| `2fauth` | Self-hosted [2FAuth](https://docs.2fauth.app/) instance |
-| `bitwarden` | Bitwarden vault item via the `bw` CLI |
-| `1password` | 1Password item via the `op` CLI |
-| `pass` | `pass-otp` extension on top of [`pass`](https://www.passwordstore.org) |
-| `keepassxc` | KeePassXC `.kdbx` via the `keepassxc-cli` |
-| `none` | Skip the TOTP prompt entirely |
+| `local` | A secret in the system keyring (default). You are asked for it on first use. |
+| `prompt` | You type the code at every login. Nothing is stored. |
+| `2fauth` | A [2FAuth](https://docs.2fauth.app/) server |
+| `bitwarden` | Bitwarden, with its `bw` command |
+| `1password` | 1Password, with its `op` command |
+| `pass` | [pass](https://www.passwordstore.org) with the `pass-otp` extension |
+| `keepassxc` | A KeePassXC database, with `keepassxc-cli` |
+| `none` | No code. `--no-totp` does the same. |
 
-> **What gets stored where:** TOTP is **time-based** —
-> `local`/`bitwarden`/`1password`/`pass`/`keepassxc` all store the
-> *secret* (the base32 string from the QR-code setup) and recompute
-> the 6-digit code on every connect. The 6-digit code itself is
-> never stored anywhere; it's regenerated from `secret + current_time`
-> per [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238). Same model
-> as Google Authenticator / Authy on your phone.
+`local` needs the secret behind the QR code (a base32 text), not a 6-digit
+code.
 
-### `local`
+The Qt browser gets a code when the login starts, and a new one if the page
+asks for it after the first has expired. A password manager can then ask
+you to unlock it again.
 
-The default. On first connect you're asked for the TOTP secret
-(base32 string from the QR/setup screen). It's saved to the keyring
-under `totp/<username>` and used automatically thereafter.
+With the Qt and Chromium browsers you can also use `none` and type the code
+into the login page.
 
-To suppress the prompt for accounts that don't use TOTP:
-
-```bash
-openconnect-saml --server vpn.example.com --no-totp
-# or persistently:
-openconnect-saml profiles add work --server vpn.example.com --totp-source none
-```
-
-### `prompt` (type the code by hand every connect)
-
-When you'd rather type the 6-digit code from your phone authenticator
-app every time than persist a TOTP secret in the keyring:
+### prompt
 
 ```bash
 openconnect-saml connect work --totp-source prompt
-# → Username/Password from saved credentials, then:
-# → TOTP code (6 digits): ▮
-# (you read 492173 off your phone, type it, hit enter; SAML auth runs)
 ```
 
-Nothing is written to the keyring or to the config file. Each
-connect produces a fresh prompt. Useful when:
-
-- You can't or don't want to copy the TOTP secret out of your phone
-  (some MDM-managed authenticator apps refuse to export).
-- You're on a shared / less-trusted machine and don't want a
-  long-lived TOTP secret cached anywhere on it.
-- You're a "type it yourself" purist.
-
-Persistent form:
-
-```bash
-openconnect-saml profiles add work --server vpn.example.com --totp-source prompt
-# Now `openconnect-saml connect work` always asks; nothing in keyring.
-```
-
-If stdin isn't a TTY (e.g. piped, CI), the prompt reads one line
-from the pipe — useful for scripted runs that pipe a one-shot code in.
-
-> ⚠️ With `--browser headless` you only have the wrapper's prompt
-> as the entry point. With `--browser qt` or `--browser chrome` an
-> arguably simpler alternative is `--no-totp` plus typing the code
-> directly into the IdP's TOTP input field — the wrapper never
-> sees it that way at all.
+If the input is not a terminal, one line is read from it, so a script can
+pass the code in.
 
 ### 2FAuth
 
-```bash
-openconnect-saml --server vpn.example.com --headless \
-  --totp-source 2fauth \
-  --2fauth-url https://2fauth.example.com \
-  --2fauth-token YOUR_PERSONAL_ACCESS_TOKEN \
-  --2fauth-account-id 42
-```
-
-Or in `config.toml`:
+Create a personal access token in 2FAuth and look up the account's ID,
+which is in the address when you edit the account. Put both into the config
+file:
 
 ```toml
 [2fauth]
 url = "https://2fauth.example.com"
-token = "eyJ0eXAiOiJKV1QiLC..."
+token = "YOUR_TOKEN"
 account_id = 42
 
 [credentials]
@@ -119,255 +68,148 @@ username = "user@example.com"
 totp_source = "2fauth"
 ```
 
-**Setup**
-
-1. Install [2FAuth](https://docs.2fauth.app/) and add your VPN TOTP
-   account.
-2. Create a Personal Access Token (Settings → OAuth → Personal Access
-   Tokens).
-3. Note the account ID (URL when editing the account, or via the API).
-
-> ⚠️ Use HTTPS. HTTP endpoints will trigger a warning.
+On the command line: `--2fauth-url`, `--2fauth-token`,
+`--2fauth-account-id`. Other users of the machine can see command lines, so
+prefer the config file for the token. Use HTTPS: the token is sent with
+every request.
 
 ### Bitwarden
 
-```bash
-openconnect-saml --server vpn.example.com --headless \
-  --totp-source bitwarden \
-  --bw-item-id YOUR_VAULT_ITEM_UUID
-```
+Log in and unlock the vault with `bw login` and `bw unlock`, and export
+`BW_SESSION`. `bw list items --search VPN` shows the item's `id`.
 
 ```toml
 [bitwarden]
 item_id = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-
-[credentials]
-username = "user@example.com"
-totp_source = "bitwarden"
 ```
 
-**Setup**
-
-1. Install the [Bitwarden CLI](https://bitwarden.com/help/cli/) (`bw`).
-2. `bw login` and `bw unlock` → export `BW_SESSION`.
-3. `bw list items --search "VPN"` → note the `id` field.
+On the command line: `--bw-item-id`.
 
 ### 1Password
 
-Delegates to the `op` CLI. Sign in once (biometric / system
-integration / `op signin`):
-
-```bash
-openconnect-saml connect work \
-  --totp-source 1password \
-  --1password-item "vpn-work-mfa" \
-  --1password-vault "Engineering"
-```
+Sign in with `op signin` or the desktop app.
 
 ```toml
 [1password]
-item = "vpn-work-mfa"           # UUID, name, or share URL
+item = "vpn-work"               # name or ID
 vault = "Engineering"           # optional
-account = "acme.1password.com"  # optional, multi-account
-
-[profiles.work.credentials]
-totp_source = "1password"
+account = "acme.1password.com"  # optional
 ```
 
-### pass (`pass-otp`)
+On the command line: `--1password-item`, `--1password-vault`,
+`--1password-account`.
 
-Uses the [`pass-otp`](https://github.com/tadfisher/pass-otp) extension.
-The password entry must contain an `otpauth://` or `totp://` URI.
+### pass
 
-```bash
-openconnect-saml connect work \
-  --totp-source pass \
-  --pass-entry "vpn/work-totp"
-```
+The entry must contain an `otpauth://` address.
 
 ```toml
 [pass]
 entry = "vpn/work-totp"
-
-[profiles.work.credentials]
-totp_source = "pass"
 ```
 
-Requires: `pass`, `pass-otp`, an unlocked GPG agent.
+On the command line: `--pass-entry`.
 
-## FIDO2 hardware security keys
+### KeePassXC
 
-Hardware-key support for WebAuthn challenges (Yubikey, Nitrokey,
-SoloKey, etc.):
-
-- **Headless mode** uses the `python-fido2` library directly via USB
-  HID. Install with `pip install "openconnect-saml[fido2]"`.
-- **Chrome browser** uses Chromium's built-in WebAuthn — works out of
-  the box. **This is the recommended path for hardware-key MFA.**
-- **Qt browser** wires `webAuthUxRequested` (Qt-WebEngine ≥ 6.7), but
-  see the warning below for a known limitation on PyPI installations.
-
-A WebAuthn challenge during SAML auth surfaces as either a terminal
-prompt (`Touch your security key…`) or a Qt / Chrome dialog depending
-on the backend.
-
-> **⚠️ `--browser qt` cannot drive hardware keys on PyPI installations.**
-> The PyPI [`PyQt6-WebEngine`](https://pypi.org/project/PyQt6-WebEngine/)
-> wheel ships Chromium with `WebUSB` compiled out of the build entirely
-> (`disable-features=...,WebUSB`). Without that transport, Chromium
-> can't enumerate USB security keys, so `navigator.credentials.get()`
-> for FIDO2 is silently rejected at the C++ layer and Qt's
-> `webAuthUxRequested` signal never fires — the Yubikey / Nitrokey
-> LED never blinks. Documented in #24. There's no runtime workaround
-> (`--enable-features=WebUSB` doesn't re-enable a feature stripped at
-> build time); the fix would require a Qt rebuild with WebUSB linked
-> in, which is out of scope for a Python wrapper. **Use `--browser
-> chrome` for hardware-key MFA on PyPI installations**, or wire your
-> own browser via `--auth-script`.
-
-> **❓ Distro Qt builds (Arch, Debian, Fedora, …) are unverified.**
-> Distro `qt6-webengine` packages are typically compiled from
-> upstream Qt sources rather than the PyPI wheel, and Qt's defaults
-> may include `WebUSB` — but we haven't tested this end-to-end on a
-> live tenant. If you're on a distro install (e.g. via the AUR
-> package, `apt install python3-pyqt6.qtwebengine`, or a system
-> package manager), please **try `--browser qt` first and report
-> back on #24** so we can update this doc with confirmed results.
-> If your hardware key blinks at the WebAuthn prompt, you have a
-> working stack and we should document that as the recommended
-> path for distro users.
-
-### Saving the ~150 MB Chromium download
-
-`--browser chrome` defaults to a Playwright-bundled Chromium installed
-via `playwright install chromium`. If you already have Chrome / Edge
-installed system-wide, point Playwright at it with `--chrome-channel`:
-
-```sh
-openconnect-saml connect <profile> --browser chrome --chrome-channel chrome
+```toml
+[keepassxc]
+database = "~/secrets.kdbx"
+entry = "VPN/Work"
+keyfile = ""                    # optional
 ```
 
-Valid channels: `chrome`, `chrome-beta`, `chrome-dev`, `chrome-canary`,
-`msedge`, `msedge-beta`, `msedge-dev`, `msedge-canary`. Skips the
-Playwright-bundled Chromium download entirely.
+The database password is taken from `KEEPASSXC_DB_PASSWORD` or asked for.
+On the command line: `--keepassxc-db`, `--keepassxc-entry`,
+`--keepassxc-keyfile`.
 
-> **Caveat for plain Chromium installs (e.g. Arch's `pacman -S
-> chromium`):** Playwright doesn't expose a `chromium` channel — only
-> Google Chrome and Microsoft Edge are recognised. So `--chrome-channel`
-> can't select a stock distro `chromium`. For that case use
-> `--chrome-executable` instead (below).
+## Security keys (FIDO2)
 
-### Driving a specific browser binary with `--chrome-executable`
-
-When you have a browser installed that `--chrome-channel` can't reach —
-most commonly a distro `chromium` (`/usr/bin/chromium`) — point
-Playwright straight at the binary:
-
-```sh
-openconnect-saml connect <profile> --browser chrome --chrome-executable /usr/bin/chromium
-```
-
-This skips the ~150 MB Playwright-bundled Chromium download entirely and
-works with any Chromium/Chrome/Edge build on disk. It's also the
-recommended path for **FIDO2 / hardware-key MFA** on systems where
-`--browser qt` can't drive WebUSB (see #24): a real system Chromium ships
-WebUSB enabled, so the security key blinks at the DUO prompt.
-
-`--chrome-executable` takes precedence over `--chrome-channel` if both are
-given. The path is checked up front, so a typo fails fast with a clear
-message instead of a dense Playwright traceback.
-
-> **Which to use:**
->
-> - Have Google Chrome / Edge? → `--chrome-channel chrome` (or `msedge`).
-> - Have a distro `chromium` or any other Chromium build? →
->   `--chrome-executable /usr/bin/chromium`.
-> - Have neither and don't mind the one-off download? → plain
->   `--browser chrome` (runs `playwright install chromium`, caches under
->   `~/.cache/ms-playwright/`, never re-downloads).
-
-## Skipping prompts
-
-| Goal | Flag |
-|---|---|
-| Don't ask for TOTP | `--no-totp` *or* `--totp-source none` |
-| Don't ask for password | Pre-populate the keyring or set `password` in the env-bound credential helper |
-| Reset everything | `--reset-credentials` |
-| Auth-only run (print cookie, exit) | `--auth-only` (alias for `--authenticate shell`) |
-
-`--auth-only` is the most common use of `--authenticate` — it auths
-the user, prints the cookie + cert hash on stdout, and exits without
-spawning openconnect. Useful for CI / scripts:
+Use the Chromium browser:
 
 ```bash
-eval "$(openconnect-saml --server vpn.example.com --user me --auth-only)"
-echo "$COOKIE"
+openconnect-saml connect work --browser chrome
 ```
 
-For the JSON variant, use the original `--authenticate json` form.
+- The Qt browser installed with pip cannot use USB security keys, because
+  that Qt build leaves the needed part out
+  ([#24](https://github.com/mschabhuettl/openconnect-saml/issues/24)).
+  Qt packages of a distribution may work; this has not been tested.
+- Login without a browser (`--headless`) does not support security keys.
 
 ## Client certificates
 
-For VPNs that require a client certificate in addition to (or instead
-of) SAML authentication:
+```bash
+openconnect-saml --server vpn.example.com --cert ~/work.pem --cert-key ~/work.key
+```
+
+The files are passed to `openconnect`. In a profile the settings are called
+`cert` and `cert_key`.
+
+## Microsoft Entra ID without a browser
+
+With `--headless`, user name, password and a one-time code from an
+authenticator app are supported. Logins that need a push confirmation or a
+security key are not; use a [browser](browsers.md) for those. Accounts
+that are redirected to a company's own ADFS server are supported
+experimentally.
+
+## Own login script
+
+If `--headless` cannot handle your login page, a script can do the login:
 
 ```bash
-openconnect-saml --server vpn.example.com \
-  --cert ~/certs/work.pem \
-  --cert-key ~/certs/work.key
+openconnect-saml connect work --headless --auth-script /usr/local/bin/my-login
 ```
 
-Both paths support `~` tilde expansion. Internally the values are
-forwarded to openconnect as `--certificate` / `--sslkey`.
+The script is called with the login address, the name of the token cookie and
+the user name. It reads the password from standard input and prints the
+token to standard output. Only `PATH` and `HOME` are set in its
+environment.
 
-Per-profile equivalent:
+If it fails, prints nothing or takes longer than `--timeout` (30 seconds),
+the program falls back to
+[finishing the login in another browser](browsers.md#without-a-browser).
 
-```toml
-[profiles.work]
-server = "vpn.company.com"
-cert = "~/certs/work.pem"
-cert_key = "~/certs/work.key"
-```
+In a profile the setting is called `auth_script`. The program then prints a
+warning at each login, because anyone who can change the config file can
+make it run a program.
 
-Resolution order: CLI flag > per-profile field. If you have multiple
-VPNs each with its own client cert, the per-profile fields are the
-clean way to manage that.
+## Only log in
 
-## External authentication script
-
-When the built-in auto-flow can't drive your IdP — typically tenants
-with bespoke MFA flows, ADFS / WS-Trust federation that the
-experimental `_authenticate_via_ws_trust` doesn't reach, or
-in-house SSO gateways — you can hand off the SAML phase to your
-own script via `--auth-script PATH` (or the per-profile
-`auth_script` field).
+`--authenticate` prints the session instead of starting `openconnect`, as
+`shell` or `json`. `--auth-only` is short for `--authenticate shell`.
 
 ```bash
-openconnect-saml connect work --auth-script /usr/local/bin/my-saml.sh
-# or persistently:
-openconnect-saml profiles set work auth_script /usr/local/bin/my-saml.sh
+eval "$(openconnect-saml --server vpn.example.com --user me --auth-only)"
+echo "$COOKIE" | sudo openconnect --cookie-on-stdin \
+  --servercert "$FINGERPRINT" "$HOST"
 ```
 
-**Contract.** The wrapper runs your script as:
+The cookie gives access to the VPN. Keep it out of logs.
+
+## Session key binding (STRAP)
+
+Some gateways, Cisco Meraki MX among them, accept the login and then refuse
+the tunnel:
 
 ```
-<script> <login_url> <token_cookie_name> <username>
+Got inappropriate HTTP CONNECT response: HTTP/1.1 401 Unauthorized
+Cookie was rejected by server; exiting.
 ```
 
-with the password fed to **stdin** (one line, no trailing newline
-added). Your script must print **the SSO token** to **stdout** and
-exit 0; anything on stderr is captured for logging only. A non-zero
-exit, an empty stdout, or exceeding the wrapper's `--timeout`
-(default 30s) all fall back to the localhost callback server.
+They expect the client to prove that it holds a key it announced at login.
+`--strap` does that:
 
-**Environment is restricted** to `PATH` and `HOME` only — the script
-does not inherit `REQUESTS_CA_BUNDLE`, AWS credentials, keyring
-tokens, or anything else from the wrapper's environment. Set what
-you need explicitly inside the script.
+```bash
+pip install "openconnect-saml[strap]"
+openconnect-saml --server vpn.example.com --strap
+```
 
-**Security.** When `auth_script` is read from a profile config (rather
-than passed on the CLI) the wrapper logs a `WARNING` at startup.
-Anyone with write access to your config file could otherwise plant a
-script that runs under `sudo` during connect — the warning gives you
-a chance to notice. CLI-supplied paths skip the warning since they're
-an explicit one-shot opt-in.
+It needs `openconnect` 9.0 or newer. If the gateway uses TLS 1.3, use 9.20
+or newer, which fixed a problem with STRAP there. Users have reported that
+it works with Meraki MX
+([#71](https://github.com/mschabhuettl/openconnect-saml/issues/71)). The
+option is still marked experimental.
+
+With `--authenticate`, the printed cookie also contains the private key.

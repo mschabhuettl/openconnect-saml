@@ -60,7 +60,7 @@ class TestProfileNotifyOverride:
 
     def test_explicit_false_round_trips(self):
         prof = ProfileConfig.from_dict({"server": "vpn.example.com", "notify": False})
-        # False is meaningful — should not be dropped as if it were None.
+        # False is meaningful - should not be dropped as if it were None.
         assert prof.as_dict().get("notify") is False
 
 

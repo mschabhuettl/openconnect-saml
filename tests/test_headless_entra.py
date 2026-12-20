@@ -1,7 +1,7 @@
 """End-to-end-ish tests for the scripted Microsoft Entra login flow.
 
 These drive ``HeadlessAuthenticator._auto_authenticate_entra`` via a
-``requests.Session`` that's been replaced with a sequencing mock —
+``requests.Session`` that's been replaced with a sequencing mock -
 each ``.get`` / ``.post`` call returns the next pre-built response
 in a queue. That covers the full sequence (initial GET → ``$Config``
 extract → ``GetCredentialType`` → password POST → optional TOTP →
@@ -11,13 +11,14 @@ real Entra tenant.
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import MagicMock
 
 import pytest
 
 from openconnect_saml.headless import HeadlessAuthenticator, HeadlessAuthError
 
-# ---------------------------------------------------------------- helpers
+# helpers
 
 
 def _resp(
@@ -35,7 +36,7 @@ def _resp(
     r.url = url
     r.raise_for_status = MagicMock(return_value=None)
     # ``_extract_token`` does ``name in resp.cookies`` then ``resp.cookies[name]``
-    # — back that with a real dict so the ``in`` check works.
+    # - back that with a real dict so the ``in`` check works.
     r.cookies = cookies if cookies is not None else {}
     if json_body is not None:
         r.json = MagicMock(return_value=json_body)
@@ -93,7 +94,7 @@ FINAL_URL = "https://vpn.example.com/+CSCOE+/saml/sp/acs"
 COOKIE_NAME = "webvpn"
 
 
-# ---------------------------------------------------------------- guardrails
+# guardrails
 
 
 class TestEntraGuardrails:
@@ -123,7 +124,7 @@ class TestEntraGuardrails:
                 url="https://login.microsoftonline.com/x",
             )
         )
-        # GetCredentialType happens first and is on the trusted host —
+        # GetCredentialType happens first and is on the trusted host -
         # let it succeed so we hit the urlPost check next.
         auth.session.post.side_effect = _sequence(
             _resp(json_body={"Credentials": {"HasPassword": True}, "FlowToken": "FT2"}),
@@ -132,16 +133,16 @@ class TestEntraGuardrails:
             auth._auto_authenticate_entra(LOGIN_URL, FINAL_URL, COOKIE_NAME)
 
 
-# ---------------------------------------------------------------- credential-type forks
+# credential-type forks
 
 
 class TestEntraCredentialTypeFork:
     def test_federated_tenant_routes_through_ws_trust(self):
-        """Tenant federated to ADFS — ``GetCredentialType`` returns a
+        """Tenant federated to ADFS - ``GetCredentialType`` returns a
         ``FederationRedirectUrl``, and the federated path follows
         WS-Trust. Here we only verify the federated branch *invokes*
         WS-Trust rather than bailing the way earlier versions did.
-        End-to-end WS-Trust coverage is in ``TestWsTrustFlow`` below.
+        The WS-Trust flow is tested in ``TestWsTrustFlow`` below.
         """
         auth = _make_authenticator()
         called = {}
@@ -185,12 +186,12 @@ class TestEntraCredentialTypeFork:
             auth._auto_authenticate_entra(LOGIN_URL, FINAL_URL, COOKIE_NAME)
 
 
-# ---------------------------------------------------------------- happy paths
+# happy paths
 
 
 class TestEntraHappyPath:
     def test_password_only_returns_token(self):
-        """No MFA, no KMSI — straight from password POST to a SAML
+        """No MFA, no KMSI - straight from password POST to a SAML
         form which we auto-submit and read the cookie back from."""
         auth = _make_authenticator(with_totp=False)
         # ``_check_cookies_for_token`` iterates ``self.session.cookies``
@@ -270,7 +271,7 @@ class TestEntraHappyPath:
             auth._auto_authenticate_entra(LOGIN_URL, FINAL_URL, COOKIE_NAME)
 
 
-# ---------------------------------------------------------------- WS-Trust
+# WS-Trust
 
 
 def _ws_trust_rstr_with_assertion(assertion_id="A1"):
@@ -308,7 +309,7 @@ def _ws_trust_soap_fault(reason="Bad credentials"):
 
 
 class TestWsTrustFlow:
-    """End-to-end-ish coverage for ``_authenticate_via_ws_trust``.
+    """Tests for ``_authenticate_via_ws_trust``.
 
     Mocks the realm-discovery + WS-Trust + login.srf chain so we
     don't need a real federated tenant to hit every code path."""
@@ -341,7 +342,7 @@ class TestWsTrustFlow:
         assert result.url.endswith("/login.srf")
 
     def test_realm_discovery_without_authurl_errors(self):
-        """If realm-discovery doesn't return ``AuthURL`` we bail —
+        """If realm-discovery doesn't return ``AuthURL`` we bail -
         tenant federation config is unusual in some way we can't
         script."""
         auth = _make_authenticator()
@@ -357,7 +358,7 @@ class TestWsTrustFlow:
 
     def test_ws_trust_authurl_outside_whitelist_refused(self):
         """A malicious realm-discovery response could point ``AuthURL``
-        at an attacker-controlled endpoint — refuse to send creds
+        at an attacker-controlled endpoint - refuse to send creds
         there if the user has set ``--allowed-hosts``."""
         auth = _make_authenticator(allowed_hosts=["adfs.legit.com"])
         auth.session.get.side_effect = _sequence(
@@ -373,7 +374,7 @@ class TestWsTrustFlow:
     def test_realm_discovery_url_outside_whitelist_refused(self):
         auth = _make_authenticator(allowed_hosts=["adfs.legit.com"])
         # The realm-discovery URL is on login.microsoftonline.com,
-        # which isn't in this whitelist either — refuse before any
+        # which isn't in this whitelist either - refuse before any
         # GET goes out.
         with pytest.raises(HeadlessAuthError, match="realm-discovery"):
             auth._authenticate_via_ws_trust(
@@ -425,7 +426,7 @@ class TestWsTrustFlow:
             )
 
 
-# ---------------------------------------------------------------- envelope shape
+# envelope shape
 
 
 class TestWsTrustEnvelope:
@@ -458,7 +459,7 @@ class TestWsTrustEnvelope:
         assert "<o:Password>p&lt;&gt;&quot;&amp;w</o:Password>" in env
 
     def test_envelope_escapes_ws_trust_url_in_addressing_to(self):
-        """The realm-discovery response is server-controlled — a
+        """The realm-discovery response is server-controlled - a
         hostile / malformed AuthURL must not break out of the
         ``<a:To>`` element or inject siblings."""
         hostile = 'https://x"><evil>injected</evil><x="'
@@ -471,9 +472,8 @@ class TestWsTrustEnvelope:
         assert "&lt;evil&gt;" in env
 
 
-class TestWsTrustHardening:
-    """Coverage for the HTTPS-enforcement, redirect-rejection and
-    URL-encoding guardrails on the WS-Trust path."""
+class TestWsTrustRestrictions:
+    """WS-Trust requires HTTPS, rejects redirects and encodes the user name."""
 
     def test_realm_discovery_url_encodes_login(self):
         """A ``+`` in an email alias must survive intact (raw ``+`` is
@@ -513,7 +513,7 @@ class TestWsTrustHardening:
         assert auth.session.post.call_count == 0
 
     def test_ws_trust_redirect_response_refused(self):
-        """If the WS-Trust endpoint returns a 30x, refuse to follow —
+        """If the WS-Trust endpoint returns a 30x, refuse to follow -
         we don't want to re-POST credentials to an arbitrary target."""
         auth = _make_authenticator()
         auth.session.get.side_effect = _sequence(
@@ -526,3 +526,93 @@ class TestWsTrustHardening:
         auth.session.post.side_effect = _sequence(redirect)
         with pytest.raises(HeadlessAuthError, match="redirect"):
             auth._authenticate_via_ws_trust(username="x", password="y", user_realm_login="x")
+
+
+# the gateway's own login URL redirects to Entra ID (#19)
+
+GATEWAY_LOGIN = "https://vpn.example.com/+CSCOE+/saml/sp/login?tgname=work"
+NOSCRIPT = (
+    '<noscript><meta http-equiv="Refresh" '
+    'content="0; URL=https://login.microsoftonline.com/jsdisabled" /></noscript>'
+)
+
+
+def _html(*args, **kwargs):
+    response = _resp(*args, **kwargs)
+    response.headers = {"content-type": "text/html; charset=utf-8"}
+    return response
+
+
+def _request():
+    return MagicMock(
+        login_url=GATEWAY_LOGIN, login_final_url=FINAL_URL, token_cookie_name=COOKIE_NAME
+    )
+
+
+def _login_page():
+    return _html(
+        _config_html(extra=NOSCRIPT),
+        url="https://login.microsoftonline.com/tenant/saml2?SAMLRequest=abc",
+    )
+
+
+def _authenticator(**kwargs):
+    auth = _make_authenticator(**kwargs)
+    auth.session.cookies = {}
+    auth._callback_authenticate = MagicMock(return_value="from-callback")
+    return auth
+
+
+def test_redirect_to_entra_uses_the_entra_login():
+    auth = _authenticator()
+    auth.session.get.side_effect = [_login_page()]
+    auth.session.post.side_effect = [
+        _html(json_body={"Credentials": {"HasPassword": True}, "FlowToken": "F2"}),
+        _html(_saml_form_html()),
+        _html("<html/>", url=FINAL_URL, cookies={COOKIE_NAME: "TOKEN"}),
+    ]
+
+    assert asyncio.run(auth.authenticate(_request())) == "TOKEN"
+    auth._callback_authenticate.assert_not_called()
+    # The page is used as received: a second GET would lose a POSTed SAMLRequest.
+    assert auth.session.get.call_count == 1
+
+
+def test_wrong_password_is_reported_and_sent_once():
+    auth = _authenticator()
+    auth.session.get.side_effect = [_login_page()]
+    auth.session.post.side_effect = [
+        _html(json_body={"Credentials": {"HasPassword": True}}),
+        _html(_config_html(extra="Your account or password is incorrect")),
+    ]
+
+    with pytest.raises(HeadlessAuthError, match="(?s)rejected the credentials.*--browser chrome"):
+        asyncio.run(auth.authenticate(_request()))
+    auth._callback_authenticate.assert_not_called()
+    assert auth.session.post.call_count == 2
+
+
+def test_entra_host_outside_allowed_hosts_gets_no_credentials():
+    auth = _authenticator(allowed_hosts=["vpn.example.com"])
+    auth.session.get.side_effect = [_login_page()]
+
+    asyncio.run(auth.authenticate(_request()))
+    auth.session.post.assert_not_called()
+
+
+def test_without_password_the_browser_fallback_stays():
+    auth = _authenticator(with_password=False)
+    auth.session.get.side_effect = [_login_page(), _html("<html><body>No JS</body></html>")]
+
+    assert asyncio.run(auth.authenticate(_request())) == "from-callback"
+
+
+def test_fallback_text_goes_to_stderr(capsys):
+    auth = HeadlessAuthenticator(timeout=5)
+    auth.callback_port = 0
+    auth.callback_timeout = 0
+    with pytest.raises(HeadlessAuthError):
+        auth._callback_authenticate(GATEWAY_LOGIN, FINAL_URL, COOKIE_NAME)
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert GATEWAY_LOGIN in err

@@ -44,7 +44,7 @@ def _mk_cfg_with_profiles(*names):
     return cfg
 
 
-# --------------------------------------------------------- _handle_disconnect_command
+# _handle_disconnect_command
 
 
 class TestDisconnectCommand:
@@ -119,7 +119,7 @@ class TestDisconnectCommand:
         assert "Did you mean" not in out
 
 
-# --------------------------------------------------------- _handle_sessions_command
+# _handle_sessions_command
 
 
 class TestSessionsCommand:
@@ -167,7 +167,7 @@ class TestSessionsCommand:
         assert "Unknown sessions action" in capsys.readouterr().out
 
 
-# --------------------------------------------------------- _handle_run_command
+# _handle_run_command
 
 
 class TestRunCommand:
@@ -224,7 +224,7 @@ class TestRunCommand:
         assert "could not disconnect 'work'" in capsys.readouterr().err
 
 
-# --------------------------------------------------------- _handle_groups_command (gaps)
+# _handle_groups_command (gaps)
 
 
 class TestGroupsConnect:
@@ -265,7 +265,7 @@ class TestGroupsConnect:
         cfg = _mk_cfg_with_profiles("eu", "us")
         cfg.profile_groups = {"work": ["eu", "us"]}
         args = SimpleNamespace(groups_action="connect", group_name="work")
-        # First profile fails, second succeeds — handler returns the
+        # First profile fails, second succeeds - handler returns the
         # first non-zero exit code observed.
         results = [MagicMock(returncode=3), MagicMock(returncode=0)]
         with (

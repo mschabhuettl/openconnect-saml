@@ -323,7 +323,7 @@ class TestAutoAuthenticate:
         </body></html>
         """
 
-        # This test uses responses mock — but if not available, skip
+        # This test uses responses mock - but if not available, skip
         pytest.importorskip("responses")
 
     def test_auto_auth_no_forms_raises(self, headless_auth):
@@ -489,7 +489,7 @@ class TestEntraDetection:
 
 
 class TestEntraConfigParser:
-    """The Entra login page embeds a ``$Config = {...};`` JSON block —
+    """The Entra login page embeds a ``$Config = {...};`` JSON block -
     make sure we extract its ``urlPost`` / ``sCtx`` / ``sFT`` / ``canary``
     fields when present and degrade cleanly when not.
     """
@@ -578,7 +578,7 @@ class TestRunAuthScriptMissingBinary:
             )
 
     def test_missing_script_error_not_file_not_found_error(self):
-        """The raised exception must NOT be FileNotFoundError — callers expect
+        """The raised exception must NOT be FileNotFoundError - callers expect
         HeadlessAuthError from _run_auth_script."""
         auth = self._make_auth()
         with patch(

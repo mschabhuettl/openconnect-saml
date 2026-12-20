@@ -1,114 +1,71 @@
-# Browser backends
+# Browsers
 
-`openconnect-saml` drives the SAML/SSO flow in one of three browser
-backends. Pick the one that matches your setup with `--browser`:
+The login can run in three ways. Choose with `--browser`, or `browser` in a
+profile.
 
-| Backend | Flag | Best for |
-|---|---|---|
-| **Headless** | `--headless` *or* `--browser headless` | Servers, containers, CI |
-| **Qt6 WebEngine** | `--browser qt` *(default with `[gui]`)* | Desktop, full IdP UI |
-| **Chrome / Chromium** | `--browser chrome` | Hardware tokens, Duo, Azure number-matching |
+| Option | Use it for |
+|---|---|
+| `--browser qt` | Desktop. Needs the `gui` extra. |
+| `--browser chrome` | Security keys and logins that do not work in Qt. Needs the `chrome` extra. |
+| `--browser headless` or `--headless` | Servers, containers, scripts |
 
-## Headless
+Without the option Qt is used.
 
-No display required. Two-stage authentication:
+## Qt
 
-1. **Auto** — HTTP + form-parser submits credentials directly.
-2. **Fallback** — if auto fails (CAPTCHA, unusual MFA), the CLI prints
-   a URL and starts a local callback server. Open the URL in any
-   browser on any device, complete login, and the callback finishes
-   the flow.
+Opens a window with the login page and fills in user name, password and
+one-time code. See [auto-fill rules](configuration.md#auto-fill-rules) to
+adapt that to a login page.
 
-```bash
-# Auto-authenticate with saved credentials
-openconnect-saml --server vpn.example.com --headless --user user@example.com
+- `--window-size 1024x768` sets the size of the window.
+- `--browser-display-mode hidden` does not show it.
 
-# Auth-only mode — emit cookie, don't connect
-openconnect-saml --server vpn.example.com --headless --authenticate json
-openconnect-saml --server vpn.example.com --headless --authenticate shell
-```
+## Chromium
 
-## Qt6 WebEngine
-
-The default when the `[gui]` extra is installed. Fully-featured
-embedded browser with WebAuthn / FIDO2 support since v0.8.2 (requires
-QtWebEngine ≥ 6.7).
+Uses [Playwright](https://playwright.dev/python/).
 
 ```bash
-openconnect-saml --server vpn.example.com               # legacy invocation
-openconnect-saml connect work --browser qt              # explicit
-```
-
-The Qt browser handles `webAuthUxRequested` so YubiKey / Nitrokey LEDs
-light up on Duo / Cisco prompts.
-
-## Chrome / Chromium (Playwright)
-
-Visible Chromium window, native WebAuthn (FIDO2 hardware keys work
-out of the box), recommended for unusual MFA flows where Qt struggles
-or for FIDO2-only tenants:
-
-```bash
-openconnect-saml --server vpn.example.com --browser chrome
+pip install "openconnect-saml[chrome]"
+playwright install chromium      # about 150 MB, once
 openconnect-saml connect work --browser chrome
-openconnect-saml --server vpn.example.com --browser chrome --browser-display-mode hidden
 ```
 
-Requires `pip install "openconnect-saml[chrome]"` (or AUR
-`python-playwright` — **not** `aur/playwright`, which is the
-Node.js library) and a one-time `playwright install chromium` to
-download the ~150 MB Chromium bundle.
+### Using an installed browser
 
-### Skipping the Playwright Chromium download
-
-If you already have Chrome / Edge installed system-wide, point
-Playwright at it via `--chrome-channel`:
+With an installed Chrome, Edge or Chromium the download is not needed:
 
 ```bash
 openconnect-saml connect work --browser chrome --chrome-channel chrome
-# or msedge / chrome-beta / chrome-dev / chrome-canary / msedge-beta / …
+openconnect-saml connect work --browser chrome --chrome-executable /usr/bin/chromium
 ```
 
-Valid channels: `chrome`, `chrome-beta`, `chrome-dev`, `chrome-canary`,
-`msedge`, `msedge-beta`, `msedge-dev`, `msedge-canary`. Plain
-`chromium` is **not** a Playwright channel — Arch's stock
-`pacman -S chromium` users either install AUR `google-chrome`
-(then `--chrome-channel chrome`), or just run
-`playwright install chromium` once (it caches under
-`~/.cache/ms-playwright/` and never re-downloads). Full caveat in
-[authentication.md](authentication.md#saving-the-150-mb-chromium-download).
+`--chrome-channel` accepts `chrome` and `msedge`, each also with `-beta`,
+`-dev` or `-canary`. For a Chromium package of your distribution use
+`--chrome-executable`, which wins if both are given.
 
-## Minimal profile GUI
+### On a server or in a container
 
-For a Cisco-Secure-Client-style launcher around saved profiles:
+Without a display, hide the window. User name, password and one-time code
+are then filled in from the saved data; a login that needs anything else
+does not work this way.
 
 ```bash
-openconnect-saml gui
+openconnect-saml connect work --browser chrome --browser-display-mode hidden
 ```
 
-A small Tk window listing profiles, a Browser dropdown
-(chrome / qt / headless — picks per-launch), Connect / Disconnect /
-Refresh buttons, and a live process log. Intentionally minimal —
-advanced flags still go through the CLI.
+## Without a browser
 
-## Display modes for Qt
-
-Useful for debugging or running under Wayland without window decorations:
+`--headless` sends the login forms itself:
 
 ```bash
---browser-display-mode shown    # default
---browser-display-mode hidden   # platform=minimal Qt plugin (off-screen)
+openconnect-saml --server vpn.example.com --user user@example.com --headless
 ```
 
-## Window size for Qt
+If the login page needs something it cannot do, the program prints an
+address to open in a browser on the same machine and waits for the result
+at a local address. This only works if the gateway sends the browser back to
+that local address. If the program stops with a timeout, use one of the
+browsers above.
 
-```bash
---window-size 1024x768
-```
-
-Or persistently in `config.toml`:
-
-```toml
-window_width = 1024
-window_height = 768
-```
+`--allowed-hosts` limits
+[which hosts the login may visit](networking.md#limit-the-hosts-of-a-login).
