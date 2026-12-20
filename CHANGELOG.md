@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `--chrome-user-data-dir DIR` keeps the profile of `--browser chrome` in
+  a directory. The session of the login page and "Don't ask again for …
+  days" of the second factor then last from one login to the next. See
+  "Keeping the login between connects" in the documentation.
+
+### Fixed
+
+- `--browser chrome` stopped at the password of a Microsoft login. The
+  page shows the password field already on the screen for the email, so
+  the password was filled in one step early and then never submitted. It
+  is submitted now, and so is "Stay signed in?".
+- With approval in the authenticator app and no one-time code configured,
+  `--browser chrome` chose "use a verification code" and so left the
+  approval screen. It now does that only when it has a code to enter.
+- `--browser chrome` ticks "Don't ask again for … days" when the page
+  shows it, and no longer unticks a checkbox that is already ticked.
+- `--browser chrome` puts the password and the one-time code into a login
+  page only once per login. If the page rejects one of them and asks for
+  it again, it is not filled in or submitted again, however the page shows
+  the error. Enter it yourself, or start the login again. A wrong password
+  is so not sent again and again, which could lock the account.
+- `--browser chrome` gets the one-time code from a password manager only
+  when the page asks for it. Before, it asked for a code on every step of
+  the login, twice.
+
+### Not verified
+
+- The Microsoft login was tested in July 2026 with one Cisco Secure Access
+  gateway, a Microsoft Entra login and approval in the authenticator app,
+  on macOS. The one-time code was not part of that test.
+- The limit for the password and the code was tested in Chromium with
+  local test pages that reject them, not with a real Microsoft login. It
+  recognises a sent password or code in the request of the page. If a page
+  encrypts them before it sends them, it can get each of them twice.
+
 ## [0.28.0] – 2026-12-17
 
 ### Fixed

@@ -72,10 +72,11 @@ class TestChromeBrowser:
 
     @staticmethod
     def _browser():
-        """A browser whose page has the synchronous set_default_timeout()."""
+        """A browser whose page and context have their synchronous methods."""
         browser = AsyncMock()
-        page = browser.new_context.return_value.new_page.return_value
-        page.set_default_timeout = MagicMock()
+        context = browser.new_context.return_value
+        context.on = MagicMock()
+        context.new_page.return_value.set_default_timeout = MagicMock()
         return browser
 
     @patch("openconnect_saml.browser.chrome.ChromeBrowser.spawn", new_callable=AsyncMock)
@@ -429,6 +430,7 @@ class _FakeEl:
         self.attrs = attrs or {}
         self.checked = checked
         self.clicks = 0
+        self.fills = 0
 
     async def is_visible(self, timeout=None):
         return self.visible
@@ -445,6 +447,10 @@ class _FakeEl:
     async def click(self):
         self.clicks += 1
 
+    async def fill(self, value):
+        self.value = value
+        self.fills += 1
+
 
 class _FakeLocator:
     def __init__(self, el):
@@ -452,8 +458,9 @@ class _FakeLocator:
 
 
 class _FakePage:
-    def __init__(self, elements):
+    def __init__(self, elements, url="https://login.example.com/login"):
         self.elements = elements
+        self.url = url
 
     def locator(self, sel):
         return _FakeLocator(self.elements.get(sel, _FakeEl()))
@@ -467,29 +474,177 @@ def _browser_with(elements):
     return browser
 
 
-class TestPendingSecret:
-    """Submit fires for a pre-filled password screen, but never over an error."""
+class _Creds:
+    def __init__(self, password="s3cret!", codes=False):
+        self.username = "alice@example.com"
+        self.password = password
+        self.codes = codes
+        self.code_reads = 0
 
-    def test_filled_visible_password_is_pending(self):
-        browser = _browser_with({"input[type=password]": _FakeEl(visible=True, value="s3cret")})
-        assert asyncio.run(browser._has_pending_secret()) is True
+    @property
+    def totp(self):
+        if not self.codes:
+            return None
+        self.code_reads += 1
+        return str(100000 + self.code_reads)
+
+
+class _Request:
+    def __init__(self, body, method="POST"):
+        self.method = method
+        self._body = body
+
+    @property
+    def post_data(self):
+        if isinstance(self._body, Exception):
+            raise self._body
+        return self._body
+
+
+class TestPendingSecret:
+    """A filled-in password is submitted when its screen shows up, but only once."""
+
+    PASSWORD = "input[type=password]"
+
+    def _filled(self, **elements):
+        password = _FakeEl(visible=True)
+        browser = _browser_with({self.PASSWORD: password, **elements})
+        assert asyncio.run(browser._auto_fill(_Creds())) is True
+        return browser, password
+
+    def test_password_filled_in_here_is_pending(self):
+        browser, _ = self._filled()
+        assert asyncio.run(browser._pending_secret()) == "password"
+
+    def test_value_typed_by_hand_is_not_pending(self):
+        browser = _browser_with({self.PASSWORD: _FakeEl(visible=True, value="s3cr")})
+        assert asyncio.run(browser._pending_secret()) is None
 
     def test_empty_password_is_not_pending(self):
-        browser = _browser_with({"input[type=password]": _FakeEl(visible=True, value="")})
-        assert asyncio.run(browser._has_pending_secret()) is False
+        browser, password = self._filled()
+        password.value = ""
+        assert asyncio.run(browser._pending_secret()) is None
 
     def test_error_banner_blocks_resubmit(self):
-        browser = _browser_with(
-            {
-                "input[type=password]": _FakeEl(visible=True, value="wrong"),
-                "div[id=passwordError]": _FakeEl(visible=True),
-            }
-        )
-        assert asyncio.run(browser._has_pending_secret()) is False
+        browser, _ = self._filled(**{"div[id=passwordError]": _FakeEl(visible=True)})
+        assert asyncio.run(browser._pending_secret()) is None
+
+    def test_pending_only_once_per_host(self):
+        browser, _ = self._filled()
+        browser._resubmitted.add(("password", "login.example.com"))
+        assert asyncio.run(browser._pending_secret()) is None
+
+    def test_not_pending_after_a_request_carried_it(self):
+        browser, _ = self._filled()
+        browser._note_request(_Request("login=alice&passwd=s3cret%21"))
+        assert browser._sent == {"password"}
+        assert asyncio.run(browser._pending_secret()) is None
 
     def test_kmsi_page_detected(self):
         browser = _browser_with({"input[id=KmsiCheckboxField]": _FakeEl(visible=True)})
         assert asyncio.run(browser._is_kmsi_page()) is True
+
+
+class TestOncePerLogin:
+    """A page that rejects the password or code does not get it again."""
+
+    PASSWORD = "input[type=password]"
+    CODE = "input[name=otc]"
+
+    def test_emptied_password_is_not_filled_in_again(self):
+        password = _FakeEl(visible=True)
+        browser = _browser_with({self.PASSWORD: password})
+        assert asyncio.run(browser._auto_fill(_Creds())) is True
+        password.value = ""
+        assert asyncio.run(browser._auto_fill(_Creds())) is False
+        assert password.fills == 1
+
+    def test_page_that_asks_again_is_not_submitted(self, caplog):
+        password = _FakeEl(visible=True)
+        browser = _browser_with({self.PASSWORD: password})
+        assert asyncio.run(browser._asks_again()) is False
+        asyncio.run(browser._auto_fill(_Creds()))
+        assert asyncio.run(browser._asks_again()) is False
+        password.value = ""
+        assert asyncio.run(browser._asks_again()) is True
+        assert browser._asked_again == {"password"}
+
+    def test_another_host_gets_the_password_once(self):
+        """A federated login asks on the next host, after Microsoft's page."""
+        password = _FakeEl(visible=True)
+        browser = _browser_with({self.PASSWORD: password})
+        asyncio.run(browser._auto_fill(_Creds()))
+        browser._page.url = "https://adfs.example.com/adfs/ls"
+        password.value = ""
+        assert asyncio.run(browser._auto_fill(_Creds())) is True
+        password.value = ""
+        assert asyncio.run(browser._auto_fill(_Creds())) is False
+        assert password.fills == 2
+
+    def test_nothing_is_filled_in_after_a_request_carried_it(self):
+        password = _FakeEl(visible=True)
+        browser = _browser_with({self.PASSWORD: password})
+        asyncio.run(browser._auto_fill(_Creds()))
+        browser._note_request(_Request('{"password":"s3cret!"}'))
+        browser._page.url = "https://other.example.com/"
+        password.value = ""
+        assert asyncio.run(browser._auto_fill(_Creds())) is False
+        assert asyncio.run(browser._asks_again()) is True
+
+    def test_code_is_read_only_when_the_page_asks_for_it(self):
+        code = _FakeEl(visible=False)
+        browser = _browser_with({self.CODE: code})
+        creds = _Creds(codes=True)
+        for _ in range(3):
+            asyncio.run(browser._auto_fill(creds))
+        assert creds.code_reads == 0
+        code.visible = True
+        asyncio.run(browser._auto_fill(creds))
+        code.value = ""
+        asyncio.run(browser._auto_fill(creds))
+        assert creds.code_reads == 1
+        assert code.fills == 1
+
+    def test_request_without_the_secret_changes_nothing(self):
+        browser, _ = TestPendingSecret()._filled()
+        browser._note_request(_Request("loginfmt=alice%40example.com"))
+        browser._note_request(_Request("passwd=s3cret%21", method="GET"))
+        browser._note_request(_Request(UnicodeDecodeError("utf-8", b"\xff", 0, 1, "binary")))
+        assert browser._sent == set()
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "passwd=p%40ss+w%26rd",
+            "passwd=p%40ss%20w%26rd",
+            '{"password": "p@ss w&rd"}',
+            "p@ss w&rd",
+        ],
+    )
+    def test_carries(self, body):
+        from openconnect_saml.browser.chrome import _carries
+
+        assert _carries(body, "p@ss w&rd")
+        assert not _carries(body, "another")
+
+    def test_a_new_login_starts_again(self):
+        from openconnect_saml.browser.chrome import ChromeBrowser
+
+        browser = ChromeBrowser()
+        page = TestChromeBrowserIntegration()._make_mock_page()
+        page.url = "https://vpn.example.com/final"
+        browser._page = page
+        browser._context = TestChromeBrowserIntegration()._make_mock_context()
+        browser._entered[("password", "login.example.com")] = "s3cret!"
+        browser._sent.add("password")
+
+        asyncio.run(
+            browser.authenticate_at(
+                url="https://login.example.com/saml", final_url="https://vpn.example.com/final"
+            )
+        )
+        assert browser._entered == {}
+        assert browser._sent == set()
 
 
 class TestCheckboxClick:
@@ -556,6 +711,7 @@ class TestPersistentProfile:
             assert call.args[0] == str(profile_dir)
             mock_chromium.launch.assert_not_called()
             assert profile_dir.is_dir()
+            mock_context.on.assert_called_once_with("request", browser._note_request)
 
         asyncio.run(_test())
 

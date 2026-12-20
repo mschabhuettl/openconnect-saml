@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import os
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote, quote_plus, urlparse
 
 import structlog
 
@@ -92,13 +94,28 @@ _KMSI_SELECTORS = [
     "text=/stay signed in/i",
 ]
 
-# Visible error banner (e.g. wrong password). Blocks auto-resubmit so a
-# bad credential is only ever sent once — never in a lockout loop.
+# Known error messages, for example after a wrong password. While one is
+# visible, a filled-in password or code is not submitted. Pages that show
+# their errors somewhere else are covered by the limit below.
 _ERROR_SELECTORS = [
     "div[id=passwordError]",
     "div[id=usernameError]",
     "div[role=alert]",
 ]
+
+# The password and the one-time code are put into a login page only once
+# per login and host, and never again after a request has carried them. A
+# page that rejects them therefore gets each of them once, however it shows
+# the error and whether or not it empties the field. A page that encrypts
+# them before sending can get them twice: with the fill, and once more if
+# the field keeps the value.
+_SECRETS = (("password", _PASSWORD_SELECTORS), ("one-time code", _TOTP_SELECTORS))
+
+
+def _carries(body: str, value: str) -> bool:
+    """True if a request body holds ``value``, as text, form data or JSON."""
+    forms = {value, quote_plus(value), quote(value, safe=""), json.dumps(value)[1:-1]}
+    return any(form in body for form in forms if form)
 
 
 def _helper_click_selectors(credentials) -> list[str]:
@@ -187,8 +204,19 @@ class ChromeBrowser:
         self._context: Any = None
         self._page: Any = None
         self._mfa_number = None
+        self._reset_secrets()
         self.cookies: dict[str, str] = {}
         self.url: str | None = None
+
+    def _reset_secrets(self):
+        # (secret, host) -> the value filled in there
+        self._entered: dict[tuple[str, str], str] = {}
+        # secrets a request has carried
+        self._sent: set[str] = set()
+        # (secret, host) submitted because the field still held the value
+        self._resubmitted: set[tuple[str, str]] = set()
+        # secrets the page asked for again, logged once
+        self._asked_again: set[str] = set()
 
     async def spawn(self):
         """Launch the browser."""
@@ -300,6 +328,7 @@ class ChromeBrowser:
         pages = self._context.pages
         self._page = pages[0] if pages else await self._context.new_page()
         self._page.set_default_timeout(self.timeout)
+        self._context.on("request", self._note_request)
 
     async def authenticate_at(
         self,
@@ -329,6 +358,7 @@ class ChromeBrowser:
         if not self._page:
             raise RuntimeError("Browser not started. Call spawn() first.")
 
+        self._reset_secrets()
         logger.info("Chrome: navigating to login URL", url=url_for_log(url))
         await self._page.goto(url, wait_until="domcontentloaded")
 
@@ -376,16 +406,20 @@ class ChromeBrowser:
             # Check if URL changed (navigation happened)
             new_url = self._page.url
             if new_url == current_url:
-                # No navigation — click helper choices once per session, and
-                # submit whenever there is unsubmitted data. ``filled_any``
-                # alone is not enough: Microsoft's login SPA keeps the same
-                # URL across the email → password → KMSI steps and
-                # pre-renders the password input while the email screen is
-                # still shown, so the fill can land one step before the
-                # screen that needs its submit click (the session-wide
-                # click dedupe would then never submit that screen).
+                # No navigation - click helper choices once per session, and
+                # submit when something was filled in, when a filled-in
+                # password or code was not submitted yet, or on "Stay signed
+                # in?". ``filled_any`` alone is not enough: Microsoft's login
+                # page keeps its address from the email to the password to
+                # the "Stay signed in?" screen, and shows the password field
+                # while the email screen is still displayed, so the password
+                # is filled in one step before its screen needs the click.
                 await self._try_click_selectors(helper_selectors, clicked_selectors)
-                if filled_any or await self._has_pending_secret() or await self._is_kmsi_page():
+                pending = None if filled_any else await self._pending_secret()
+                asked_again = await self._asks_again()  # first, so that it is logged
+                if not asked_again and (filled_any or pending or await self._is_kmsi_page()):
+                    if pending:
+                        self._resubmitted.add((pending, self._host()))
                     await self._try_click_selectors(_SUBMIT_SELECTORS, set())
                 with contextlib.suppress(Exception):
                     await self._page.wait_for_url(
@@ -416,51 +450,61 @@ class ChromeBrowser:
     async def _auto_fill(self, credentials: Credentials) -> bool:
         """Auto-fill form fields with credentials. Returns True if a field changed."""
         filled_any = False
-        # Fill username
         if credentials.username:
-            for sel in _USERNAME_SELECTORS:
-                try:
-                    el = self._page.locator(sel).first
-                    if await el.is_visible(timeout=500):
-                        current_val = await el.input_value()
-                        if not current_val:
-                            await el.fill(credentials.username)
-                            filled_any = True
-                            logger.debug("Chrome: filled username", selector=sel)
-                            break
-                except Exception:  # nosec
-                    continue
-
-        # Fill password
-        if credentials.password:
-            for sel in _PASSWORD_SELECTORS:
-                try:
-                    el = self._page.locator(sel).first
-                    if await el.is_visible(timeout=500):
-                        current_val = await el.input_value()
-                        if not current_val:
-                            await el.fill(credentials.password)
-                            filled_any = True
-                            logger.debug("Chrome: filled password", selector=sel)
-                            break
-                except Exception:  # nosec
-                    continue
-
-        # Fill TOTP
-        if credentials.totp:
-            for sel in _TOTP_SELECTORS:
-                try:
-                    el = self._page.locator(sel).first
-                    if await el.is_visible(timeout=500):
-                        current_val = await el.input_value()
-                        if not current_val:
-                            await el.fill(credentials.totp)
-                            filled_any = True
-                            logger.debug("Chrome: filled TOTP", selector=sel)
-                            break
-                except Exception:  # nosec
-                    continue
+            filled_any |= await self._fill(
+                "username", _USERNAME_SELECTORS, lambda: credentials.username
+            )
+        filled_any |= await self._fill(
+            "password", _PASSWORD_SELECTORS, lambda: credentials.password
+        )
+        filled_any |= await self._fill("one-time code", _TOTP_SELECTORS, lambda: credentials.totp)
         return filled_any
+
+    async def _fill(self, what, selectors, value_of) -> bool:
+        """Fill the first visible, empty field of ``selectors``.
+
+        ``value_of`` is only called when there is a field for the value, so a
+        password manager is asked for the one-time code when the page wants
+        it, not on every step.
+        """
+        for sel in selectors:
+            try:
+                el = self._page.locator(sel).first
+                if not await el.is_visible(timeout=500) or await el.input_value():
+                    continue
+            except Exception:  # nosec
+                continue
+            host = self._host()
+            if what != "username" and (what in self._sent or (what, host) in self._entered):
+                return False
+            value = value_of()
+            if not value:
+                return False
+            try:
+                await el.fill(value)
+            except Exception:  # nosec
+                continue
+            if what != "username":
+                self._entered[(what, host)] = value
+            logger.debug(f"Chrome: filled {what}", selector=sel)
+            return True
+        return False
+
+    def _host(self) -> str:
+        return urlparse(getattr(self._page, "url", "") or "").netloc
+
+    def _note_request(self, request) -> None:
+        """Remember a filled-in password or code once a request carries it."""
+        if not self._entered or request.method != "POST":
+            return
+        try:
+            body = request.post_data or ""
+        except Exception:  # nosec - a body that is not text
+            return
+        for (what, _host), value in self._entered.items():
+            if what not in self._sent and _carries(body, value):
+                self._sent.add(what)
+                logger.debug(f"Chrome: the login page sent the {what}")
 
     async def _detect_mfa_challenge(self):
         """Log a clear hint when the page is waiting for push/number MFA (#17)."""
@@ -483,29 +527,61 @@ class ChromeBrowser:
                 continue
         return False
 
-    async def _has_pending_secret(self) -> bool:
-        """A visible password/TOTP field already holds a value.
+    async def _pending_secret(self) -> str | None:
+        """The password or code that was filled in here and not submitted yet.
 
-        Microsoft's SPA pre-renders the password input while the email
-        screen is still displayed, so ``_auto_fill`` can fill it one step
-        before its screen is shown — ``filled_any`` is then False on the
-        step where the password screen actually needs its submit click.
-        Never returns True while an error banner is visible, so a wrong
-        credential is not re-submitted in a loop.
+        Microsoft's login page shows the password field while the email
+        screen is still displayed, so ``_auto_fill`` fills it one step before
+        the password screen needs its click. Only a value this program filled
+        in counts, never one typed by hand. This submits it once per host and
+        not at all after a request has carried it, also when the page shows
+        its error in an element that ``_ERROR_SELECTORS`` does not know.
         """
         for sel in _ERROR_SELECTORS:
             try:
                 if await self._page.locator(sel).first.is_visible(timeout=100):
-                    return False
+                    return None
             except Exception:  # nosec
                 continue
-        for sel in _PASSWORD_SELECTORS + _TOTP_SELECTORS:
-            try:
-                el = self._page.locator(sel).first
-                if await el.is_visible(timeout=200) and await el.input_value():
-                    return True
-            except Exception:  # nosec
+        host = self._host()
+        for what, selectors in _SECRETS:
+            value = self._entered.get((what, host))
+            if value is None or what in self._sent or (what, host) in self._resubmitted:
                 continue
+            for sel in selectors:
+                try:
+                    el = self._page.locator(sel).first
+                    if await el.is_visible(timeout=200) and await el.input_value() == value:
+                        return what
+                except Exception:  # nosec
+                    continue
+        return None
+
+    async def _asks_again(self) -> bool:
+        """The page wants a password or code again that was already filled in.
+
+        That happens after a wrong password or an expired code, often with
+        the field emptied. It is not filled in again, so nothing is submitted:
+        the user enters it, or the login ends.
+        """
+        host = self._host()
+        for what, selectors in _SECRETS:
+            if what not in self._sent and (what, host) not in self._entered:
+                continue
+            for sel in selectors:
+                try:
+                    el = self._page.locator(sel).first
+                    if await el.is_visible(timeout=200) and not await el.input_value():
+                        if what not in self._asked_again:
+                            self._asked_again.add(what)
+                            logger.warning(
+                                f"The login page asks for the {what} again. It is not "
+                                "sent a second time: enter it yourself, or check it "
+                                "and start the login again."
+                            )
+                        return True
+                except Exception:  # nosec
+                    continue
         return False
 
     async def _is_kmsi_page(self) -> bool:
