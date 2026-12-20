@@ -7,33 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- **The client now reports the platform it actually runs on.** The
-  `<device-id>` in both `config-auth` requests, the `User-Agent` of the
-  `requests` session used for the SAML handshake, and the `--useragent`
-  handed to the `openconnect` binary were all hardcoded to Linux — the
-  last one had a Windows branch keyed on `os.name == "nt"`, so macOS fell
-  through to it as well. A macOS client therefore announced itself as
-  `linux-64` / `AnyConnect Linux_64`, which a gateway's dynamic access
-  policy can legitimately grade differently from the real thing.
-
-  All four now come from one table, resolved once per connection, so the
-  User-Agent token and the `<device-id>` can never disagree (they use
-  different vocabularies: `mac-intel` pairs with `Darwin_i386`).
-  `platform.machine()` is deliberately not consulted — Cisco's macOS
-  client is a universal binary with no arm64 token, so Apple Silicon is
-  `mac-intel` too. Windows keeps sending the historical `Win` token, which
-  makes this change a byte-for-byte no-op outside macOS.
-
 ### Added
 
-- `--client-os {auto,linux,linux-64,win,mac-intel,android,apple-ios}` (and
-  `$OPENCONNECT_SAML_CLIENT_OS`) to override the reported platform.
-  `--client-os linux-64` restores the previous hardcoded behaviour exactly,
-  which is the escape hatch if a gateway DAP rule rejects the real OS. The
-  flag does *not* pass `--os` to the `openconnect` binary; `--os` keeps
-  falling through to it via the usual argument passthrough.
+- `--client-os` sets the platform that is reported to the gateway:
+  `auto` (the default), `linux`, `linux-64`, `win`, `mac-intel`, `android`
+  or `apple-ios`. `$OPENCONNECT_SAML_CLIENT_OS` sets it too. It does not
+  change the `--os` of `openconnect`; give that after `--` as before.
+
+### Changed
+
+- On macOS the program now reports macOS to the gateway, as `mac-intel`
+  and `AnyConnect Darwin_i386`, also on Apple Silicon. Before, it reported
+  Linux in the login requests, in the User-Agent of the login and in the
+  User-Agent of `openconnect`. On Linux and Windows nothing changes.
+
+  A gateway can treat macOS differently from Linux: it can refuse the
+  connection, ask for a host scan or give you other access. If that
+  happens after the update, report Linux again as before:
+
+  ```bash
+  openconnect-saml connect work --client-os linux-64
+  ```
+
+  To keep it that way, set `OPENCONNECT_SAML_CLIENT_OS=linux-64` in your
+  environment.
+
+### Not verified
+
+- macOS was tested with one Cisco Secure Access gateway with a Microsoft
+  Entra login, on Apple Silicon: the login, the connection profile it
+  got and the tunnel were the same as before. Other gateways and their
+  rules for macOS were not tested.
 
 ## [0.28.0] – 2026-12-17
 
