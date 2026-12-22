@@ -1,5 +1,4 @@
 import base64
-import os
 import socket
 import ssl
 import sys
@@ -47,8 +46,8 @@ CLIENT_PLATFORMS = {
     # device-id (== openconnect --os) : AnyConnect User-Agent token
     "linux-64": "Linux_64",
     "linux": "Linux",
-    # A real Windows client sends "AnyConnect Windows <ver>"; we keep the
-    # historical "Win" so this table is a byte-for-byte no-op on Windows.
+    # A real Windows client sends "AnyConnect Windows <ver>"; "Win" is what
+    # this program has always sent to openconnect on Windows.
     "win": "Win",
     "mac-intel": "Darwin_i386",
     "android": "Android",
@@ -60,11 +59,8 @@ DEFAULT_CLIENT_PLATFORM = "linux-64"
 
 def default_client_platform():
     """AnyConnect platform token matching the host we are running on."""
-    # ``os.name`` is the predicate this package has always used to single out
-    # Windows; ``sys.platform`` additionally covers Cygwin, where ``os.name``
-    # is "posix". On a real host at most one of these is ever true.
-    if os.name == "nt" or sys.platform.startswith("win") or sys.platform == "cygwin":
-        return "win"
+    # Windows is not detected: its login has always reported Linux, and no
+    # gateway was tested with anything else. ``--client-os win`` changes it.
     if sys.platform == "darwin":
         return "mac-intel"
     return DEFAULT_CLIENT_PLATFORM

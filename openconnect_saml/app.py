@@ -1250,7 +1250,10 @@ def run_openconnect(
 
     user_agent = useragent
     if not user_agent:
-        user_agent = client_user_agent(version, client_os)
+        # On Windows without --client-os, as before: the login reports Linux
+        # and openconnect reports Windows.
+        windows = os.name == "nt" and (client_os or "auto") == "auto"
+        user_agent = client_user_agent(version, "win" if windows else client_os)
     openconnect_args = [
         "openconnect",
         "--useragent",

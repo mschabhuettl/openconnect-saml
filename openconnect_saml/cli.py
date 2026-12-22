@@ -167,7 +167,7 @@ def _add_connection_args(parser):
         help=(
             "Platform reported to the VPN gateway, both in the config-auth "
             "<device-id> and in the AnyConnect User-Agent. Default: autodetected "
-            "from the host OS (mac-intel on macOS, win on Windows, linux-64 "
+            "from the host OS (mac-intel on macOS, linux-64 "
             "elsewhere). Same vocabulary as openconnect's --os, but this flag does "
             "NOT pass --os to the openconnect binary -- pass --os yourself if you "
             "want that. Use --client-os linux-64 to restore the old hardcoded "

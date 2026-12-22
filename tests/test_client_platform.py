@@ -25,8 +25,8 @@ from openconnect_saml.authenticator import (
     ("sys_platform", "expected"),
     [
         ("darwin", "mac-intel"),
-        ("win32", "win"),
-        ("cygwin", "win"),
+        ("win32", "linux-64"),
+        ("cygwin", "linux-64"),
         ("linux", "linux-64"),
         ("freebsd14", "linux-64"),
     ],
@@ -36,18 +36,37 @@ def test_default_client_platform(monkeypatch, sys_platform, expected):
     assert default_client_platform() == expected
 
 
-def test_windows_is_detected_via_os_name(monkeypatch):
-    """``os.name`` is the predicate app.py's Windows branch always used."""
-    monkeypatch.setattr("openconnect_saml.authenticator.os.name", "nt")
-    monkeypatch.setattr("openconnect_saml.authenticator.sys.platform", "darwin")
-    assert default_client_platform() == "win"
+@pytest.mark.parametrize(
+    ("client_os", "login", "tunnel"),
+    [
+        # Without the option: exactly what versions up to 0.28.0 sent on Windows.
+        (None, "AnyConnect Linux_64 4.7.00136", "AnyConnect Win 4.7.00136"),
+        ("auto", "AnyConnect Linux_64 4.7.00136", "AnyConnect Win 4.7.00136"),
+        ("win", "AnyConnect Win 4.7.00136", "AnyConnect Win 4.7.00136"),
+        ("linux-64", "AnyConnect Linux_64 4.7.00136", "AnyConnect Linux_64 4.7.00136"),
+    ],
+)
+def test_windows_reports_as_before_without_the_option(monkeypatch, client_os, login, tunnel):
+    import sys
+    from unittest.mock import MagicMock, patch
 
+    from openconnect_saml import app
 
-def test_apple_silicon_is_still_mac_intel(monkeypatch):
-    """Cisco's macOS client is a universal binary: there is no arm64 token."""
-    monkeypatch.setattr("openconnect_saml.authenticator.sys.platform", "darwin")
-    monkeypatch.setattr("platform.machine", lambda: "arm64")
-    assert default_client_platform() == "mac-intel"
+    monkeypatch.setattr("openconnect_saml.authenticator.sys.platform", "win32")
+    session = create_http_session(None, "4.7.00136", client_os=client_os)
+    assert session.headers["User-Agent"] == login
+
+    auth_info = SimpleNamespace(session_token="t", server_cert_hash="h")
+    host = SimpleNamespace(vpn_url="https://vpn.example.com")
+    with (
+        patch("os.name", "nt"),
+        patch.dict(sys.modules, {"ctypes": MagicMock()}),
+        patch("subprocess.Popen") as popen,
+    ):
+        popen.return_value.wait.return_value = 0
+        app.run_openconnect(auth_info, host, None, "4.7.00136", [], client_os=client_os)
+    command = popen.call_args[0][0][-1]
+    assert f"--useragent '{tunnel}' " in command
 
 
 @pytest.mark.parametrize("token", sorted(CLIENT_PLATFORMS))

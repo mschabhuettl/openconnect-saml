@@ -19,7 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On macOS the program now reports macOS to the gateway, as `mac-intel`
   and `AnyConnect Darwin_i386`, also on Apple Silicon. Before, it reported
   Linux in the login requests, in the User-Agent of the login and in the
-  User-Agent of `openconnect`. On Linux and Windows nothing changes.
+  User-Agent of `openconnect`. On Linux and Windows nothing changes: on
+  Windows the login still reports Linux and `openconnect` Windows, unless
+  you give `--client-os win`.
 
   A gateway can treat macOS differently from Linux: it can refuse the
   connection, ask for a host scan or give you other access. If that
