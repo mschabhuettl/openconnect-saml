@@ -7,19 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- `service install` takes `--socks PORT` and `--forward PORT:HOST:PORT`.
-  The unit then runs the VPN without root, so `sudo` without a password is
-  not needed for it.
-- `--client-os` sets the platform that is reported to the gateway:
-  `auto` (the default), `linux`, `linux-64`, `win`, `mac-intel`, `android`
-  or `apple-ios`. `$OPENCONNECT_SAML_CLIENT_OS` sets it too. It does not
-  change the `--os` of `openconnect`; give that after `--` as before.
-- `--chrome-user-data-dir DIR` keeps the profile of `--browser chrome` in
-  a directory. The session of the login page and "Don't ask again for …
-  days" of the second factor then last from one login to the next. See
-  "Keeping the login between connects" in the documentation.
+## [0.29.0] – 2026-12-22
 
 ### Changed
 
@@ -39,7 +27,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ```
 
   To keep it that way, set `OPENCONNECT_SAML_CLIENT_OS=linux-64` in your
-  environment.
+  environment. (Iago Passos, @iagodpassos)
+
+### Added
+
+- `service install` takes `--socks PORT` and `--forward PORT:HOST:PORT`.
+  The unit then runs the VPN without root, so `sudo` without a password is
+  not needed for it.
+- `--client-os` sets the platform that is reported to the gateway:
+  `auto` (the default), `linux`, `linux-64`, `win`, `mac-intel`, `android`
+  or `apple-ios`. `$OPENCONNECT_SAML_CLIENT_OS` sets it too. It does not
+  change the `--os` of `openconnect`; give that after `--` as before.
+  (Iago Passos, @iagodpassos)
+- `--chrome-user-data-dir DIR` keeps the profile of `--browser chrome` in
+  a directory. The session of the login page and "Don't ask again for …
+  days" of the second factor then last from one login to the next. See
+  "Keeping the login between connects" in the documentation. Needs
+  Playwright 1.43 or newer. (Iago Passos, @iagodpassos)
 
 ### Fixed
 
@@ -61,6 +65,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when the page asks for it. Before, it asked for a code on every step of
   the login, twice.
 
+  All fixes for `--browser chrome` are by Iago Passos, @iagodpassos.
+
 ### Not verified
 
 - macOS was tested with one Cisco Secure Access gateway with a Microsoft
@@ -74,6 +80,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   local test pages that reject them, not with a real Microsoft login. It
   recognises a sent password or code in the request of the page. If a page
   encrypts them before it sends them, it can get each of them twice.
+- `--client-os win` on Windows was not tested with a gateway.
+- A unit from `service install --socks` or `--forward` was not tested with
+  a VPN under systemd: the unit was checked by systemd, and its command
+  was run under systemd up to the login.
 
 ## [0.28.0] – 2026-12-17
 
