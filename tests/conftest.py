@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 
 import pytest
+import xdg.BaseDirectory
 
 os.environ["COVERAGE_PROCESS_START"] = ".coveragerc"
 
@@ -13,3 +14,15 @@ os.environ["COVERAGE_PROCESS_START"] = ".coveragerc"
 def _reset_structlog_context():
     """Placeholder for structlog context reset if ever needed."""
     yield
+
+
+@pytest.fixture(autouse=True)
+def _no_real_config(tmp_path_factory, monkeypatch):
+    """Keep the tests away from the configuration of the person who runs them.
+
+    pyxdg reads ``XDG_CONFIG_HOME`` when it is imported, so setting the variable in
+    a test comes too late: an existing ``~/.config/openconnect-saml`` would be used.
+    """
+    directory = str(tmp_path_factory.mktemp("config"))
+    monkeypatch.setattr(xdg.BaseDirectory, "xdg_config_home", directory)
+    monkeypatch.setattr(xdg.BaseDirectory, "xdg_config_dirs", [directory])
