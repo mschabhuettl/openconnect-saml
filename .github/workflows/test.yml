@@ -42,6 +42,11 @@ jobs:
       - name: Install the Qt backend (one job, for the tests that need it)
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         run: pip install -e ".[gui]"
+      - name: Install Chromium (the same job, for the logins against local pages)
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        run: |
+          pip install -e ".[chrome]"
+          playwright install --with-deps chromium
       - name: Run tests with coverage
         # ``set -o pipefail`` + ``tee`` is portable across bash and
         # Git Bash on Windows. Without the file capture the Windows
@@ -53,6 +58,8 @@ jobs:
         shell: bash
         env:
           PYTHONIOENCODING: utf-8
+          # In the job with Chromium its tests must run, not be skipped.
+          OPENCONNECT_SAML_NEED_CHROMIUM: ${{ matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12' && '1' || '' }}
         run: |
           set -o pipefail
           pytest -v --cov=openconnect_saml --cov-report=xml --cov-report=term-missing 2>&1 | tee pytest-output.txt
