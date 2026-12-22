@@ -30,6 +30,7 @@ from openconnect_saml.authenticator import (
     Authenticator,
     AuthGroupSelectionError,
     AuthResponseError,
+    client_user_agent,
 )
 from openconnect_saml.browser import Terminated
 from openconnect_saml.config import (
@@ -348,6 +349,7 @@ def _login_and_connect(args, cfg, local, _bail):
             cert_key=cert_key,
             wait_seconds=getattr(args, "wait_seconds", 0),
             no_cert_check=getattr(args, "no_cert_check", False),
+            client_os=getattr(args, "client_os", None),
             local=local,
         )
         detached = detach and rc == 0
@@ -480,6 +482,7 @@ def _run_with_reconnect(
                     routes=routes,
                     no_routes=no_routes,
                     useragent=getattr(args, "useragent", None),
+                    client_os=getattr(args, "client_os", None),
                     cert=cert,
                     cert_key=cert_key,
                     no_cert_check=getattr(args, "no_cert_check", False),
@@ -899,6 +902,7 @@ async def _run(args, cfg):
         chrome_channel=getattr(args, "chrome_channel", None),
         chrome_executable=getattr(args, "chrome_executable", None),
         chrome_user_data_dir=getattr(args, "chrome_user_data_dir", None),
+        client_os=getattr(args, "client_os", None),
         strap=strap,
     )
 
@@ -993,6 +997,7 @@ def authenticate_to(
     chrome_channel=None,
     chrome_executable=None,
     chrome_user_data_dir=None,
+    client_os=None,
     strap=False,
 ):
     logger.info("Authenticating to VPN endpoint", name=host.name, address=host.address)
@@ -1011,6 +1016,7 @@ def authenticate_to(
         chrome_channel=chrome_channel,
         chrome_executable=chrome_executable,
         chrome_user_data_dir=chrome_user_data_dir,
+        client_os=client_os,
         strap=strap,
         group_selector=_prompt_for_vpn_group,
     ).authenticate(display_mode)
@@ -1211,6 +1217,7 @@ def run_openconnect(
     cert_key=None,
     wait_seconds=0,
     no_cert_check=False,
+    client_os=None,
     local=None,
 ):
     """Spawn the openconnect process.
@@ -1246,9 +1253,10 @@ def run_openconnect(
 
     user_agent = useragent
     if not user_agent:
-        user_agent = (
-            f"AnyConnect Win {version}" if os.name == "nt" else f"AnyConnect Linux_64 {version}"
-        )
+        # On Windows without --client-os, as before: the login reports Linux
+        # and openconnect reports Windows.
+        windows = os.name == "nt" and (client_os or "auto") == "auto"
+        user_agent = client_user_agent(version, "win" if windows else client_os)
     openconnect_args = [
         "openconnect",
         "--useragent",

@@ -58,6 +58,15 @@ openconnect-saml service uninstall --server vpn.example.com
   password.
 - Without `loginctl enable-linger` the unit stops when you log out.
 
+With `--socks` or `--forward` the unit runs the
+[VPN without root](local-mode.md), so it needs no `sudo`:
+
+```bash
+openconnect-saml service install --user --server vpn.example.com -u alice@example.com --forward 5432:db.example.com:5432
+```
+
+The ports must be fixed numbers, not `auto`.
+
 Without `--user` the unit is installed for the whole system; run `install`,
 `start`, `stop` and `uninstall` with `sudo` then. It runs as root and needs
 a keyring that root can use without a login session.

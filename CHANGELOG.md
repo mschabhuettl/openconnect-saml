@@ -9,10 +9,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `service install` takes `--socks PORT` and `--forward PORT:HOST:PORT`.
+  The unit then runs the VPN without root, so `sudo` without a password is
+  not needed for it.
+- `--client-os` sets the platform that is reported to the gateway:
+  `auto` (the default), `linux`, `linux-64`, `win`, `mac-intel`, `android`
+  or `apple-ios`. `$OPENCONNECT_SAML_CLIENT_OS` sets it too. It does not
+  change the `--os` of `openconnect`; give that after `--` as before.
 - `--chrome-user-data-dir DIR` keeps the profile of `--browser chrome` in
   a directory. The session of the login page and "Don't ask again for …
   days" of the second factor then last from one login to the next. See
   "Keeping the login between connects" in the documentation.
+
+### Changed
+
+- On macOS the program now reports macOS to the gateway, as `mac-intel`
+  and `AnyConnect Darwin_i386`, also on Apple Silicon. Before, it reported
+  Linux in the login requests, in the User-Agent of the login and in the
+  User-Agent of `openconnect`. On Linux and Windows nothing changes: on
+  Windows the login still reports Linux and `openconnect` Windows, unless
+  you give `--client-os win`.
+
+  A gateway can treat macOS differently from Linux: it can refuse the
+  connection, ask for a host scan or give you other access. If that
+  happens after the update, report Linux again as before:
+
+  ```bash
+  openconnect-saml connect work --client-os linux-64
+  ```
+
+  To keep it that way, set `OPENCONNECT_SAML_CLIENT_OS=linux-64` in your
+  environment.
 
 ### Fixed
 
@@ -36,6 +63,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Not verified
 
+- macOS was tested with one Cisco Secure Access gateway with a Microsoft
+  Entra login, on Apple Silicon: the login, the connection profile it
+  got and the tunnel were the same as before. Other gateways and their
+  rules for macOS were not tested.
 - The Microsoft login was tested in July 2026 with one Cisco Secure Access
   gateway, a Microsoft Entra login and approval in the authenticator app,
   on macOS. The one-time code was not part of that test.
