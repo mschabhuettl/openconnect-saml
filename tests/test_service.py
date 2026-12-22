@@ -259,3 +259,67 @@ class TestSystemdMissingBinaryDegradation:
         assert rc == 2
         out = capsys.readouterr().out
         assert "systemctl" in out.lower() or "systemd" in out.lower()
+
+
+class TestLocalMode:
+    """``service install --socks/--forward``: a unit for the VPN without root."""
+
+    def _installed_unit(self, *options):
+        from openconnect_saml.cli import create_service_argparser
+
+        args = create_service_argparser().parse_args(
+            ["install", "--user", "-s", "vpn.example.com", *options]
+        )
+        with (
+            patch("openconnect_saml.service._ensure_systemd_available"),
+            patch("subprocess.run", return_value=MagicMock(returncode=0)),
+            patch("pathlib.Path.mkdir"),
+            patch("pathlib.Path.chmod"),
+            patch("pathlib.Path.write_text") as write,
+        ):
+            code = handle_service_command(args)
+        return code, write
+
+    def test_the_program_understands_the_command_of_the_unit(self):
+        import shlex
+
+        from openconnect_saml.cli import create_legacy_argparser
+
+        code, write = self._installed_unit(
+            "--socks",
+            "1080",
+            "--forward",
+            "5432:db.example.com:5432",
+            "--forward",
+            "8443:10.0.0.5:443",
+        )
+        assert code == 0
+        (line,) = [x for x in write.call_args[0][0].splitlines() if x.startswith("ExecStart=")]
+        command = shlex.split(line.removeprefix("ExecStart="))
+        start = command.index("--server")
+        args, unknown = create_legacy_argparser().parse_known_args(command[start:])
+        assert unknown == []
+        assert args.socks == "1080"
+        assert args.forwards == ["5432:db.example.com:5432", "8443:10.0.0.5:443"]
+        assert args.reconnect
+
+    def test_without_the_options_the_unit_is_as_before(self):
+        unit = generate_unit("vpn.example.com")
+        assert "--socks" not in unit and "--forward" not in unit
+
+    @pytest.mark.parametrize(
+        "options",
+        [
+            ["--socks", "auto"],
+            ["--socks", "0"],
+            ["--socks", "1080; rm -rf /"],
+            ["--forward", "auto:db.example.com:5432"],
+            ["--forward", "5432:db.example.com"],
+            ["--forward", "5432:$(id):5432"],
+        ],
+    )
+    def test_invalid_port_installs_nothing(self, options, capsys):
+        code, write = self._installed_unit(*options)
+        assert code == 2
+        write.assert_not_called()
+        assert options[0] in capsys.readouterr().out
