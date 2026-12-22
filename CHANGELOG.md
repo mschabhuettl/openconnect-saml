@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `service install` takes `--socks PORT` and `--forward PORT:HOST:PORT`.
+  The unit then runs the VPN without root, so `sudo` without a password is
+  not needed for it.
 - `--client-os` sets the platform that is reported to the gateway:
   `auto` (the default), `linux`, `linux-64`, `win`, `mac-intel`, `android`
   or `apple-ios`. `$OPENCONNECT_SAML_CLIENT_OS` sets it too. It does not
