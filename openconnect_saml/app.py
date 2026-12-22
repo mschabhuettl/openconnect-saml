@@ -901,6 +901,7 @@ async def _run(args, cfg):
         auth_script=auth_script,
         chrome_channel=getattr(args, "chrome_channel", None),
         chrome_executable=getattr(args, "chrome_executable", None),
+        chrome_user_data_dir=getattr(args, "chrome_user_data_dir", None),
         client_os=getattr(args, "client_os", None),
         strap=strap,
     )
@@ -995,6 +996,7 @@ def authenticate_to(
     auth_script=None,
     chrome_channel=None,
     chrome_executable=None,
+    chrome_user_data_dir=None,
     client_os=None,
     strap=False,
 ):
@@ -1013,6 +1015,7 @@ def authenticate_to(
         auth_script=auth_script,
         chrome_channel=chrome_channel,
         chrome_executable=chrome_executable,
+        chrome_user_data_dir=chrome_user_data_dir,
         client_os=client_os,
         strap=strap,
         group_selector=_prompt_for_vpn_group,

@@ -11,7 +11,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
+import os
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote, quote_plus, urlparse
 
 import structlog
 
@@ -66,6 +69,81 @@ _MFA_CHALLENGE_SELECTORS = [
     "text=/check your.*app/i",
 ]
 
+# Subset of _CLICK_SELECTORS that switches the MFA method to "use a
+# verification code". Only wanted when a TOTP source can actually fill
+# that code — with push MFA they pull the flow off the approval screen.
+_TOTP_SWITCH_SELECTORS = [
+    "div[data-value=PhoneAppOTP]",
+    "a[id=signInAnotherWay]",
+]
+
+# "Don't ask again for N days" MFA-remember checkboxes (verification-code
+# and push screen variants). Only effective across sessions when a
+# persistent profile (``user_data_dir``) is used.
+_MFA_REMEMBER_SELECTORS = [
+    "input[id=idChkBx_SAOTCC_TD]",
+    "input[id=idChkBx_SAOTCAS_TD]",
+    "input[name=DontShowAgain]",
+]
+
+# "Stay signed in?" (KMSI) page — nothing to fill, but it still needs a
+# submit click to proceed. Detected explicitly so submit is never
+# blind-clicked on pages we don't recognize.
+_KMSI_SELECTORS = [
+    "input[id=KmsiCheckboxField]",
+    "text=/stay signed in/i",
+]
+
+# Known error messages, for example after a wrong password. While one is
+# visible, a filled-in password or code is not submitted. Pages that show
+# their errors somewhere else are covered by the limit below.
+_ERROR_SELECTORS = [
+    "div[id=passwordError]",
+    "div[id=usernameError]",
+    "div[role=alert]",
+]
+
+# The password and the one-time code are put into a login page only once
+# per login and host, and never again after a request has carried them. A
+# page that rejects them therefore gets each of them once, however it shows
+# the error and whether or not it empties the field. A page that encrypts
+# them before sending can get them twice: with the fill, and once more if
+# the field keeps the value.
+_SECRETS = (("password", _PASSWORD_SELECTORS), ("one-time code", _TOTP_SELECTORS))
+
+
+def _carries(body: str, value: str) -> bool:
+    """True if a request body holds ``value``, as text, form data or JSON."""
+    forms = {value, quote_plus(value), quote(value, safe=""), json.dumps(value)[1:-1]}
+    return any(form in body for form in forms if form)
+
+
+def _helper_click_selectors(credentials) -> list[str]:
+    """Session helper-choice selectors, adjusted to the credential setup.
+
+    The MFA-method-switch selectors (``PhoneAppOTP`` / ``signInAnotherWay``)
+    are only useful when a TOTP source is available to fill the code they
+    lead to. With push MFA (no TOTP source) clicking them pulls the flow off
+    the "approve the sign-in on your phone" screen onto a verification-code
+    prompt nobody will fill — so they are dropped (#17).
+    """
+    totp_source = getattr(credentials, "totp_source", "none") if credentials else "none"
+    if totp_source == "none":
+        has_totp = False
+    elif totp_source == "local":
+        # Side-effect-free: reads the in-memory secret or the keyring.
+        try:
+            has_totp = bool(credentials.totp)
+        except Exception:  # nosec
+            has_totp = False
+    else:
+        # Provider-backed sources (1password, bitwarden, 2fauth, pass,
+        # keepassxc, prompt) can produce a code at fill time.
+        has_totp = True
+    selectors = [s for s in _CLICK_SELECTORS if has_totp or s not in _TOTP_SWITCH_SELECTORS]
+    return selectors + _MFA_REMEMBER_SELECTORS
+
+
 # The number to enter in Microsoft Authenticator
 _MFA_NUMBER_SELECTOR = "#idRichContext_DisplaySign"
 
@@ -97,6 +175,13 @@ class ChromeBrowser:
         ``chromium`` value, so a plain distro ``chromium`` can only be
         reached this way (#39, #24). Takes precedence over ``channel``
         when both are given.
+    user_data_dir : str or None
+        Directory for a persistent browser profile (Playwright
+        ``launch_persistent_context``). When set, the IdP session and
+        MFA-remember ("don't ask again for N days") cookies survive
+        between connects, so repeat logins can skip password/MFA
+        entirely. When ``None`` (default), the context is ephemeral and
+        nothing is written to disk — the previous behavior.
     """
 
     def __init__(
@@ -106,19 +191,34 @@ class ChromeBrowser:
         timeout: int = 60_000,
         channel: str | None = None,
         executable_path: str | None = None,
+        user_data_dir: str | None = None,
     ):
         self.headless = headless
         self.proxy = proxy
         self.timeout = timeout
         self.channel = channel
         self.executable_path = executable_path
+        self.user_data_dir = user_data_dir
         self._playwright = None
         self._browser = None
         self._context: Any = None
         self._page: Any = None
         self._mfa_number = None
+        self._reset_secrets()
         self.cookies: dict[str, str] = {}
         self.url: str | None = None
+
+    def _reset_secrets(self):
+        # (secret, host) -> the value filled in there
+        self._entered: dict[tuple[str, str], str] = {}
+        # secrets a request has carried
+        self._sent: set[str] = set()
+        # (secret, host) submitted because the field still held the value
+        self._resubmitted: set[tuple[str, str]] = set()
+        # secrets the page asked for again, logged once
+        self._asked_again: set[str] = set()
+        # secrets filled in during the current step
+        self._filled_now: set[str] = set()
 
     async def spawn(self):
         """Launch the browser."""
@@ -175,8 +275,22 @@ class ChromeBrowser:
             # if the user already has Chrome/Edge installed locally.
             launch_args["channel"] = self.channel
 
+        user_agent = (
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        )
         try:
-            self._browser = await self._playwright.chromium.launch(**launch_args)
+            if self.user_data_dir:
+                # Persistent profile: keeps the IdP session and MFA-remember
+                # cookies between connects. 0o700 — the profile stores live
+                # session cookies.
+                profile_dir = os.path.expanduser(self.user_data_dir)
+                os.makedirs(profile_dir, mode=0o700, exist_ok=True)
+                self._context = await self._playwright.chromium.launch_persistent_context(
+                    profile_dir, user_agent=user_agent, **launch_args
+                )
+            else:
+                self._browser = await self._playwright.chromium.launch(**launch_args)
         except Exception as exc:
             # ``async_playwright().start()`` already spawned the driver
             # process. If launch raises, ``__aexit__`` will never run
@@ -210,14 +324,13 @@ class ChromeBrowser:
                     "Chrome / Microsoft Edge installed."
                 ) from exc
             raise
-        self._context = await self._browser.new_context(
-            user_agent=(
-                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-                "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-            ),
-        )
-        self._page = await self._context.new_page()
+        if self._context is None:
+            self._context = await self._browser.new_context(user_agent=user_agent)
+        # launch_persistent_context opens with an initial blank page.
+        pages = self._context.pages
+        self._page = pages[0] if pages else await self._context.new_page()
         self._page.set_default_timeout(self.timeout)
+        self._context.on("request", self._note_request)
 
     async def authenticate_at(
         self,
@@ -247,6 +360,11 @@ class ChromeBrowser:
         if not self._page:
             raise RuntimeError("Browser not started. Call spawn() first.")
 
+        self._reset_secrets()
+        if self.user_data_dir and token_cookie_name:
+            # The kept profile can hold the token of an earlier login, which
+            # would be taken for the result of this one.
+            await self._context.clear_cookies(name=token_cookie_name)
         logger.info("Chrome: navigating to login URL", url=url_for_log(url))
         await self._page.goto(url, wait_until="domcontentloaded")
 
@@ -257,6 +375,7 @@ class ChromeBrowser:
 
         max_steps = 30
         clicked_selectors: set[str] = set()
+        helper_selectors = _helper_click_selectors(credentials)
         for step in range(max_steps):
             current_url = self._page.url
             logger.debug("Chrome: auth step", step=step, url=url_for_log(current_url))
@@ -293,9 +412,17 @@ class ChromeBrowser:
             # Check if URL changed (navigation happened)
             new_url = self._page.url
             if new_url == current_url:
-                # No navigation - click helper choices once, and only submit after filling data.
-                selectors = _CLICK_SELECTORS + (_SUBMIT_SELECTORS if filled_any else [])
-                await self._try_click_selectors(selectors, clicked_selectors)
+                # No navigation - click helper choices once per session, and
+                # submit when something was filled in, when a filled-in
+                # password or code was not submitted yet, or on "Stay signed
+                # in?". ``filled_any`` alone is not enough: Microsoft's login
+                # page keeps its address from the email to the password to
+                # the "Stay signed in?" screen, and shows the password field
+                # while the email screen is still displayed, so the password
+                # is filled in one step before its screen needs the click.
+                await self._try_click_selectors(helper_selectors, clicked_selectors)
+                if await self._submit_wanted(filled_any):
+                    await self._try_click_selectors(_SUBMIT_SELECTORS, set())
                 with contextlib.suppress(Exception):
                     await self._page.wait_for_url(
                         lambda u: u != current_url,  # noqa: B023
@@ -325,51 +452,63 @@ class ChromeBrowser:
     async def _auto_fill(self, credentials: Credentials) -> bool:
         """Auto-fill form fields with credentials. Returns True if a field changed."""
         filled_any = False
-        # Fill username
+        self._filled_now = set()
         if credentials.username:
-            for sel in _USERNAME_SELECTORS:
-                try:
-                    el = self._page.locator(sel).first
-                    if await el.is_visible(timeout=500):
-                        current_val = await el.input_value()
-                        if not current_val:
-                            await el.fill(credentials.username)
-                            filled_any = True
-                            logger.debug("Chrome: filled username", selector=sel)
-                            break
-                except Exception:  # nosec
-                    continue
-
-        # Fill password
-        if credentials.password:
-            for sel in _PASSWORD_SELECTORS:
-                try:
-                    el = self._page.locator(sel).first
-                    if await el.is_visible(timeout=500):
-                        current_val = await el.input_value()
-                        if not current_val:
-                            await el.fill(credentials.password)
-                            filled_any = True
-                            logger.debug("Chrome: filled password", selector=sel)
-                            break
-                except Exception:  # nosec
-                    continue
-
-        # Fill TOTP
-        if credentials.totp:
-            for sel in _TOTP_SELECTORS:
-                try:
-                    el = self._page.locator(sel).first
-                    if await el.is_visible(timeout=500):
-                        current_val = await el.input_value()
-                        if not current_val:
-                            await el.fill(credentials.totp)
-                            filled_any = True
-                            logger.debug("Chrome: filled TOTP", selector=sel)
-                            break
-                except Exception:  # nosec
-                    continue
+            filled_any |= await self._fill(
+                "username", _USERNAME_SELECTORS, lambda: credentials.username
+            )
+        filled_any |= await self._fill(
+            "password", _PASSWORD_SELECTORS, lambda: credentials.password
+        )
+        filled_any |= await self._fill("one-time code", _TOTP_SELECTORS, lambda: credentials.totp)
         return filled_any
+
+    async def _fill(self, what, selectors, value_of) -> bool:
+        """Fill the first visible, empty field of ``selectors``.
+
+        ``value_of`` is only called when there is a field for the value, so a
+        password manager is asked for the one-time code when the page wants
+        it, not on every step.
+        """
+        for sel in selectors:
+            try:
+                el = self._page.locator(sel).first
+                if not await el.is_visible(timeout=500) or await el.input_value():
+                    continue
+            except Exception:  # nosec
+                continue
+            host = self._host()
+            if what != "username" and (what in self._sent or (what, host) in self._entered):
+                return False
+            value = value_of()
+            if not value:
+                return False
+            try:
+                await el.fill(value)
+            except Exception:  # nosec
+                continue
+            if what != "username":
+                self._entered[(what, host)] = value
+                self._filled_now.add(what)
+            logger.debug(f"Chrome: filled {what}", selector=sel)
+            return True
+        return False
+
+    def _host(self) -> str:
+        return urlparse(getattr(self._page, "url", "") or "").netloc
+
+    def _note_request(self, request) -> None:
+        """Remember a filled-in password or code once a request carries it."""
+        if not self._entered or request.method != "POST":
+            return
+        try:
+            body = request.post_data or ""
+        except Exception:  # nosec - a body that is not text
+            return
+        for (what, _host), value in self._entered.items():
+            if what not in self._sent and _carries(body, value):
+                self._sent.add(what)
+                logger.debug(f"Chrome: the login page sent the {what}")
 
     async def _detect_mfa_challenge(self):
         """Log a clear hint when the page is waiting for push/number MFA (#17)."""
@@ -392,8 +531,122 @@ class ChromeBrowser:
                 continue
         return False
 
+    async def _pending_secret(self) -> str | None:
+        """The password or code that was filled in here and not submitted yet.
+
+        Microsoft's login page shows the password field while the email
+        screen is still displayed, so ``_auto_fill`` fills it one step before
+        the password screen needs its click. Only a value this program filled
+        in counts, never one typed by hand. This submits it once per host and
+        not at all after a request has carried it, also when the page shows
+        its error in an element that ``_ERROR_SELECTORS`` does not know.
+        """
+        for sel in _ERROR_SELECTORS:
+            try:
+                if await self._page.locator(sel).first.is_visible(timeout=100):
+                    return None
+            except Exception:  # nosec
+                continue
+        host = self._host()
+        for what, selectors in _SECRETS:
+            value = self._entered.get((what, host))
+            if value is None or what in self._sent or (what, host) in self._resubmitted:
+                continue
+            for sel in selectors:
+                try:
+                    el = self._page.locator(sel).first
+                    if await el.is_visible(timeout=200) and await el.input_value() == value:
+                        return what
+                except Exception:  # nosec
+                    continue
+        return None
+
+    async def _submit_wanted(self, filled_any: bool) -> bool:
+        """Whether to click the submit button of the page in this step.
+
+        Yes if something was filled in, if a filled-in password or code was
+        not submitted yet, or on "Stay signed in?". But a password or code
+        from an earlier step goes out with the page only once more, as the
+        pending one: not because another field was filled in again.
+        """
+        pending = await self._pending_secret()
+        if pending in self._filled_now:
+            pending = None
+        if await self._asks_again():  # first, so that it is logged
+            return False
+        host = self._host()
+        for what, selectors in _SECRETS:
+            value = self._entered.get((what, host))
+            if value is None or what == pending or what in self._filled_now:
+                continue
+            for sel in selectors:
+                try:
+                    el = self._page.locator(sel).first
+                    if await el.is_visible(timeout=100) and await el.input_value() == value:
+                        return False
+                except Exception:  # nosec
+                    continue
+        if not (filled_any or pending or await self._is_kmsi_page()):
+            return False
+        if pending:
+            self._resubmitted.add((pending, host))
+        return True
+
+    async def _asks_again(self) -> bool:
+        """The page wants a password or code again that was already filled in.
+
+        That happens after a wrong password or an expired code, often with
+        the field emptied. It is not filled in again, so nothing is submitted:
+        the user enters it, or the login ends.
+        """
+        host = self._host()
+        for what, selectors in _SECRETS:
+            if what not in self._sent and (what, host) not in self._entered:
+                continue
+            for sel in selectors:
+                try:
+                    el = self._page.locator(sel).first
+                    if await el.is_visible(timeout=200) and not await el.input_value():
+                        if what not in self._asked_again:
+                            self._asked_again.add(what)
+                            logger.warning(
+                                f"The login page asks for the {what} again. It is not "
+                                "sent a second time: enter it yourself, or check it "
+                                "and start the login again."
+                            )
+                        return True
+                except Exception:  # nosec
+                    continue
+        return False
+
+    async def _is_kmsi_page(self) -> bool:
+        """Detect the "Stay signed in?" (KMSI) page so it can be submitted.
+
+        A page that also shows a field for the password or the code is a login
+        form with such a checkbox, not that page. Submitting it on every step
+        would send a rejected password again and again.
+        """
+        for _what, selectors in _SECRETS:
+            for sel in selectors:
+                try:
+                    if await self._page.locator(sel).first.is_visible(timeout=100):
+                        return False
+                except Exception:  # nosec
+                    continue
+        for sel in _KMSI_SELECTORS:
+            try:
+                if await self._page.locator(sel).first.is_visible(timeout=200):
+                    return True
+            except Exception:  # nosec
+                continue
+        return False
+
     async def _try_click_selectors(self, selectors: list[str], clicked: set[str] | None = None):
-        """Try to click elements matching the given selectors."""
+        """Try to click elements matching the given selectors.
+
+        Checkboxes that are already checked are skipped instead of clicked,
+        so a helper checkbox (KMSI / MFA-remember) is never toggled back off.
+        """
         clicked = clicked if clicked is not None else set()
         for sel in selectors:
             if sel in clicked:
@@ -401,6 +654,13 @@ class ChromeBrowser:
             try:
                 el = self._page.locator(sel).first
                 if await el.is_visible(timeout=300):
+                    try:
+                        el_type = (await el.get_attribute("type") or "").lower()
+                        if el_type == "checkbox" and await el.is_checked():
+                            clicked.add(sel)
+                            continue
+                    except Exception:  # nosec
+                        pass
                     await el.click()
                     clicked.add(sel)
                     logger.debug("Chrome: clicked element", selector=sel)
@@ -420,6 +680,12 @@ class ChromeBrowser:
 
     async def close(self):
         """Close the browser and clean up."""
+        if self._context and not self._browser:
+            # launch_persistent_context has no separate Browser object —
+            # closing the context shuts Chromium down and flushes the
+            # persistent profile to disk.
+            await self._context.close()
+        self._context = None
         if self._browser:
             await self._browser.close()
             self._browser = None

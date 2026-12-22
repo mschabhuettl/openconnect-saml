@@ -60,6 +60,7 @@ They also work without a command.
 | `--window-size WxH` | Qt: size of the window |
 | `--chrome-channel CHANNEL` | Use an installed Chrome or Edge |
 | `--chrome-executable PATH` | Use this Chromium, Chrome or Edge |
+| `--chrome-user-data-dir DIR` | [Keep the browser profile](browsers.md#keeping-the-login-between-connects) in this directory |
 | `--authenticate [FORMAT]` | [Only log in](authentication.md#only-log-in) and print the session as `shell` or `json` |
 | `--auth-only` | Same as `--authenticate shell` |
 | `--auth-script PATH` | [Own login script](authentication.md#own-login-script) |

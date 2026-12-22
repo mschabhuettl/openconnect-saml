@@ -43,6 +43,25 @@ openconnect-saml connect work --browser chrome --chrome-executable /usr/bin/chro
 `-dev` or `-canary`. For a Chromium package of your distribution use
 `--chrome-executable`, which wins if both are given.
 
+### Keeping the login between connects
+
+The browser forgets everything when the login is done, so the login page
+asks for the password and the second factor every time. With
+`--chrome-user-data-dir` the browser keeps its profile in a directory, as
+a normal browser does:
+
+```bash
+openconnect-saml connect work --browser chrome --chrome-user-data-dir ~/.config/openconnect-saml/chrome-profile
+```
+
+The directory is created if it is missing, readable only by you. As long
+as the session of the login page is valid, or the page was told to
+remember the second factor ("Don't ask again for … days", which is ticked
+when the page shows it), the next login can skip these steps.
+
+The directory holds the session cookies of the login page. Anyone who can
+read it can log in as you while they are valid. Delete it to start over.
+
 ### On a server or in a container
 
 Without a display, hide the window. User name, password and one-time code
