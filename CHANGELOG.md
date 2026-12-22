@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The completions for zsh and fish offer `--client-os` and
+  `--chrome-user-data-dir`, as the one for bash already did.
+
 ## [0.29.0] – 2026-12-22
 
 ### Changed

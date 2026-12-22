@@ -2,6 +2,8 @@
 
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from openconnect_saml.completion import (
     _bash_completion,
     _fish_completion,
@@ -59,6 +61,16 @@ class TestFishCompletion:
         assert "status" in script
         assert "completion" in script
         assert "service" in script
+
+
+class TestNewConnectOptions:
+    @pytest.mark.parametrize(
+        "generate",
+        [_bash_completion, _zsh_completion, _fish_completion],
+    )
+    @pytest.mark.parametrize("option", ["chrome-user-data-dir", "client-os"])
+    def test_every_shell_offers_it(self, generate, option):
+        assert option in generate()
 
 
 class TestGetProfileNames:

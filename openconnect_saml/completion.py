@@ -175,6 +175,8 @@ _openconnect_saml() {
         '--browser[Browser backend]:backend:(qt chrome headless)'
         '--chrome-channel[System Chrome/Edge channel for --browser chrome]:channel:(chrome chrome-beta chrome-dev chrome-canary msedge msedge-beta msedge-dev msedge-canary)'
         '--chrome-executable[Path to a Chromium/Chrome/Edge binary for --browser chrome]:path:_files'
+        '--chrome-user-data-dir[Directory that keeps the profile of --browser chrome]:directory:_files -/'
+        '--client-os[Platform reported to the gateway]:platform:(auto linux linux-64 win mac-intel android apple-ios)'
         '(-u --user)'{-u,--user}'[Username]:user:'
         '--reconnect[Auto-reconnect]'
         '--max-retries[Max retries]:retries:'
@@ -267,6 +269,8 @@ complete -c openconnect-saml -n "__fish_seen_subcommand_from connect" -l headles
 complete -c openconnect-saml -n "__fish_seen_subcommand_from connect" -l browser -d "Browser" -xa "qt chrome headless"
 complete -c openconnect-saml -n "__fish_seen_subcommand_from connect" -l chrome-channel -d "System Chrome/Edge channel" -xa "chrome chrome-beta chrome-dev chrome-canary msedge msedge-beta msedge-dev msedge-canary"
 complete -c openconnect-saml -n "__fish_seen_subcommand_from connect" -l chrome-executable -d "Path to Chromium/Chrome/Edge binary" -r -F
+complete -c openconnect-saml -n "__fish_seen_subcommand_from connect" -l chrome-user-data-dir -d "Directory that keeps the Chrome profile" -r -F
+complete -c openconnect-saml -n "__fish_seen_subcommand_from connect" -l client-os -d "Platform reported to the gateway" -xa "auto linux linux-64 win mac-intel android apple-ios"
 complete -c openconnect-saml -n "__fish_seen_subcommand_from connect" -s u -l user -d "Username" -x
 complete -c openconnect-saml -n "__fish_seen_subcommand_from connect" -l reconnect -d "Auto-reconnect"
 complete -c openconnect-saml -n "__fish_seen_subcommand_from connect" -l totp-source -d "TOTP source" -xa "local 2fauth"
