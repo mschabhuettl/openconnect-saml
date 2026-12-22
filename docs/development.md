@@ -28,6 +28,12 @@ against a small fake gateway.
 CI runs them on Linux with Python 3.10 to 3.15 and on Windows with 3.12.
 Coverage must stay at 73 % or more.
 
+`tests/test_chrome_login_pages.py` runs the login of `--browser chrome` in
+a real Chromium against pages served from your machine. It needs the
+`chrome` extra and `playwright install chromium`, takes about three
+minutes and is skipped where Chromium does not start. CI runs it in the
+job for Python 3.12.
+
 `pre-commit install` runs ruff and a few file checks on every commit.
 
 ### Windows

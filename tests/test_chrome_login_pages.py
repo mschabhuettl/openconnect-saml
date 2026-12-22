@@ -1,0 +1,253 @@
+"""The login of ``--browser chrome`` against local pages, in a real Chromium.
+
+Every page is served from this machine. The tests are skipped where Chromium
+cannot be started; with ``OPENCONNECT_SAML_NEED_CHROMIUM=1`` that is a failure.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
+from urllib.parse import parse_qs
+
+import pytest
+
+from openconnect_saml.browser.chrome import ChromeBrowser
+
+PASSWORD = "pw-123"
+# Seconds after which a login that hangs fails its test. A step takes about 6.
+LIMIT = 240
+
+
+class _Stopped(Exception):
+    pass
+
+
+def _chromium_error() -> str | None:
+    async def start():
+        async with ChromeBrowser(headless=True):
+            pass
+
+    try:
+        asyncio.run(start())
+    except Exception as exc:
+        return f"{type(exc).__name__}: {exc}".splitlines()[0]
+    return None
+
+
+@pytest.fixture(scope="module", autouse=True)
+def chromium():
+    error = _chromium_error()
+    if error is None:
+        return
+    if os.environ.get("OPENCONNECT_SAML_NEED_CHROMIUM"):
+        pytest.fail(f"Chromium does not start: {error}")
+    pytest.skip(f"Chromium does not start: {error}")
+
+
+class Site:
+    """A web server on this machine. ``answer`` gets the method, the path and
+    the form of a request and returns the page, or the page and its headers."""
+
+    def __init__(self, answer, host="127.0.0.1"):
+        site = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def _answer(self, form):
+                result = answer(self.command, self.path, form)
+                body, headers = result if isinstance(result, tuple) else (result, {})
+                self.send_response(302 if "Location" in headers else 200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(body.encode())))
+                for name, value in headers.items():
+                    self.send_header(name, value)
+                self.end_headers()
+                self.wfile.write(body.encode())
+
+            def do_GET(self):
+                self._answer({})
+
+            def do_POST(self):
+                length = int(self.headers["Content-Length"])
+                form = {k: v[0] for k, v in parse_qs(self.rfile.read(length).decode()).items()}
+                site.posts.append(form)
+                self._answer(form)
+
+            def log_message(self, *args):
+                pass
+
+        self.posts: list[dict[str, str]] = []
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://{host}:{self._server.server_port}"
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self._server.shutdown()
+        self._server.server_close()
+
+    def passwords(self) -> list[str]:
+        return [form["passwd"] for form in self.posts if form.get("passwd")]
+
+
+@pytest.fixture
+def serve():
+    sites = []
+
+    def start(answer, host="127.0.0.1"):
+        sites.append(Site(answer, host))
+        return sites[-1]
+
+    yield start
+    for site in sites:
+        site.close()
+
+
+def login(site, steps=None, **options):
+    """Log in at ``site`` and return the token.
+
+    With ``steps`` the login is stopped after that many steps and None is
+    returned: a login that is never through would take 30 steps, 3 minutes.
+    """
+    credentials = SimpleNamespace(
+        username="user@example.com", password=PASSWORD, totp=None, totp_source="none"
+    )
+
+    async def run():
+        async with ChromeBrowser(headless=True, timeout=5000, **options) as browser:
+            fill, done = browser._auto_fill, 0
+
+            async def counted_fill(credentials):
+                nonlocal done
+                if done == steps:
+                    raise _Stopped
+                done += 1
+                return await fill(credentials)
+
+            browser._auto_fill = counted_fill
+            try:
+                await asyncio.wait_for(
+                    browser.authenticate_at(
+                        site.url + "/",
+                        credentials,
+                        final_url=site.url + "/final",
+                        token_cookie_name="token",
+                    ),
+                    LIMIT,
+                )
+            except _Stopped:
+                return None
+            return browser.cookies.get("token")
+
+    return asyncio.run(run())
+
+
+def rejecting_form(extra="", keep_user=True):
+    """A login form that rejects every password and shows it again."""
+
+    def answer(method, path, form):
+        user = form.get("loginfmt", "") if keep_user else ""
+        return f"""<html><body><form method=post action=/login>
+<input type=email name=loginfmt value="{user}">
+<input type=password name=passwd value="{form.get("passwd", "")}">
+{extra}<span>{"Try again" if form else ""}</span>
+<input type=submit id=idSIButton9 value="Sign in"></form></body></html>"""
+
+    return answer
+
+
+class TestRejectedPassword:
+    """A page that rejects the password gets it once, not on every step."""
+
+    @pytest.mark.parametrize(
+        "extra, keep_user",
+        [
+            pytest.param("", True, id="plain form"),
+            pytest.param(
+                "<label><input type=checkbox name=remember> Stay signed in</label>",
+                True,
+                id="form with a Stay signed in checkbox",
+            ),
+            pytest.param(
+                "<input type=checkbox id=KmsiCheckboxField> Keep me signed in",
+                True,
+                id="form with the checkbox of Microsoft",
+            ),
+            pytest.param("", False, id="form that empties the user name"),
+        ],
+    )
+    def test_password_is_sent_once(self, serve, extra, keep_user):
+        site = serve(rejecting_form(extra, keep_user))
+        assert login(site, steps=5) is None
+        assert site.passwords() == [PASSWORD]
+
+
+EMAIL_AND_PASSWORD = """<html><body><form method=post action=/login id=f>
+<div id=s1><input type=email name=loginfmt></div>
+<div id=s2 style="position:absolute;left:-5000px"><input type=password name=passwd></div>
+<input type=submit id=idSIButton9 value=Next>
+<script>var step = 1; document.getElementById('f').onsubmit = function () {
+  if (step == 1) { step = 2; document.getElementById('s1').style.display = 'none';
+    document.getElementById('s2').style.position = 'static'; return false; }
+  return true; };</script>
+</form></body></html>"""
+
+STAY_SIGNED_IN = """<html><body><form method=post action=/login><div>Stay signed in?</div>
+<input type=hidden name=kmsi value=1>%s
+<input type=checkbox id=KmsiCheckboxField name=LoginOptions>
+<input type=submit id=idSIButton9 value=Yes></form></body></html>"""
+
+OFF_SCREEN_PASSWORD = (
+    "<div style='position:absolute;left:-5000px'><input type=password name=passwd></div>"
+)
+
+
+def microsoft_like(last_page_extra=""):
+    """Email, then the password (its field is in the page from the start, off
+    the screen), then "Stay signed in?", all at one address, as Microsoft does."""
+
+    def answer(method, path, form):
+        if "kmsi" in form:
+            return "", {"Location": "/final", "Set-Cookie": "token=abc; Path=/"}
+        if "passwd" in form:
+            return STAY_SIGNED_IN % last_page_extra
+        return "done" if path == "/final" else EMAIL_AND_PASSWORD
+
+    return answer
+
+
+class TestMicrosoftLikeLogin:
+    def test_login_goes_through(self, serve):
+        site = serve(microsoft_like())
+        assert login(site) == "abc"
+        assert site.passwords() == [PASSWORD]
+        assert site.posts[-1].get("LoginOptions") == "on"  # the checkbox was ticked
+
+    @pytest.mark.xfail(strict=True, reason="stops with a warning, see the changelog of 0.29.0")
+    def test_stay_signed_in_page_with_an_empty_password_field(self, serve):
+        site = serve(microsoft_like(OFF_SCREEN_PASSWORD))
+        assert login(site, steps=8) == "abc"
+
+
+class TestKeptProfile:
+    def test_token_of_another_gateway_is_not_taken_for_the_new_one(self, serve, tmp_path):
+        """The profile holds the token of an earlier login at another address.
+        The new gateway sets a placeholder first and the token after the login."""
+
+        def earlier(method, path, form):
+            if path == "/final":
+                return "done"
+            return "", {"Location": "/final", "Set-Cookie": "token=old; Path=/; Max-Age=3600"}
+
+        def gateway(method, path, form):
+            if form:
+                return "", {"Location": "/wait", "Set-Cookie": "token=new; Path=/"}
+            if path == "/":
+                return rejecting_form()(method, path, form), {"Set-Cookie": "token=; Path=/"}
+            return "one moment"
+
+        profile = str(tmp_path / "profile")
+        assert login(serve(earlier, host="localhost"), user_data_dir=profile) == "old"
+        assert login(serve(gateway), user_data_dir=profile) == "new"
