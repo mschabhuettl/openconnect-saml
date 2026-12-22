@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `service install` takes `--socks PORT` and `--forward PORT:HOST:PORT`.
+  The unit then runs the VPN without root, so `sudo` without a password is
+  not needed for it.
+
 ## [0.28.0] – 2026-12-17
 
 ### Fixed

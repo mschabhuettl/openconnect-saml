@@ -925,6 +925,17 @@ def create_service_argparser():
     install_p.add_argument("-u", dest="user", default=None, help="VPN username")
     install_p.add_argument("--browser", choices=["headless", "chrome", "qt"], default="headless")
     install_p.add_argument("--max-retries", type=int, default=None)
+    install_p.add_argument(
+        "--socks", metavar="PORT", default=None, help="VPN without root: SOCKS5 proxy on this port"
+    )
+    install_p.add_argument(
+        "--forward",
+        dest="forwards",
+        metavar="PORT:HOST:PORT",
+        action="append",
+        default=None,
+        help="VPN without root: forward a port to HOST:PORT in the VPN. Repeatable.",
+    )
     _add_user_flag(install_p)
 
     uninstall_p = subparsers.add_parser("uninstall", help="Remove systemd unit")

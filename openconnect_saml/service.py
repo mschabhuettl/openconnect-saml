@@ -15,6 +15,8 @@ from pathlib import Path
 
 import structlog
 
+from openconnect_saml.local_mode import LocalModeError, parse_forward, parse_port
+
 logger = structlog.get_logger()
 
 UNIT_DIR = Path("/etc/systemd/system")
@@ -66,6 +68,12 @@ def _find_executable() -> str:
     return f"{sys.executable} -m openconnect_saml.cli"
 
 
+def _fixed_port(port: int, option: str) -> int:
+    if not port:
+        raise LocalModeError(f"{option}: a unit needs a fixed port, not auto", 2)
+    return port
+
+
 def generate_unit(
     server: str,
     user: str | None = None,
@@ -73,6 +81,8 @@ def generate_unit(
     browser: str = "headless",
     max_retries: int | None = None,
     user_mode: bool = False,
+    socks: str | None = None,
+    forwards: list[str] | None = None,
 ) -> str:
     """Generate a systemd unit file for the given server.
 
@@ -88,7 +98,17 @@ def generate_unit(
         Browser backend to use (headless, chrome, qt).
     max_retries : int or None
         Max reconnection retries (None = unlimited).
+    socks, forwards
+        Ports of the local mode, as for ``connect``. Raises ``LocalModeError``
+        if one is invalid or ``auto``.
     """
+    local_args = []
+    if socks:
+        local_args += ["--socks", str(_fixed_port(parse_port(socks, "--socks"), "--socks"))]
+    for forward in forwards or []:
+        _fixed_port(parse_forward(forward)[0], "--forward")
+        local_args += ["--forward", forward]
+
     executable = _find_executable()
 
     cmd_parts = [executable, "--server", shlex.quote(server)]
@@ -105,6 +125,8 @@ def generate_unit(
 
     if max_retries is not None:
         cmd_parts.extend(["--max-retries", str(max_retries)])
+
+    cmd_parts.extend(local_args)
 
     if extra_args:
         cmd_parts.append(extra_args)
@@ -138,6 +160,8 @@ def install(
     browser: str = "headless",
     max_retries: int | None = None,
     user_mode: bool = False,
+    socks: str | None = None,
+    forwards: list[str] | None = None,
 ) -> int:
     """Install a systemd unit for the given server.
 
@@ -160,6 +184,8 @@ def install(
         browser=browser,
         max_retries=max_retries,
         user_mode=user_mode,
+        socks=socks,
+        forwards=forwards,
     )
 
     _ensure_systemd_available()
@@ -315,6 +341,8 @@ def handle_service_command(args) -> int:
                 browser=getattr(args, "browser", "headless"),
                 max_retries=getattr(args, "max_retries", None),
                 user_mode=user_mode,
+                socks=getattr(args, "socks", None),
+                forwards=getattr(args, "forwards", None),
             )
         elif action == "uninstall":
             if not args.server:
@@ -342,6 +370,6 @@ def handle_service_command(args) -> int:
         else:
             print(f"Unknown service action: {action}")
             return 1
-    except ServiceNotAvailableError as exc:
+    except (ServiceNotAvailableError, LocalModeError) as exc:
         print(f"Error: {exc}")
         return 2
