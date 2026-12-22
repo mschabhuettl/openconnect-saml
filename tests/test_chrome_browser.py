@@ -544,6 +544,18 @@ class TestPendingSecret:
         browser = _browser_with({"input[id=KmsiCheckboxField]": _FakeEl(visible=True)})
         assert asyncio.run(browser._is_kmsi_page()) is True
 
+    @pytest.mark.parametrize("field", ["input[type=password]", "input[name=otc]"])
+    def test_login_form_with_stay_signed_in_is_not_the_kmsi_page(self, field):
+        """Otherwise it is submitted on every step, with a rejected password in it."""
+        browser = _browser_with(
+            {
+                "text=/stay signed in/i": _FakeEl(visible=True),
+                "input[id=KmsiCheckboxField]": _FakeEl(visible=True),
+                field: _FakeEl(visible=True, value="s3cret!"),
+            }
+        )
+        assert asyncio.run(browser._is_kmsi_page()) is False
+
 
 class TestOncePerLogin:
     """A page that rejects the password or code does not get it again."""

@@ -585,7 +585,19 @@ class ChromeBrowser:
         return False
 
     async def _is_kmsi_page(self) -> bool:
-        """Detect the "Stay signed in?" (KMSI) page so it can be submitted."""
+        """Detect the "Stay signed in?" (KMSI) page so it can be submitted.
+
+        A page that also shows a field for the password or the code is a login
+        form with such a checkbox, not that page. Submitting it on every step
+        would send a rejected password again and again.
+        """
+        for _what, selectors in _SECRETS:
+            for sel in selectors:
+                try:
+                    if await self._page.locator(sel).first.is_visible(timeout=100):
+                        return False
+                except Exception:  # nosec
+                    continue
         for sel in _KMSI_SELECTORS:
             try:
                 if await self._page.locator(sel).first.is_visible(timeout=200):
