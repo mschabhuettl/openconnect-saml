@@ -70,6 +70,7 @@ They also work without a command.
 | `--ssl-legacy` | [Allow old TLS settings](networking.md#old-gateways-ssl-legacy) |
 | `--strap` | [Session key binding](authentication.md#session-key-binding-strap), experimental |
 | `--ac-version VERSION` | AnyConnect version to report, default 4.7.00136 |
+| `--client-os PLATFORM` | Platform to report to the gateway: `auto` (default, from the system), `linux`, `linux-64`, `win`, `mac-intel`, `android` or `apple-ios`. Also `$OPENCONNECT_SAML_CLIENT_OS`. |
 
 ### One-time codes
 
