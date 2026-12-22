@@ -75,7 +75,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rules for macOS were not tested.
 - The Microsoft login was tested in July 2026 with one Cisco Secure Access
   gateway, a Microsoft Entra login and approval in the authenticator app,
-  on macOS. The one-time code was not part of that test.
+  on macOS. The one-time code was not part of that test. It ran the first
+  version of the fix. What was added since, the limit for the password and
+  the code and the check for a login form with "Stay signed in", ran only
+  against local test pages.
+- If the "Stay signed in?" page of a login holds an empty password field,
+  also one that is not on the screen, `--browser chrome` takes it for a
+  new question for the password and stops there with a warning. Click
+  "Yes" yourself then. A local test page without such a field goes
+  through. A real Microsoft login was not tested with this version.
+- That `--chrome-user-data-dir` removes the token of an earlier login
+  before a new one was tested only with a stand-in for the browser.
 - The limit for the password and the code was tested in Chromium with
   local test pages that reject them, not with a real Microsoft login. It
   recognises a sent password or code in the request of the page. If a page
