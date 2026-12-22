@@ -55,6 +55,7 @@ _openconnect_saml() {
     local completion_shells="bash zsh fish install"
     local connect_flags="--server --proxy --headless --browser --authgroup --usergroup
         --authenticate --browser-display-mode --chrome-channel --chrome-executable
+        --chrome-user-data-dir
         --on-connect --on-disconnect
         --ac-version --client-os --log-level --user --reset-credentials --totp-source
         --2fauth-url --2fauth-token --2fauth-account-id --reconnect
