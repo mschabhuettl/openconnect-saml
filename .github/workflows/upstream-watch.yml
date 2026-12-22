@@ -21,6 +21,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.x"
+          check-latest: true  # not the newest one the runner happens to have
       - name: Install system deps
         run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1
       - name: Install with the newest versions of everything
