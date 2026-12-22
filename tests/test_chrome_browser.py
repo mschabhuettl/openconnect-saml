@@ -659,6 +659,82 @@ class TestOncePerLogin:
         assert browser._sent == set()
 
 
+class TestSubmitWanted:
+    """When the submit button of the page is clicked."""
+
+    USER = "input[type=email]"
+    PASSWORD = "input[type=password]"
+
+    def _step(self, browser, creds):
+        async def step():
+            return await browser._submit_wanted(await browser._auto_fill(creds))
+
+        return asyncio.run(step())
+
+    def test_microsoft_login_where_the_password_is_filled_in_one_screen_early(self):
+        user, password = _FakeEl(visible=True), _FakeEl(visible=True)
+        browser = _browser_with({self.USER: user, self.PASSWORD: password})
+        creds = _Creds()
+        assert self._step(browser, creds) is True  # the screen for the email
+        assert self._step(browser, creds) is True  # the screen for the password
+        assert self._step(browser, creds) is False  # still there: not again
+
+    def test_password_is_not_submitted_again_because_the_user_name_was_emptied(self):
+        user, password = _FakeEl(visible=True), _FakeEl(visible=True)
+        browser = _browser_with({self.USER: user, self.PASSWORD: password})
+        creds = _Creds()
+        assert self._step(browser, creds) is True
+        browser._note_request(_Request("login=alice%40example.com&passwd=s3cret%21"))
+        for _ in range(3):
+            user.value = ""  # the page rejects the login and keeps the password
+            assert self._step(browser, creds) is False
+        assert user.fills == 4 and password.fills == 1
+
+    def test_same_without_a_request_the_program_could_read(self):
+        user, password = _FakeEl(visible=True), _FakeEl(visible=True)
+        browser = _browser_with({self.USER: user, self.PASSWORD: password})
+        creds = _Creds()
+        submits = 0
+        for _ in range(6):
+            submits += self._step(browser, creds)
+            user.value = ""
+        assert submits == 2  # with the fill, and once more as the pending one
+
+    def test_stay_signed_in_page_is_submitted(self):
+        browser = _browser_with({"input[id=KmsiCheckboxField]": _FakeEl(visible=True)})
+        assert self._step(browser, _Creds()) is True
+
+    def test_page_with_nothing_to_do_is_left_alone(self):
+        browser = _browser_with({})
+        assert self._step(browser, _Creds()) is False
+
+
+class TestKeptProfile:
+    def _login(self, **options):
+        from openconnect_saml.browser.chrome import ChromeBrowser
+
+        browser = ChromeBrowser(**options)
+        page = TestChromeBrowserIntegration()._make_mock_page()
+        page.url = "https://vpn.example.com/final"
+        browser._page = page
+        browser._context = TestChromeBrowserIntegration()._make_mock_context()
+        asyncio.run(
+            browser.authenticate_at(
+                url="https://login.example.com/saml",
+                final_url="https://vpn.example.com/final",
+                token_cookie_name="acSamlv2Token",
+            )
+        )
+        return browser._context.clear_cookies
+
+    def test_token_of_an_earlier_login_is_removed_first(self, tmp_path):
+        clear = self._login(user_data_dir=str(tmp_path))
+        clear.assert_called_once_with(name="acSamlv2Token")
+
+    def test_without_a_kept_profile_no_cookie_is_touched(self):
+        self._login().assert_not_called()
+
+
 class TestCheckboxClick:
     """_try_click_selectors never toggles an already-checked checkbox off."""
 

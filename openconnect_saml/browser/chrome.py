@@ -217,6 +217,8 @@ class ChromeBrowser:
         self._resubmitted: set[tuple[str, str]] = set()
         # secrets the page asked for again, logged once
         self._asked_again: set[str] = set()
+        # secrets filled in during the current step
+        self._filled_now: set[str] = set()
 
     async def spawn(self):
         """Launch the browser."""
@@ -359,6 +361,10 @@ class ChromeBrowser:
             raise RuntimeError("Browser not started. Call spawn() first.")
 
         self._reset_secrets()
+        if self.user_data_dir and token_cookie_name:
+            # The kept profile can hold the token of an earlier login, which
+            # would be taken for the result of this one.
+            await self._context.clear_cookies(name=token_cookie_name)
         logger.info("Chrome: navigating to login URL", url=url_for_log(url))
         await self._page.goto(url, wait_until="domcontentloaded")
 
@@ -415,11 +421,7 @@ class ChromeBrowser:
                 # while the email screen is still displayed, so the password
                 # is filled in one step before its screen needs the click.
                 await self._try_click_selectors(helper_selectors, clicked_selectors)
-                pending = None if filled_any else await self._pending_secret()
-                asked_again = await self._asks_again()  # first, so that it is logged
-                if not asked_again and (filled_any or pending or await self._is_kmsi_page()):
-                    if pending:
-                        self._resubmitted.add((pending, self._host()))
+                if await self._submit_wanted(filled_any):
                     await self._try_click_selectors(_SUBMIT_SELECTORS, set())
                 with contextlib.suppress(Exception):
                     await self._page.wait_for_url(
@@ -450,6 +452,7 @@ class ChromeBrowser:
     async def _auto_fill(self, credentials: Credentials) -> bool:
         """Auto-fill form fields with credentials. Returns True if a field changed."""
         filled_any = False
+        self._filled_now = set()
         if credentials.username:
             filled_any |= await self._fill(
                 "username", _USERNAME_SELECTORS, lambda: credentials.username
@@ -486,6 +489,7 @@ class ChromeBrowser:
                 continue
             if what != "username":
                 self._entered[(what, host)] = value
+                self._filled_now.add(what)
             logger.debug(f"Chrome: filled {what}", selector=sel)
             return True
         return False
@@ -556,6 +560,37 @@ class ChromeBrowser:
                 except Exception:  # nosec
                     continue
         return None
+
+    async def _submit_wanted(self, filled_any: bool) -> bool:
+        """Whether to click the submit button of the page in this step.
+
+        Yes if something was filled in, if a filled-in password or code was
+        not submitted yet, or on "Stay signed in?". But a password or code
+        from an earlier step goes out with the page only once more, as the
+        pending one: not because another field was filled in again.
+        """
+        pending = await self._pending_secret()
+        if pending in self._filled_now:
+            pending = None
+        if await self._asks_again():  # first, so that it is logged
+            return False
+        host = self._host()
+        for what, selectors in _SECRETS:
+            value = self._entered.get((what, host))
+            if value is None or what == pending or what in self._filled_now:
+                continue
+            for sel in selectors:
+                try:
+                    el = self._page.locator(sel).first
+                    if await el.is_visible(timeout=100) and await el.input_value() == value:
+                        return False
+                except Exception:  # nosec
+                    continue
+        if not (filled_any or pending or await self._is_kmsi_page()):
+            return False
+        if pending:
+            self._resubmitted.add((pending, host))
+        return True
 
     async def _asks_again(self) -> bool:
         """The page wants a password or code again that was already filled in.

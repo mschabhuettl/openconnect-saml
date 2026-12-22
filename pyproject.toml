@@ -47,7 +47,8 @@ gui = [
     "pyqt6-webengine>=6.7",
 ]
 chrome = [
-    "playwright",
+    # 1.43 can delete one cookie by name.
+    "playwright>=1.43",
 ]
 # Empty, so that existing install commands still work.
 fido2 = []
