@@ -20,14 +20,16 @@ jobs:
 
       - name: Determine version
         id: version
+        env:
+          GIVEN: ${{ github.event.inputs.version || github.event.client_payload.version }}
         run: |
-          if [ -n "${{ github.event.inputs.version }}" ]; then
-            VERSION="${{ github.event.inputs.version }}"
-          else
+          # From the release that asked for it, or typed in by hand.
+          VERSION="${GIVEN#v}"
+          if [ -z "$VERSION" ]; then
             VERSION=$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')
           fi
-          if [ -z "$VERSION" ]; then
-            echo "::error::Could not determine version"
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::Not a version: $VERSION"
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"

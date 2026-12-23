@@ -102,3 +102,6 @@ jobs:
         uses: peter-evans/repository-dispatch@v4
         with:
           event-type: aur-publish
+          # The tag of this release: the other workflow runs on main, where
+          # a release from a branch is not the latest tag.
+          client-payload: '{"version": "${{ github.ref_name }}"}'
