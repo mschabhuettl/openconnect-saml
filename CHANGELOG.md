@@ -7,6 +7,105 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.0] – 2026-12-23
+
+A safety fix, and the last of three. 0.29.2 and 0.29.3 limited how often a
+rejected password or one-time code is sent again, but each limit hung on
+something the login page controls, and a page could get past it. Now
+there is one count for the whole login attempt, kept by the program
+outside the page. **This changes what happens after a failed login: read
+"Changed".**
+
+### Security
+
+- `--browser qt`: a page that rejects the password or the code without
+  loading a new page, and draws its button again or hides the field for a
+  moment, still got it every 5 seconds without limit. The sentence in the
+  notes of 0.29.3 that such a page gets it "up to three times" was wrong
+  for these pages.
+- `--headless`: a login page that answered the password with a redirect
+  that repeats the request (HTTP 307 or 308) got it with every step of
+  the redirect, up to 31 times. A page that put the password back into a
+  field of its next form got it again, up to 20 times.
+- `--browser chrome`: a page that put the password back into a hidden
+  field and looked like "Stay signed in?" got it again every few seconds.
+- A login that ended with another error after the password went out, for
+  example a server error or a timeout of the login page, was not counted
+  as a failed login. `--reconnect` and units from `service install` then
+  logged in again, and sent the password again each time.
+- `--headless` with an auth script: when the script failed, the password
+  went to the login page as well.
+
+All versions up to 0.29.3 are affected.
+
+### Changed
+
+- The password and the one-time code leave the program once in a login
+  attempt, whatever the page, the form, the host or the way of logging
+  in. Before, the limit was per host.
+- **Once one of them went out, every end of that login but success is a
+  failed login with exit code 27**: a refused password, but also a server
+  error, a timeout, an answer nobody understands or a closed browser
+  window. `--reconnect` ends there, and a unit stays stopped until you
+  start it. The price: an outage in the seconds after the password went
+  out leaves a unit stopped. `openconnect-saml doctor` shows such a
+  unit; check the password, then `service start`. Before the password
+  went out everything is as it was: an unreachable gateway is tried
+  again.
+- `--browser qt` works differently inside. The script in the page no
+  longer knows the password or the code. The window writes each of them
+  once, into one empty field that can be seen, and allows one click on
+  that page for it. On a page that shows such a field again, or that
+  holds the password or the code in any field, nothing is filled in or
+  clicked: you go on by hand, and a line in the output says so. A hidden
+  window ends the login there. On the pages after that ("Stay signed
+  in?", the choice of a method) it clicks as before, 10 times at most.
+  A field is filled about a second later than before.
+- `--browser qt`, rules of your own: `fill` takes `username`, `password`
+  and `totp`. Another value is ignored with a warning.
+- `--headless` counts at the request, not at the form: the second request
+  that would carry the password or the code is not sent, and the login
+  ends with exit code 27. That holds for redirects too.
+- `--headless` with an auth script: after the script got the password, no
+  other way of logging in gets it.
+- `--browser chrome` clicks nothing on a page that holds a password or
+  code that already went out.
+- Closing the browser window gives exit code 2 only before the password
+  went out, 27 after.
+- `openconnect-saml doctor` reports a unit that is stopped because its
+  login was not completed.
+
+Units need no reinstall for this, unless they are from before 0.29.2.
+
+### Not verified
+
+- Tested against login pages on the test machine: in a real Qt window,
+  a real Chromium and the headless login, among them a page that tries
+  in random order what a page can do to be sent the password again. Not
+  against a real identity provider or gateway.
+- **The real Microsoft login in `--browser qt` is unproven with this
+  version.** Pages built like it go through in the tests. If yours stops
+  at a step, finish it by hand and please report it.
+- A login that needs the password on two pages stops at the second one.
+  In `--browser qt` and `--browser chrome` you see the page with the
+  empty field and a line in the output: type the password and go on.
+  `--headless` ends with exit code 27. There is no option to allow it.
+  Please report such a login.
+- A login that asks for the password, a choice and the code without
+  loading a new page in between goes on by itself in `--browser qt` only
+  if the page takes the password out of its field after each step. If it
+  keeps it there, nothing more is clicked: click yourself.
+- What the program cannot prevent: a page whose own script sends what it
+  was given more than once, a page that sends it on in another form, and
+  a browser that repeats a request by itself after a redirect (Qt and
+  Chrome).
+- A hidden Qt window can still wait without end on a page that rejects
+  the login with a message only.
+- `--browser qt` allows one click for a password or code it wrote. On a
+  page where the first thing its rules click is not the button that
+  sends the form, for example a checkbox, the form stays filled in and
+  is not sent: click the button yourself.
+
 ## [0.29.3] – 2026-12-23
 
 A safety fix for `--browser qt`, the browser that is used when no other
@@ -74,7 +173,9 @@ is chosen. It completes 0.29.2, which only covered `--headless`.
   Please report such a login page.
 - A page that rejects the password without loading a new page, and
   without the mark of Microsoft's page, can still get it up to three
-  times in `--browser qt`, 15 seconds apart.
+  times in `--browser qt`, 15 seconds apart. (Corrected with 0.30.0:
+  for a page that draws its button again it was every 5 seconds without
+  limit, see there.)
 
 ## [0.29.2] – 2026-12-23
 
@@ -89,7 +190,9 @@ your units.
   times within one login, and the scripted Microsoft login could send a
   rejected one-time code up to 8 times. With `--reconnect`, a login that
   was refused after a lost connection was repeated without end, at most
-  5 minutes apart. A unit from `service install` was started again 30 seconds after
+  5 minutes apart. (Corrected with 0.30.0: a redirect or a page that put
+  the password back into its form still got it more often, see there.)
+  A unit from `service install` was started again 30 seconds after
   every failed login. Each of these sends the password once more, which
   can lock the account. This affects all versions up to 0.29.1; the
   browsers (`--browser qt`, `--browser chrome`) were not part of it,

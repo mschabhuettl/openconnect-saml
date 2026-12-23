@@ -20,11 +20,12 @@ adapt that to a login page.
 - `--window-size 1024x768` sets the size of the window.
 - `--browser-display-mode hidden` does not show it.
 
-The password and the one-time code are filled in once per login and host,
-and only into a field that can be seen. If the page asks for one of them
-again, it has rejected it: nothing is filled in or clicked there any more.
-Enter it yourself, or close the window and check the saved password. A
-hidden window ends the login instead.
+The password and the one-time code are each written once in a login, into
+an empty field that can be seen, and the page gets one click for it. If a
+page asks for one of them again, or holds it in a field, it has rejected
+it: nothing is filled in or clicked there any more. Go on yourself, or
+close the window and check the saved password. A hidden window ends the
+login instead.
 
 ## Chromium
 
@@ -89,8 +90,9 @@ If the login stops somewhere, see
 openconnect-saml --server vpn.example.com --user user@example.com --headless
 ```
 
-The password and the one-time code are sent once per login. If the page
-shows the same form again, it has rejected them, and the login ends there.
+The password and the one-time code are each sent in one request of a
+login. If a page asks for one of them again, or would be sent it again by
+a redirect, the login ends there.
 
 If the login page needs something it cannot do, the program prints an
 address to open in a browser on the same machine and waits for the result

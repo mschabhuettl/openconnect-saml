@@ -40,9 +40,11 @@ cannot be reached. For this to work unattended, the login must not need
 your input.
 
 If the new login is refused, for example because the password has changed,
-it is not tried again: the program ends with exit code 27. With
+it is not tried again: the program ends with exit code 27. The same
+holds for every other end of a login after the password went out, such as
+a server error of the login page: another try would send it again. With
 `--browser qt` the window stays open for you instead, and closing it ends
-the program with exit code 2.
+the program, with exit code 27 once the password went out.
 
 ## systemd
 
@@ -68,6 +70,7 @@ openconnect-saml service uninstall --server vpn.example.com
   `openconnect-saml connect --server vpn.example.com -u alice@example.com --headless --authenticate >/dev/null`
 - After a failed login the unit stays stopped (exit code 27) until you
   start it again, so that a wrong password is not sent again and again.
+  `openconnect-saml doctor` shows such a unit.
   If the gateway cannot be reached or the connection drops, it starts
   again after 30 seconds as before. Units installed with a version before
   0.29.2 do not have this: run the same `service install` command again,
