@@ -94,13 +94,28 @@ The password and the one-time code are each sent in one request of a
 login. If a page asks for one of them again, or would be sent it again by
 a redirect, the login ends there.
 
-If the login page needs something it cannot do, the program prints an
-address to open in a browser on the same machine and waits for the result
-at a local address. This only works if the gateway sends the browser back to
-that local address. If the program stops with a timeout, use one of the
-browsers above. Without a terminal, as in a systemd unit or a cron job,
-there is nobody to open the address: the program does not wait and ends
-with exit code 27.
+If the login page needs something it cannot do, for example a passkey,
+you can log in in your own browser and hand the result over by hand. The
+program prints three steps and waits 5 minutes:
+
+1. Open the address of the login page in a browser on the same machine
+   and log in.
+2. No gateway sends the result to the program by itself. Look up the
+   cookie that the program names, which the browser holds for the gateway
+   after the login: developer tools, storage or application, cookies.
+3. Open the local address that the program prints, with the value of the
+   cookie in place of `VALUE`.
+
+The local address listens on this machine only, has a part that only the
+terminal shows, and takes one value. The value is a login secret for as
+long as the session lasts, and it stays in the history of your browser:
+remove it there. A value with a `#`, a blank, a quotation mark, `<` or
+`>` in it cannot be handed over, because a browser cuts the address off
+there or changes these signs. This way is not verified with a real
+gateway; if the value is not accepted, use one of the browsers above.
+
+Without a terminal, as in a systemd unit or a cron job, there is nobody
+to do this: the program does not wait and ends with exit code 27.
 
 `--allowed-hosts` limits
 [which hosts the login may visit](networking.md#limit-the-hosts-of-a-login).
