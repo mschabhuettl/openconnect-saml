@@ -204,6 +204,94 @@ class TestUrlMatching:
         )
 
 
+class TestHandingOverTheCookie:
+    """The login in the user's own browser: the value of the cookie comes to
+    a local address that only the terminal showed."""
+
+    @pytest.fixture
+    def waiting(self, mock_credentials, monkeypatch, capsys):
+        """Starts the wait; gives the address without the part that is secret,
+        that part, a function that returns what the wait ended with, the
+        address it listens on and what the terminal showed."""
+        import openconnect_saml.headless as headless
+
+        bound = []
+
+        class Server(headless.HTTPServer):
+            def __init__(self, address, handler):
+                bound.append(address[0])
+                super().__init__(address, handler)
+
+        monkeypatch.setattr(headless, "HTTPServer", Server)
+        monkeypatch.setattr(headless.secrets, "token_urlsafe", lambda n: "only-in-the-terminal")
+        auth = HeadlessAuthenticator(
+            credentials=mock_credentials, timeout=5, callback_port=0, callback_timeout=10
+        )
+        result = []
+
+        def wait():
+            try:
+                result.append(
+                    auth._callback_authenticate(
+                        "https://idp.example.com/login", "https://vpn.example.com/+end", "sso"
+                    )
+                )
+            except HeadlessAuthError as exc:
+                result.append(exc)
+
+        thread = threading.Thread(target=wait)
+        thread.start()
+        shown = ""
+        while "Waiting for" not in shown:
+            time.sleep(0.05)
+            shown += capsys.readouterr().err
+
+        def end():
+            thread.join(timeout=15)
+            return result[0]
+
+        address = f"http://127.0.0.1:{auth.callback_port}"
+        yield address, "/only-in-the-terminal/callback", end, bound, shown
+        auth.callback_timeout = 0
+        thread.join(timeout=15)
+
+    def test_value_at_the_address_of_the_terminal_is_taken(self, waiting):
+        import requests
+
+        address, secret, end, bound, _ = waiting
+        assert requests.get(f"{address}{secret}?sso=ab+c/d%3D", timeout=5).status_code == 200
+        assert end() == "ab+c/d="  # as typed: the plus sign is no blank
+        assert bound == ["127.0.0.1"]
+
+    def test_after_one_value_nothing_listens_any_more(self, waiting):
+        import requests
+
+        address, secret, end, _, _ = waiting
+        requests.get(f"{address}{secret}?sso=first", timeout=5)
+        assert end() == "first"
+        with pytest.raises(requests.ConnectionError):
+            requests.get(f"{address}{secret}?sso=second", timeout=5)
+
+    @pytest.mark.parametrize("method", ["get", "post"])
+    def test_page_that_does_not_know_the_address_plants_nothing(self, waiting, method):
+        """Any page in the browser can send requests to a local port."""
+        import requests
+
+        address, secret, end, _, _ = waiting
+        for path in ("/callback", "/wrong/callback", "/"):
+            sent = getattr(requests, method)(
+                f"{address}{path}?sso=planted", data={"sso": "planted"}, timeout=5
+            )
+            assert sent.status_code == 404
+        requests.get(f"{address}{secret}?sso=mine", timeout=5)
+        assert end() == "mine"
+
+    def test_instructions_name_the_cookie_and_the_address(self, waiting):
+        address, secret, _, _, shown = waiting
+        assert "cookie named sso" in shown and "vpn.example.com" in shown
+        assert f"{address}{secret}?sso=VALUE" in shown
+
+
 class TestCallbackServer:
     """Test the local callback HTTP server approach."""
 
