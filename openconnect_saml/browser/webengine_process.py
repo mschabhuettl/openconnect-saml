@@ -205,6 +205,7 @@ class WebBrowser(QWebEngineView):
         # The hosts that were let have the password or the code in this login
         self._released = set()
         self._refused = set()
+        self._asking = False
         page = QWebEnginePage(profile, self)
         self.setPage(page)
         cookie_store = self.page().profile().cookieStore()
@@ -453,6 +454,11 @@ autoFill();
         self.load(QUrl(url))
 
     def _check_wants(self):
+        # One question at a time: a second answer to the same request of a
+        # page would be taken for the page asking again.
+        if self._asking:
+            return
+        self._asking = True
         self.page().runJavaScript(
             "JSON.stringify([location.host, Object.keys(window.autoFillState?.wants ?? {})])",
             QWebEngineScript.ScriptWorldId.ApplicationWorld.value,
@@ -468,6 +474,7 @@ autoFill();
         """
         host, kinds = json.loads(wants or '["", []]')
         if not kinds:
+            self._asking = False
             return
         asked = {(kind, host) for kind in kinds}
         if asked & self._released:
@@ -488,6 +495,7 @@ autoFill();
             f"{{ let state = window.autoFillState; if (state && location.host === {json.dumps(host)}) "
             f"{{ state.wants = {{}}; {answer} }} }}",
             QWebEngineScript.ScriptWorldId.ApplicationWorld.value,
+            lambda _result: setattr(self, "_asking", False),
         )
 
     def _check_code(self):

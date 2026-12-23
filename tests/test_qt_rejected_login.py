@@ -27,6 +27,13 @@ LOGINS = {
         f"<input type=password name=passwd>{BUTTON}",
         "<p>Welcome</p>",
     ],
+    # The window asks several times before the page gets to answer once.
+    "page that is busy": [
+        f"<input type=email name=loginfmt><input type=password name=passwd>{BUTTON}<script>"
+        "document.querySelector('input').addEventListener('input', () => {"
+        " var t = performance.now(); while (performance.now() - t < 900); });</script>",
+        "<p>Welcome</p>",
+    ],
 }
 
 PROGRAM = """
@@ -124,9 +131,11 @@ def test_password_and_code_go_to_a_host_once():
         "rejected password": [["pw-123"]],
         "rejected one-time code": [["123456"]],
         "user name, then password": [[], ["pw-123"]],
+        "page that is busy": [["pw-123"]],
     }
     assert refused == {
         "rejected password": ["password"],
         "rejected one-time code": ["totp"],
         "user name, then password": [],
+        "page that is busy": [],
     }
