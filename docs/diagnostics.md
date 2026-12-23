@@ -45,6 +45,43 @@ there are only warnings.
 **No network after a crash**
 : Run `sudo openconnect-saml killswitch disable`.
 
+## Login with `--browser chrome`
+
+`--log-level DEBUG` shows each step of the login and what was filled in or
+clicked, without the values.
+
+**"The login page asks for the password again. It is not sent a second time"**
+: The same message exists for the one-time code. The page showed the field
+  again after it was filled in once, which mostly means that the saved
+  password is wrong or the code has expired. It is sent only once per
+  login, so that a wrong password cannot lock your account. Enter it in
+  the browser window, or start the login again. `--reset-credentials`
+  deletes a saved password that is wrong.
+
+**The login stops at "Stay signed in?" with that message**
+: Click "Yes" in the window. This can happen if the page holds an empty
+  password field. It has not been seen with a real Microsoft login so far:
+  please [report it](#report-a-problem) if you see it.
+
+**The login stops and there is no window**
+: With `--browser-display-mode hidden` there is nothing to click or to
+  type into. Run the login once without it to see where it stops. A login
+  that needs more than user name, password and one-time code does not work
+  hidden.
+
+**"Chromium isn't available to Playwright"**
+: Run `playwright install chromium`, or use a browser that is installed:
+  `--chrome-channel chrome`, or `--chrome-executable /usr/bin/chromium`.
+  With pipx or uv see [Installation](installation.md#pipx-or-uv).
+
+**The second factor is asked for on every connect**
+: Keep the browser profile with
+  [`--chrome-user-data-dir`](browsers.md#keeping-the-login-between-connects).
+
+**On macOS the gateway refuses the connection or asks for a host scan since 0.29.0**
+: The program reports macOS since then. `--client-os linux-64` reports
+  Linux as before.
+
 ## Exit codes
 
 | Code | Meaning |
