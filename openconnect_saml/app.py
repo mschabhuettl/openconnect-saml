@@ -27,10 +27,10 @@ from openconnect_saml.authenticator import (
     CHROME_HIDDEN_MODE,
     CHROME_MODE,
     HEADLESS_MODE,
-    AuthenticationError,
     Authenticator,
     AuthGroupSelectionError,
     AuthResponseError,
+    LoginNotCompletedError,
     client_user_agent,
 )
 from openconnect_saml.browser import Terminated
@@ -228,7 +228,7 @@ def _login_and_connect(args, cfg, local, _bail):
         )
         return _bail(3)
     except LOGIN_FAILURES as exc:
-        logger.error(_login_failure_message(exc))
+        logger.error(f"The login failed: {exc}")
         return _bail(EXIT_LOGIN_FAILED)
 
     config.save(cfg)
@@ -443,13 +443,9 @@ def _setup_killswitch(args, cfg, selected_profile):
 # Backoff schedule for reconnection (seconds)
 RECONNECT_BACKOFF = [30, 60, 120, 300]
 
-LOGIN_FAILURES = (AuthenticationError, HeadlessAuthError)
-
-
-def _login_failure_message(exc) -> str:
-    # Only the headless login puts a text for the user into the exception.
-    reason = f": {exc}" if isinstance(exc, HeadlessAuthError) else ""
-    return f"The login failed{reason}"
+# The login page did not let the user in. An odd answer of the gateway
+# itself is not among them: nothing was refused then.
+LOGIN_FAILURES = (LoginNotCompletedError, HeadlessAuthError)
 
 
 def _run_with_reconnect(
@@ -571,17 +567,15 @@ def _run_with_reconnect(
                     tracker.stop("user interrupted during re-auth")
                 handle_disconnect(cfg.on_disconnect)
                 return 0
+            except LOGIN_FAILURES as exc:
+                # A refused login is not tried again and again: each try
+                # would send the password once more.
+                logger.error(f"The login failed: {exc} Not connecting again.")
+                if tracker:
+                    tracker.error("login failed on reconnect")
+                handle_disconnect(cfg.on_disconnect)
+                return EXIT_LOGIN_FAILED
             except Exception as exc:
-                if isinstance(exc, LOGIN_FAILURES) and not isinstance(
-                    exc, (AuthResponseError, AuthGroupSelectionError)
-                ):
-                    # A refused login is not tried again and again: each try
-                    # would send the password once more.
-                    logger.error(f"{_login_failure_message(exc)}. Not connecting again.")
-                    if tracker:
-                        tracker.error("login failed on reconnect")
-                    handle_disconnect(cfg.on_disconnect)
-                    return EXIT_LOGIN_FAILED
                 logger.error("Re-authentication failed", error=str(exc))
                 if tracker:
                     tracker.error(f"re-auth failed: {exc}")

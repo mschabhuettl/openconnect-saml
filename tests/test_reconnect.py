@@ -9,7 +9,11 @@ import pytest
 import requests
 
 from openconnect_saml.app import RECONNECT_BACKOFF, _run_with_reconnect
-from openconnect_saml.authenticator import AuthenticationError, AuthResponseError
+from openconnect_saml.authenticator import (
+    AuthenticationError,
+    AuthResponseError,
+    LoginNotCompletedError,
+)
 from openconnect_saml.headless import HeadlessAuthError
 
 
@@ -174,14 +178,19 @@ class TestLoginFailsOnReconnect:
         return rc, login.call_count, connect.call_count
 
     @pytest.mark.parametrize(
-        "error", [HeadlessAuthError("asks again"), AuthenticationError("no token")]
+        "error", [HeadlessAuthError("asks again"), LoginNotCompletedError("no token")]
     )
     def test_refused_login_is_not_tried_again(self, error):
         assert self._run(error) == (27, 1, 1)
 
     @pytest.mark.parametrize(
         "error",
-        [requests.ConnectionError("down"), AuthResponseError("odd answer"), OSError("x")],
+        [
+            requests.ConnectionError("down"),
+            AuthResponseError("odd answer"),
+            AuthenticationError("odd answer of the gateway"),
+            OSError("x"),
+        ],
     )
     def test_other_errors_are_tried_again(self, error):
         rc, logins, connects = self._run(error)

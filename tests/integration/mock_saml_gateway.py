@@ -115,7 +115,7 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path == "/" or self.path == "":
             self._handle_config_auth(body)
             return
-        if self.path == "/+CSCOE+/saml/sp/acs":
+        if self.path.startswith("/+CSCOE+/saml/sp/acs"):
             # IdP posted the form back here with credentials → set webvpn cookie
             self._handle_saml_acs(body)
             return
@@ -183,6 +183,10 @@ class _Handler(BaseHTTPRequestHandler):
         """Mock IdP login page - minimal HTML form openconnect-saml's headless
         auto-fill recognises (input[type=email] + input[name=passwd])."""
         action = f"{self.server_owner.url}/+CSCOE+/saml/sp/acs"
+        if self.server_owner.refuse_login:
+            # As many login pages do: another address each time it is shown.
+            self.server_owner.forms_served += 1
+            action += f"?execution=e1s{self.server_owner.forms_served}"
         html = f"""<!doctype html>
 <html><body>
   <form method="POST" action="{action}">
@@ -234,6 +238,7 @@ class MockGateway:
         self.host = host
         self.verbose = verbose
         self.refuse_login = refuse_login
+        self.forms_served = 0
         self.port = _free_port()
         self.url = f"https://{host}:{self.port}"
         self.request_log: list[dict] = []
