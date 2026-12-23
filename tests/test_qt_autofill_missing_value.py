@@ -17,10 +17,13 @@ def _script(totp):
 
 @pytest.mark.parametrize("missing", [None, ""])
 def test_no_code_available_leaves_the_field_alone(missing):
-    """``elem.value = null`` empties the field every time the script runs,
-    so a code could not be typed by hand either."""
-    assert "elem.value" not in _script(missing)
+    """Without a code there is nothing to report the field for: it is the
+    user's, and it does not keep the script from clicking."""
+    assert 'secret("input[name=otc]"' not in _script(missing)
 
 
-def test_available_code_is_filled():
-    assert 'elem.value = "123456"' in _script("123456")
+def test_available_code_is_left_to_the_window():
+    """The script only reports the field. The code itself is not part of it."""
+    script = _script("123456")
+    assert 'secret("input[name=otc]", "totp");' in script
+    assert "123456" not in script

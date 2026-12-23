@@ -2,6 +2,7 @@ import asyncio
 
 import structlog
 
+from .. import once
 from ..config import DisplayMode
 from . import webengine_process as web
 
@@ -58,6 +59,8 @@ class Browser:
 
             if isinstance(state, web.Url):
                 await self._urls.put(state.url)
+            elif isinstance(state, web.Released):
+                once.take(state.kind)
             elif isinstance(state, web.SetCookie):
                 self.cookies[state.name] = state.value
             else:

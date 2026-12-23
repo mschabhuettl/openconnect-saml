@@ -62,30 +62,45 @@ PAGES = {
 PROGRAM = """
 import json, sys, time
 from types import SimpleNamespace
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from PyQt6.QtCore import QTimer
-from PyQt6.QtWebEngineWidgets import QWebEngineView
+from PyQt6.QtWebEngineCore import QWebEngineProfile
 from PyQt6.QtWidgets import QApplication
 from openconnect_saml.browser import webengine_process
-from openconnect_saml.browser.webengine_process import get_selectors
 from openconnect_saml.config import AutoFillRule, get_default_auto_fill_rules
 
 rules = [AutoFillRule(**rule) for rule in get_default_auto_fill_rules()["https://*"]]
 webengine_process.code_expires = lambda: time.time() + 60
 user = SimpleNamespace(username="user", password="secret", totp="123456")
-# The window lets the page have the password and the code, see test_qt_rejected_login.
-released = "window.autoFillState = {last: -Infinity, released: {password: true, totp: true}};"
-script = released + "function fill() {" + get_selectors(rules, user) + "} fill(); setInterval(fill, 1000);"
-app = QApplication(sys.argv)
-views, result = [], {}
 pages, expected = json.loads(sys.stdin.read())
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        html = list(pages.values())[int(self.path.strip("/"))]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(("<script>var log = [];</script>" + html).encode())
+
+    def log_message(self, *args):
+        pass
+
+server = HTTPServer(("127.0.0.1", 0), Handler)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+app = QApplication(sys.argv)
+views, profiles, result = [], [], {}
 give_up = time.monotonic() + 45
-for name, html in pages.items():
-    view = QWebEngineView()
+for number in range(len(pages)):
+    # Each page in a window of the program, which fills it in and clicks.
+    profiles.append(QWebEngineProfile())
+    view = webengine_process.WebBrowser(
+        {"http://127.0.0.1*": rules}, lambda update: None, profiles[-1]
+    )
     views.append(view)
     view.resize(400, 300)
     view.show()
-    view.loadFinished.connect(lambda ok, view=view: view.page().runJavaScript(script))
-    view.setHtml("<script>var log = [];</script>" + html)
+    view.authenticate_at(f"http://127.0.0.1:{server.server_port}/{number}", user)
 
 LOG = "JSON.stringify(window.log ?? [])"  # nothing while the page still loads
 

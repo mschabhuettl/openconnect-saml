@@ -18,6 +18,7 @@ from urllib.parse import quote, quote_plus, urlparse
 
 import structlog
 
+from openconnect_saml import once
 from openconnect_saml.redact import url_for_log
 
 if TYPE_CHECKING:
@@ -110,6 +111,7 @@ _ERROR_SELECTORS = [
 # them before sending can get them twice: with the fill, and once more if
 # the field keeps the value.
 _SECRETS = (("password", _PASSWORD_SELECTORS), ("one-time code", _TOTP_SELECTORS))
+_KINDS = {"password": "password", "one-time code": "totp"}
 
 
 def _carries(body: str, value: str) -> bool:
@@ -420,9 +422,11 @@ class ChromeBrowser:
                 # the "Stay signed in?" screen, and shows the password field
                 # while the email screen is still displayed, so the password
                 # is filled in one step before its screen needs the click.
-                await self._try_click_selectors(helper_selectors, clicked_selectors)
-                if await self._submit_wanted(filled_any):
-                    await self._try_click_selectors(_SUBMIT_SELECTORS, set())
+                # A click there could send it a second time.
+                if not await self._holds_sent():
+                    await self._try_click_selectors(helper_selectors, clicked_selectors)
+                    if await self._submit_wanted(filled_any):
+                        await self._try_click_selectors(_SUBMIT_SELECTORS, set())
                 with contextlib.suppress(Exception):
                     await self._page.wait_for_url(
                         lambda u: u != current_url,  # noqa: B023
@@ -508,6 +512,7 @@ class ChromeBrowser:
         for (what, _host), value in self._entered.items():
             if what not in self._sent and _carries(body, value):
                 self._sent.add(what)
+                once.take(_KINDS[what])  # for the whole login attempt
                 logger.debug(f"Chrome: the login page sent the {what}")
 
     async def _detect_mfa_challenge(self):
@@ -590,6 +595,31 @@ class ChromeBrowser:
             return False
         if pending:
             self._resubmitted.add((pending, host))
+        # The click sends what was filled in, also where no request shows it.
+        for what in self._filled_now | ({pending} if pending else set()):
+            once.take(_KINDS[what])
+        return True
+
+    async def _holds_sent(self) -> bool:
+        """The page has a password or code in some field, seen or not, that
+        already went out with a request. Nothing is clicked there."""
+        sent = {value for (what, _host), value in self._entered.items() if what in self._sent}
+        if not sent:
+            return False
+        try:
+            values = await self._page.evaluate(
+                "Array.from(document.querySelectorAll('input, textarea'), e => e.value)"
+            )
+        except Exception:  # nosec - the page is on its way to another one
+            return False
+        if not sent & set(values):
+            return False
+        if "held" not in self._asked_again:
+            self._asked_again.add("held")
+            logger.warning(
+                "The login page holds the password or the code again. Nothing is clicked "
+                "there: go on yourself, or check them and start the login again."
+            )
         return True
 
     async def _asks_again(self) -> bool:

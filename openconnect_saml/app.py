@@ -22,7 +22,7 @@ from prompt_toolkit import HTML
 from prompt_toolkit.shortcuts import radiolist_dialog
 from requests.exceptions import RequestException, SSLError
 
-from openconnect_saml import config
+from openconnect_saml import config, once
 from openconnect_saml.authenticator import (
     CHROME_HIDDEN_MODE,
     CHROME_MODE,
@@ -198,9 +198,28 @@ def _open_local_mode(args, cfg):
     return LocalMode(socks, forwards, as_json=as_json)
 
 
+def _login(args, cfg):
+    """One login attempt. Once the password or the one-time code went out,
+    every end but a completed login is ``LoginNotCompletedError``: the next
+    attempt would send them again, so there is none."""
+    once.start()
+    try:
+        return asyncio.run(_run(args, cfg))
+    except Exception as exc:
+        if not once.released() or isinstance(exc, LOGIN_FAILURES):
+            raise
+        reason = str(exc) or type(exc).__name__
+        # systemd sets the variable for what it starts
+        again = "start the unit" if os.environ.get("INVOCATION_ID") else "start"
+        raise LoginNotCompletedError(
+            f"It was not completed after the password was sent ({reason}). It is not "
+            f"tried again, because that would send the password again: check it, then {again} again."
+        ) from exc
+
+
 def _login_and_connect(args, cfg, local, _bail):
     try:
-        auth_response, selected_profile = asyncio.run(_run(args, cfg))
+        auth_response, selected_profile = _login(args, cfg)
     except KeyboardInterrupt:
         logger.warning("CTRL-C pressed, exiting")
         return _bail(130)
@@ -560,7 +579,7 @@ def _run_with_reconnect(
                 return 0
 
             try:
-                auth_response, selected_profile = asyncio.run(_run(args, cfg))
+                auth_response, selected_profile = _login(args, cfg)
             except KeyboardInterrupt:
                 logger.warning("CTRL-C pressed during re-authentication, exiting")
                 if tracker:

@@ -26,6 +26,7 @@ from urllib.parse import parse_qs, quote_plus, urljoin, urlparse
 import requests
 import structlog
 
+from openconnect_saml import once
 from openconnect_saml.redact import url_for_log
 
 if TYPE_CHECKING:
@@ -142,13 +143,42 @@ class HeadlessAuthenticator:
         self.allowed_hosts: list[str] | None = list(allowed_hosts) if allowed_hosts else None
         self.verify_tls = verify_tls
         self.auth_script = auth_script
+        # The values that went into a request, by kind
+        self._given: dict[str, set[str]] = {}
         self.session = self._create_session()
+
+    def _secret(self, kind):
+        """The password or the one-time code, noted for ``_count``."""
+        value = getattr(self.credentials, kind)
+        if value:
+            self._given.setdefault(kind, set()).add(value)
+        return value
+
+    def _count(self, request) -> None:
+        """Called for every request, each step of a redirect included: the
+        password and the code go out in one request of a login attempt, and
+        the next one that would carry them is not sent."""
+        for kind, values in self._given.items():
+            sends = any(once.carries(request.url, request.body, value) for value in values)
+            if sends and not once.take(kind):
+                what = "one-time code" if kind == "totp" else kind
+                raise LoginRefusedError(
+                    f"The login would send the {what} a second time. That is not "
+                    "done: check it and start the login again."
+                )
 
     def _create_session(self):
         """Create a requests session with appropriate headers."""
         from openconnect_saml.authenticator import SSLLegacyAdapter
 
         session = requests.Session()
+        send = session.send
+
+        def send_once(request, **kwargs):
+            self._count(request)
+            return send(request, **kwargs)
+
+        session.send = send_once  # type: ignore[method-assign]
         if self.proxy:
             session.proxies = {"http": self.proxy, "https": self.proxy}
         session.headers.update(
@@ -341,9 +371,9 @@ class HeadlessAuthenticator:
         resp = self.session.get(login_url, timeout=self.timeout, allow_redirects=True)
         resp.raise_for_status()
 
-        # What each host was sent in this login: "password", "code", or
-        # "nothing" for a form that wants a password when none is saved
-        sent: set[tuple[str, str]] = set()
+        # What went out in this login: "password", "code", or "nothing"
+        # for a form that wants a password when none is saved
+        sent: set[str] = set()
         max_steps = 20
         for step in range(max_steps):
             current_url = resp.url
@@ -432,12 +462,11 @@ class HeadlessAuthenticator:
             before = dict(form_data)
             filled = self._fill_form(form, form_data, doc)
 
-            # A host that asks for the password or the code after it got them
-            # has rejected them. They are not sent to it a second time,
+            # A page that asks for the password or the code after they went
+            # out has rejected them. They are not sent a second time,
             # whatever the form looks like or where it is sent to.
-            host = urlparse(action).netloc
-            wanted = {(kind, host) for kind in self._secrets_in(form, before, form_data)}
-            if wanted & sent - {("nothing", host)}:
+            wanted = self._secrets_in(form, before, form_data)
+            if wanted & sent - {"nothing"}:
                 raise LoginRefusedError(
                     "The login page asks for the password or the one-time code again. "
                     "They are not sent a second time: check them and start the login again."
@@ -511,14 +540,14 @@ class HeadlessAuthenticator:
                     self.allowed_hosts.append(h)
 
         username = self.credentials.username
-        password = self.credentials.password
+        password = self._secret("password")
         if not username or not password:
             raise HeadlessAuthError(
                 "Scripted Entra login needs both username AND password "
                 "available before connect (no interactive prompt in "
                 "this path)."
             )
-        totp = self.credentials.totp  # may be None - only required if MFA
+        totp = self._secret("totp")  # may be None - only required if MFA
 
         # 1. Initial GET - extract $Config{urlPost, sCtx, sFT, canary, ...}
         if resp is None:
@@ -1026,8 +1055,8 @@ class HeadlessAuthenticator:
 
         filled = False
         username = self.credentials.username
-        password = self.credentials.password
-        totp = self.credentials.totp
+        password = self._secret("password")
+        totp = self._secret("totp")
 
         # Strategy: look at input types and common field names
         for name, _value in list(form_data.items()):
@@ -1328,7 +1357,7 @@ class HeadlessAuthenticator:
         try:
             result = subprocess.run(  # nosec - script is user-supplied, by design
                 cmd,
-                input=self.credentials.password,
+                input=self._secret("password"),
                 capture_output=True,
                 text=True,
                 timeout=self.timeout,
@@ -1340,7 +1369,10 @@ class HeadlessAuthenticator:
                 "Check the path and ensure the script is executable."
             ) from None
         except subprocess.TimeoutExpired:
+            once.take("password")
             raise HeadlessAuthError(f"Auth script timed out after {self.timeout}s") from None
+        # The script has the password now: no other way of logging in gets it.
+        once.take("password")
 
         if result.returncode != 0:
             stderr = (result.stderr or "").strip()

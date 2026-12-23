@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from openconnect_saml import doctor
 
 
@@ -257,3 +259,33 @@ def test_unit_that_restarts_after_a_failed_login_is_reported(tmp_path, monkeypat
     assert result.status == doctor.STATUS_WARN
     assert "failed login" in result.message
     assert "service install" in result.hint
+
+
+@pytest.mark.parametrize(
+    "state, reported",
+    [
+        ("ActiveState=failed\nExecMainStatus=27\n", True),
+        ("ActiveState=failed\nExecMainStatus=1\n", False),
+        ("ActiveState=active\nExecMainStatus=0\n", False),
+    ],
+)
+def test_unit_that_stopped_after_a_login_that_was_not_completed(
+    tmp_path, monkeypatch, state, reported
+):
+    from openconnect_saml import service
+
+    monkeypatch.setattr(service, "UNIT_DIR", tmp_path / "missing")
+    monkeypatch.setattr(service, "USER_UNIT_DIR", tmp_path)
+    (tmp_path / "openconnect-saml@work.service").write_text(service.generate_unit("vpn"))
+    with patch("openconnect_saml.doctor.subprocess.run") as run:
+        run.return_value.stdout = state
+        results = doctor._check_stopped_units()
+    assert run.call_args.args[0][:4] == [
+        "systemctl",
+        "--user",
+        "show",
+        "openconnect-saml@work.service",
+    ]
+    assert [result.status for result in results] == [doctor.STATUS_WARN] * reported
+    if reported:
+        assert "service start" in results[0].hint
