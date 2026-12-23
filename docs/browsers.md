@@ -96,8 +96,7 @@ a redirect, the login ends there.
 
 If the login page needs something it cannot do, you can log in in your
 own browser and hand the result over by hand. The program prints three
-steps and waits 5 minutes. A Microsoft login with a user name set ends
-with a message instead: use one of the browsers above for it.
+steps and waits 5 minutes:
 
 1. Open the address of the login page in a browser on the same machine
    and log in.
@@ -114,6 +113,9 @@ remove it there. A value with a `#`, a blank, `"`, `'`, `<`, `>` or a
 sign outside ASCII in it cannot be handed over, because a browser cuts
 the address off there or changes these signs. This way is not verified with a real
 gateway; if the value is not accepted, use one of the browsers above.
+
+A Microsoft login with a user name set does not come to this: it ends
+with a message, and one of the browsers above is the way.
 
 Without a terminal, as in a systemd unit or a cron job, there is nobody
 to do this: the program does not wait and ends with exit code 27.
