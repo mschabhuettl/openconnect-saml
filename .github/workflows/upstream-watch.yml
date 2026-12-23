@@ -1,0 +1,55 @@
+name: Upstream watch
+
+# Runs the tests against the newest releases the program depends on, so that
+# a break shows up here and not first at a user. It is no part of the checks
+# of a pull request or a release: only the schedule and a manual start run it.
+on:
+  schedule:
+    - cron: "0 5 * * 3"  # Weekly on Wednesday at 05:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-packages:
+    name: Newest Python, Playwright, Chromium and Qt
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.x"
+          check-latest: true  # not the newest one the runner happens to have
+      - name: Install system deps
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1
+      - name: Install with the newest versions of everything
+        run: |
+          pip install --upgrade pip
+          pip install --upgrade -e ".[dev,gui,chrome]"
+          playwright install --with-deps chromium
+      - name: Versions (to see what changed when this fails)
+        run: |
+          python --version
+          pip freeze --exclude-editable
+      - name: Run the tests
+        env:
+          OPENCONNECT_SAML_NEED_CHROMIUM: "1"
+        run: pytest -q --no-cov
+
+  openconnect:
+    name: Newest openconnect and ocserv (Debian unstable)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the test gateway
+        run: >
+          docker build -t local-gateway
+          --build-arg BASE=public.ecr.aws/docker/library/debian:unstable-slim
+          tests/local_gateway
+      - name: Versions (to see what changed when this fails)
+        run: docker run --rm local-gateway sh -c "openconnect --version | head -1; ocserv --version | head -1; python3 --version"
+      - name: Run the tests
+        run: docker run --rm --privileged -v "$PWD:/src:ro" local-gateway

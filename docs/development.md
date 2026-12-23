@@ -34,6 +34,11 @@ a real Chromium against pages served from your machine. It needs the
 minutes and is skipped where Chromium does not start. CI runs it in the
 job for Python 3.12.
 
+Once a week the workflow "Upstream watch" runs all tests with the newest
+Python, Playwright, Chromium and Qt, and the gateway tests with the
+`openconnect` and `ocserv` of Debian unstable. It is no check of a pull
+request: a failure there means something outside the repository changed.
+
 `pre-commit install` runs ruff and a few file checks on every commit.
 
 ### Windows
