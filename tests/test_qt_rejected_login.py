@@ -203,23 +203,24 @@ def test_hidden_window_ends_the_login_when_the_page_asks_again():
     assert not waited_to_the_end
 
 
+# The page that waits loads itself again every second, as many do.
 MESSAGE = {
     "password, then only a message": [
         f"<input type=email name=loginfmt><input type=password name=passwd>{BUTTON}",
-        "<p>Approve the request on your phone.</p>",
+        "<meta http-equiv=refresh content=1><p>Approve the request on your phone.</p>",
         "<p>Welcome</p>",
     ]
 }
 
 
 def test_hidden_window_does_not_wait_without_end_on_a_page_with_nothing_to_do():
-    posts, refused, waited_to_the_end, _ = run(MESSAGE, "-platform", "minimal", HIDDEN_WAIT="5")
+    posts, refused, waited_to_the_end, _ = run(MESSAGE, "-platform", "minimal", HIDDEN_WAIT="8")
     assert posts == {"password, then only a message": [["pw-123"]]}
     assert not waited_to_the_end
 
 
 def test_window_that_is_shown_waits_on_such_a_page():
-    posts, refused, waited_to_the_end, _ = run(MESSAGE, HIDDEN_WAIT="5")
+    posts, refused, waited_to_the_end, _ = run(MESSAGE, HIDDEN_WAIT="8")
     assert posts == {"password, then only a message": [["pw-123"]]}
     assert waited_to_the_end
 

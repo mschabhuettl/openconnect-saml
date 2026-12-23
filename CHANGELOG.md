@@ -14,10 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   up to every 5 minutes. A connection that was up and drops is tried
   again as before. A unit from `service install` goes on as before, at
   most every 5 minutes, and says in its log why.
-- `--browser qt --browser-display-mode hidden` ends the login when the
-  page has not changed for 3 minutes and has nothing to fill in or click.
-  Before, it waited without end. If your login needs longer on one page,
-  for example for an approval on your phone, run it with the window shown.
+- `--browser qt --browser-display-mode hidden` ends a login that is not
+  finished after 3 minutes. Before, it waited without end. If your login
+  needs longer, for example for an approval on your phone, run it with
+  the window shown. When the password had gone out by then, this is a
+  failed login like any other: exit code 27, and a unit stays stopped
+  until you start it again.
 
 ### Fixed
 

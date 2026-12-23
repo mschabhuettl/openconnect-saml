@@ -73,7 +73,7 @@ class Browser:
     async def page_loaded(self):
         rv = await self._urls.get()
         if not self.running:
-            raise Terminated()
+            raise Terminated("the browser window ended")
         self.url = rv
 
     async def __aenter__(self):
