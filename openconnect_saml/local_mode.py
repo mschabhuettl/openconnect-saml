@@ -195,6 +195,7 @@ class LocalMode:
             )
         self.server = ""
         self.as_json = as_json
+        self.was_up = False  # the ports could be used, in this run of openconnect
         self._stdout = None
         self._listeners = []
         self._ports = []
@@ -250,6 +251,7 @@ class LocalMode:
                 os.write(self._stdout, json.dumps({"state": state, **extra}).encode() + b"\n")
 
     def _report_up(self, pid):
+        self.was_up = True
         self.report("connected", pid=pid, server=self.server, **self.describe())
 
     # Passing connections on. Runs in a thread with its own event loop.

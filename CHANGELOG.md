@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `--reconnect` ends when the login works but openconnect ends within 30
+  seconds, three times in a row. Before, it logged in again without end,
+  up to every 5 minutes. A connection that was up and drops is tried
+  again as before. A unit from `service install` goes on as before, at
+  most every 5 minutes, and says in its log why.
+
 ### Fixed
 
 - `--browser qt`: a one-time code that expires in the moment before its

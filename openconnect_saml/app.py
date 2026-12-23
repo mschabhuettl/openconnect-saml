@@ -461,6 +461,13 @@ def _setup_killswitch(args, cfg, selected_profile):
 
 # Backoff schedule for reconnection (seconds)
 RECONNECT_BACKOFF = [30, 60, 120, 300]
+# openconnect that ends this soon after a login had no tunnel worth the
+# name, and after this many times in a row another login changes nothing.
+# With --local the program knows whether the tunnel was up, and goes by that.
+# The time includes an on-connect hook and a wait for the sudo password: one
+# of 30 seconds or more reads as a tunnel that was up, and it goes on as before.
+TUNNEL_UP_SECONDS = 30
+ROUNDS_WITHOUT_TUNNEL = 3
 
 # The login page did not let the user in. An odd answer of the gateway
 # itself is not among them: nothing was refused then.
@@ -500,8 +507,13 @@ def _run_with_reconnect(
         tracker.start()
 
     attempt = 0
+    without_tunnel = 0
+    fresh_login = True
     try:
         while True:
+            started = time.monotonic()
+            if local:
+                local.was_up = False
             try:
                 rc = run_openconnect(
                     auth_response,
@@ -553,6 +565,38 @@ def _run_with_reconnect(
                 handle_disconnect(cfg.on_disconnect)
                 return rc
 
+            if time.monotonic() - started >= TUNNEL_UP_SECONDS or (local and local.was_up):
+                without_tunnel = 0
+            elif fresh_login:  # with the answer of an older login it says nothing
+                without_tunnel += 1
+            if without_tunnel >= ROUNDS_WITHOUT_TUNNEL:
+                # A unit would be started again at once, with the short pauses
+                # of a new run: there the pause below, which grows, is the limit.
+                # A terminal that systemd started hands the variable on, so a
+                # terminal on stdin means a start by hand. When in doubt it goes on.
+                try:
+                    by_hand = sys.stdin.isatty()
+                except (AttributeError, ValueError):  # no stdin, or a closed one
+                    by_hand = False
+                in_unit = bool(os.environ.get("INVOCATION_ID")) and not by_hand
+            if without_tunnel >= ROUNDS_WITHOUT_TUNNEL and fresh_login:
+                logger.error(
+                    f"The login works, but openconnect ended {without_tunnel} times in a row "
+                    "right after it"
+                    + (
+                        ". Trying again more slowly: see its messages above."
+                        if in_unit
+                        else ". Not logging in again: see its messages above."
+                    )
+                )
+            if without_tunnel >= ROUNDS_WITHOUT_TUNNEL and not in_unit:
+                if notify:
+                    notify_error(selected_profile.vpn_url, "openconnect does not stay up")
+                if tracker:
+                    tracker.error("openconnect does not stay up")
+                handle_disconnect(cfg.on_disconnect)
+                return rc
+
             backoff_idx = min(attempt - 1, len(RECONNECT_BACKOFF) - 1)
             delay = RECONNECT_BACKOFF[backoff_idx]
             if local:
@@ -578,8 +622,10 @@ def _run_with_reconnect(
                 handle_disconnect(cfg.on_disconnect)
                 return 0
 
+            fresh_login = False
             try:
                 auth_response, selected_profile = _login(args, cfg)
+                fresh_login = True
             except KeyboardInterrupt:
                 logger.warning("CTRL-C pressed during re-authentication, exiting")
                 if tracker:

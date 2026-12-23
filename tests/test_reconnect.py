@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -123,6 +124,7 @@ class TestRunWithReconnect:
     @patch("openconnect_saml.app.run_openconnect", return_value=1)
     @patch("openconnect_saml.app.handle_disconnect")
     @patch("time.sleep")
+    @patch("openconnect_saml.app.TUNNEL_UP_SECONDS", 0)  # each time the tunnel was up
     def test_backoff_increases(self, mock_sleep, mock_disconnect, mock_run, mock_reauth):
         """Backoff should increase per schedule."""
         mock_reauth.return_value = (MagicMock(), MagicMock())
@@ -201,6 +203,138 @@ class TestLoginFailsOnReconnect:
         rc, logins, connects = self._run(error)
         assert rc == 1  # of openconnect, when the retries are used up
         assert logins == 2 and connects == 3
+
+
+class TestOpenconnectDoesNotStayUp:
+    """A login that works does not help when openconnect ends at once."""
+
+    def _run(self, seconds, unit=False, stdin="not a terminal"):
+        """``seconds``: how long openconnect ran each time before it ended with 1.
+
+        After the last of them it is interrupted, as by the end of a unit."""
+        clock = [0.0]
+        runs = iter(seconds)
+
+        def openconnect(*args, **kwargs):
+            try:
+                clock[0] += next(runs)
+            except StopIteration:
+                raise KeyboardInterrupt from None
+            return 1
+
+        def sleep(seconds):
+            clock[0] += seconds
+            if clock[0] >= 3600:
+                raise KeyboardInterrupt
+
+        with (
+            patch("openconnect_saml.app._run", new_callable=AsyncMock) as login,
+            patch("openconnect_saml.app.run_openconnect", side_effect=openconnect) as connect,
+            patch("openconnect_saml.app.handle_disconnect"),
+            patch("time.sleep", side_effect=sleep),
+            patch("time.monotonic", side_effect=lambda: clock[0]),
+            patch.dict("os.environ", {"INVOCATION_ID": "1"} if unit else {}),
+            patch("sys.stdin", None if stdin is None else MagicMock()) as input_,
+        ):
+            if stdin is not None:
+                input_.isatty.return_value = stdin == "terminal"
+            if not unit:
+                os.environ.pop("INVOCATION_ID", None)
+            login.return_value = (MagicMock(), MagicMock())
+            rc = _run_with_reconnect(MagicMock(), MagicMock(), MagicMock(), MagicMock())
+        return rc, connect.call_count, login.call_count
+
+    def test_three_times_in_a_row_ends_the_run(self):
+        assert self._run([2, 2, 2]) == (1, 3, 2)
+
+    def test_a_tunnel_that_was_up_starts_the_count_again(self):
+        assert self._run([2, 2, 600, 2, 2, 2]) == (1, 6, 5)
+
+    def test_a_login_that_cannot_be_reached_does_not_count(self):
+        """While the login page cannot be reached, openconnect ends at once with
+        the old answer. That is an outage, and it is waited out as before."""
+        logins = iter([OSError("no network")] * 5 + [(MagicMock(), MagicMock())] * 9)
+        with (
+            patch("openconnect_saml.app._run", new_callable=AsyncMock, side_effect=logins),
+            patch("openconnect_saml.app.run_openconnect", return_value=1) as connect,
+            patch("openconnect_saml.app.handle_disconnect"),
+            patch("time.sleep"),
+            patch.dict("os.environ"),
+        ):
+            os.environ.pop("INVOCATION_ID", None)
+            rc = _run_with_reconnect(MagicMock(), MagicMock(), MagicMock(), MagicMock())
+        # The first one, five with the old answer that do not count, then two
+        # more after a login that worked: three in all that count.
+        assert (rc, connect.call_count) == (1, 1 + 5 + 2)
+
+    @pytest.mark.parametrize(("up_in_rounds", "rounds"), [(range(6), 6), ([0], 4)])
+    def test_a_tunnel_that_the_local_mode_saw_up_does_not_count(self, up_in_rounds, rounds):
+        """``up_in_rounds``: in which runs of openconnect the ports could be used.
+        What one run saw does not hold for the next."""
+        local = MagicMock()
+        ran = iter(range(6))
+
+        def openconnect(*args, **kwargs):
+            if next(ran) in up_in_rounds:
+                local.was_up = True
+            return 1
+
+        with (
+            patch("openconnect_saml.app._run", new_callable=AsyncMock) as login,
+            patch("openconnect_saml.app.run_openconnect", side_effect=openconnect) as connect,
+            patch("openconnect_saml.app.handle_disconnect"),
+            patch("time.sleep"),
+            patch.dict("os.environ"),
+        ):
+            os.environ.pop("INVOCATION_ID", None)
+            login.return_value = (MagicMock(), MagicMock())
+            _run_with_reconnect(
+                MagicMock(), MagicMock(), MagicMock(), MagicMock(), max_retries=6, local=local
+            )
+        assert connect.call_count == rounds
+
+    def test_started_by_hand_in_a_terminal_that_systemd_started_it_ends(self):
+        """Such a terminal hands on the variable that marks a unit."""
+        assert self._run([2, 2, 2], unit=True, stdin="terminal") == (1, 3, 2)
+
+    def test_in_a_unit_without_stdin_it_goes_on(self):
+        assert self._run([2] * 100, unit=True, stdin=None)[0] == 0
+
+    def test_a_tunnel_with_the_answer_of_an_older_login_starts_the_count_again(self):
+        ran = iter([2, 2, 600, 2, 2, 2])
+        clock = [0.0]
+
+        def openconnect(*args, **kwargs):
+            clock[0] += next(ran)
+            return 1
+
+        logins = iter([(MagicMock(), MagicMock()), OSError("no network")])
+        with (
+            patch(
+                "openconnect_saml.app._run",
+                new_callable=AsyncMock,
+                side_effect=lambda *a: next(logins, (MagicMock(), MagicMock())),
+            ),
+            patch("openconnect_saml.app.run_openconnect", side_effect=openconnect) as connect,
+            patch("openconnect_saml.app.handle_disconnect"),
+            patch("time.sleep"),
+            patch("time.monotonic", side_effect=lambda: clock[0]),
+            patch.dict("os.environ"),
+        ):
+            os.environ.pop("INVOCATION_ID", None)
+            rc = _run_with_reconnect(MagicMock(), MagicMock(), MagicMock(), MagicMock())
+        # Two short ones, the long one after a login that failed, three short ones.
+        assert (rc, connect.call_count) == (1, 6)
+
+    def test_in_a_unit_it_goes_on_and_no_faster_than_before(self):
+        """Ending there would mean a new start 30 seconds later, with the short
+        pauses of a new run. In an hour: pauses of 30, 60 and 120 seconds, then
+        one login every 5 minutes, which is what 0.30.0 did."""
+        rc, connects, logins = self._run([2] * 100, unit=True)
+        assert rc == 0  # interrupted when the hour was over, not ended by itself
+        assert logins == 14
+        with patch("openconnect_saml.app.ROUNDS_WITHOUT_TUNNEL", 10**9):  # as in 0.30.0
+            assert self._run([2] * 100)[2] == 14
 
 
 class TestAfterThePasswordWentOut:

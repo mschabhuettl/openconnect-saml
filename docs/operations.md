@@ -39,6 +39,18 @@ seconds. Without `--max-retries` it does not give up while the gateway
 cannot be reached. For this to work unattended, the login must not need
 your input.
 
+If the login works but openconnect ends within 30 seconds, three times in
+a row, the program ends with the exit code of openconnect: another login
+would change nothing. The messages of openconnect say what is wrong, for
+example a missing right to set up the tunnel. With `--local` a tunnel
+whose ports could be used does not count, however short it lived.
+
+A unit from `service install` does not end there, because systemd would
+start it again at once. It keeps trying with a pause that grows to 5
+minutes and says so in each round: `journalctl -u <unit>` (with `--user`
+for a user unit) shows that line and what openconnect said, and
+`openconnect-saml doctor` checks the usual causes.
+
 If the new login is refused, for example because the password has changed,
 it is not tried again: the program ends with exit code 27. The same
 holds for every other end of a login after the password went out, such as

@@ -6,6 +6,7 @@ The VPN itself is tested in local_gateway/.
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import shlex
 import shutil
@@ -414,6 +415,25 @@ def test_failed_check_forwards_nothing(ocproxy, monkeypatch):
             with contextlib.suppress(ConnectionResetError):
                 assert client.recv(1) == b""
     local.close()
+
+
+@posix
+@pytest.mark.parametrize("comes_up", [True, False])
+def test_it_knows_whether_the_vpn_was_up(ocproxy, comes_up):
+    """The reconnect loop asks this after each run of openconnect."""
+    local = LocalMode("auto", [])
+    local._start_relay()
+    ours, helper = socket.socketpair()
+    if comes_up:
+        helper.sendall(
+            json.dumps({"socks": 1, "forwards": [], "pid": os.getpid()}).encode() + b"\n"
+        )
+    helper.shutdown(socket.SHUT_WR)
+    proc = subprocess.Popen(["true"])
+    with ours, helper:
+        assert local._watch(proc, ours, lambda: None) == 0
+    local.close()
+    assert local.was_up is comes_up
 
 
 @posix
