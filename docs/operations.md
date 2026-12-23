@@ -39,8 +39,8 @@ seconds. Without `--max-retries` it does not give up while the gateway
 cannot be reached. For this to work unattended, the login must not need
 your input.
 
-If the login works but openconnect ends within 30 seconds, three times in
-a row, the program ends with the exit code of openconnect: another login
+From 0.31.0 (not yet released): if the login works but openconnect ends
+within 30 seconds, three times in a row, the program ends with the exit code of openconnect: another login
 would change nothing. The messages of openconnect say what is wrong, for
 example a missing right to set up the tunnel. With `--local` a tunnel
 whose ports could be used does not count, however short it lived.
