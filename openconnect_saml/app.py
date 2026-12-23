@@ -563,12 +563,10 @@ def _run_with_reconnect(
                 handle_disconnect(cfg.on_disconnect)
                 return rc
 
-            if not fresh_login:
-                pass  # it ran with the answer of an older login: says nothing
-            elif time.monotonic() - started < TUNNEL_UP_SECONDS and not (local and local.was_up):
-                without_tunnel += 1
-            else:
+            if time.monotonic() - started >= TUNNEL_UP_SECONDS or (local and local.was_up):
                 without_tunnel = 0
+            elif fresh_login:  # with the answer of an older login it says nothing
+                without_tunnel += 1
             if without_tunnel >= ROUNDS_WITHOUT_TUNNEL:
                 # A unit would be started again at once, with the short pauses
                 # of a new run: there the pause below, which grows, is the limit.

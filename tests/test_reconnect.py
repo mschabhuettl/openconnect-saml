@@ -285,6 +285,32 @@ class TestOpenconnectDoesNotStayUp:
             )
         assert connect.call_count == 6
 
+    def test_a_tunnel_with_the_answer_of_an_older_login_starts_the_count_again(self):
+        ran = iter([2, 2, 600, 2, 2, 2])
+        clock = [0.0]
+
+        def openconnect(*args, **kwargs):
+            clock[0] += next(ran)
+            return 1
+
+        logins = iter([(MagicMock(), MagicMock()), OSError("no network")])
+        with (
+            patch(
+                "openconnect_saml.app._run",
+                new_callable=AsyncMock,
+                side_effect=lambda *a: next(logins, (MagicMock(), MagicMock())),
+            ),
+            patch("openconnect_saml.app.run_openconnect", side_effect=openconnect) as connect,
+            patch("openconnect_saml.app.handle_disconnect"),
+            patch("time.sleep"),
+            patch("time.monotonic", side_effect=lambda: clock[0]),
+            patch.dict("os.environ"),
+        ):
+            os.environ.pop("INVOCATION_ID", None)
+            rc = _run_with_reconnect(MagicMock(), MagicMock(), MagicMock(), MagicMock())
+        # Two short ones, the long one after a login that failed, three short ones.
+        assert (rc, connect.call_count) == (1, 6)
+
     def test_in_a_unit_it_goes_on_and_no_faster_than_before(self):
         """Ending there would mean a new start 30 seconds later, with the short
         pauses of a new run. In an hour: pauses of 30, 60 and 120 seconds, then
