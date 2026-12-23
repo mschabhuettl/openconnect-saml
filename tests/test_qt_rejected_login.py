@@ -112,11 +112,13 @@ class User:
 
     @property
     def totp(self):
-        given.append(f"{123456 + len(given)}")
+        given.append(f"{123456 + len(given)}" if len(given) < codes else None)
         return given[-1]
 
-# With an argument: a code is only good for so many seconds.
-good_for = float(sys.argv.pop()) if len(sys.argv) > 1 and sys.argv[-1][0].isdigit() else 600
+# With arguments: a code is only good for so many seconds, and there are only so many.
+timed = len(sys.argv) > 2 and sys.argv[-1][0].isdigit()
+codes = int(sys.argv.pop()) if timed else 1000
+good_for = float(sys.argv.pop()) if timed else 600
 webengine_process.code_expires = lambda: time.time() + good_for
 app = QApplication(sys.argv)
 rules = [AutoFillRule(**rule) for rule in get_default_auto_fill_rules()["https://*"]]
@@ -217,7 +219,20 @@ def test_code_that_expires_before_the_click_is_replaced():
         "button.onclick = () => { if (code.style.display == '') { return true; }"
         " code.style.display = ''; return false; };</script>"
     )
-    posts, refused, _, given = run({name: [page, "<p>Welcome</p>"]}, "2")
+    posts, refused, _, given = run({name: [page, "<p>Welcome</p>"]}, "2", "1000")
     assert len(given) > 2
     assert posts == {name: [[given[-1]]]}
     assert refused == {name: False}
+
+
+def test_code_that_expires_before_the_click_is_not_sent_without_a_new_one():
+    name = "user name, then code"
+    page = (
+        "<input type=email name=loginfmt><input name=otc id=idTxtBx_SAOTCC_OTC style='display: none'>"
+        f"{BUTTON}<script>var [user, code, button] = document.querySelectorAll('input');"
+        "button.onclick = () => { if (code.style.display == '') { return true; }"
+        " code.style.display = ''; return false; };</script>"
+    )
+    posts, _, _, given = run({name: [page, "<p>Welcome</p>"]}, "2", "2")
+    assert given[-1] is None
+    assert posts == {name: []}

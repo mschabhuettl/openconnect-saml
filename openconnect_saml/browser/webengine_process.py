@@ -508,9 +508,12 @@ autoFill();
             and (time.time() >= self._code_expires)
         ):
             value = self._value("totp")
-            if value and value != self._written["totp"]:
-                self._written["totp"] = value
-                return f"state.rewrite('totp', {json.dumps(value)});"
+            if not value:
+                if not self._values.totp:
+                    self._clicks_left[page] = 0  # the old one is not sent: the user's turn
+                return None
+            self._written["totp"] = value
+            return f"state.rewrite('totp', {json.dumps(value)});"
         for kind, how in report["wants"].items():
             if kind in self._written:
                 return self._stop(page, f"The login page asks for the {WHAT[kind]} again.")
