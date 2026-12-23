@@ -726,7 +726,9 @@ function clickOne() {
     if (!(state.permit > now)) { state.asks = true; return; }
     state.permit = 0;
     // A code that has just expired is not sent: the window brings a new one.
-    if (state.wrote?.totp?.value && Date.now() >= state.until) { state.late = true; return; }
+    var code = state.wrote?.totp;
+    if (code?.isConnected && code.value && Date.now() >= state.until) { state.late = true; return; }
+    state.until = Infinity;  // this click sends it
     state.last = now;
     state.clicked.set(elem, [now, (state.clicked.get(elem)?.[1] ?? 0) + 1]);
     elem.dispatchEvent(new Event("focus"));
