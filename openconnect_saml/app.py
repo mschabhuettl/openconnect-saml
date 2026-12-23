@@ -505,6 +505,7 @@ def _run_with_reconnect(
 
     attempt = 0
     without_tunnel = 0
+    fresh_login = True
     try:
         while True:
             started = time.monotonic()
@@ -559,7 +560,9 @@ def _run_with_reconnect(
                 handle_disconnect(cfg.on_disconnect)
                 return rc
 
-            if time.monotonic() - started < TUNNEL_UP_SECONDS:
+            if not fresh_login:
+                pass  # it ran with the answer of an older login: says nothing
+            elif time.monotonic() - started < TUNNEL_UP_SECONDS:
                 without_tunnel += 1
             else:
                 without_tunnel = 0
@@ -609,8 +612,10 @@ def _run_with_reconnect(
                 handle_disconnect(cfg.on_disconnect)
                 return 0
 
+            fresh_login = False
             try:
                 auth_response, selected_profile = _login(args, cfg)
+                fresh_login = True
             except KeyboardInterrupt:
                 logger.warning("CTRL-C pressed during re-authentication, exiting")
                 if tracker:
