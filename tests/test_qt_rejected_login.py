@@ -14,6 +14,27 @@ pytest.importorskip("PyQt6.QtWebEngineWidgets", exc_type=ImportError)
 BUTTON = '<input type=submit id=idSIButton9 value="Sign in">'
 OFF_SCREEN = "position: fixed; bottom: 0; right: 0; height: 0; width: 0; opacity: 0"
 
+
+def microsoft_like(hidden):
+    """User name and password on one page, then "Stay signed in?" on the next.
+    Both have a password field that nobody sees."""
+    return [
+        f"<input type=email name=loginfmt><input type=password name=passwd style='{hidden}'>"
+        f"{BUTTON}<script>var [user, password, button] = document.querySelectorAll('input');"
+        "button.onclick = () => { if (user.type == 'hidden') { return true; }"
+        " user.type = 'hidden'; password.style = ''; return false; };</script>",
+        f"<p>Stay signed in?</p><input type=password name=passwd style='{hidden}'>"
+        f"<input type=checkbox id=KmsiCheckboxField name=kmsi>{BUTTON}",
+        "<p>Welcome</p>",
+    ]
+
+
+GOOD_LOGINS = {
+    "field without a size": microsoft_like(OFF_SCREEN),
+    "field moved off the screen": microsoft_like("position: absolute; left: -5000px"),
+}
+GOOD = [["pw-123"], ["on"]]
+
 # For each login the pages it shows, one after the other; the last one again and again.
 LOGINS = {
     "rejected password": [
@@ -64,7 +85,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         form = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
         name = names[int(self.path.strip("/"))]
-        posts[name].append(sorted(form.get("passwd", []) + form.get("otc", [])))
+        posts[name].append(sorted(form.get("passwd", []) + form.get("otc", []) + form.get("kmsi", [])))
         self.answer()
 
     def log_message(self, *args):
@@ -131,19 +152,21 @@ def run(logins, *options):
 
 
 def test_password_and_code_go_to_a_host_once():
-    posts, refused, _ = run(LOGINS)
+    posts, refused, _ = run({**LOGINS, **GOOD_LOGINS})
     # Every request with a form is here, also one without the password.
     assert posts == {
         "rejected password": [["pw-123"]],
         "rejected one-time code": [["123456"]],
         "user name, then password": [[], ["pw-123"]],
         "page that is busy": [["pw-123"]],
+        **dict.fromkeys(GOOD_LOGINS, GOOD),
     }
     assert refused == {
         "rejected password": ["password"],
         "rejected one-time code": ["totp"],
         "user name, then password": [],
         "page that is busy": [],
+        **dict.fromkeys(GOOD_LOGINS, []),
     }
 
 
@@ -154,3 +177,10 @@ def test_hidden_window_ends_the_login_when_the_page_asks_again():
     assert posts == {name: [["pw-123"]]}
     assert refused == {name: ["password"]}
     assert not waited_to_the_end
+
+
+def test_hidden_window_goes_through_a_login_with_fields_nobody_sees():
+    posts, refused, waited_to_the_end = run(GOOD_LOGINS, "-platform", "minimal")
+    assert posts == dict.fromkeys(GOOD_LOGINS, GOOD)
+    assert refused == dict.fromkeys(GOOD_LOGINS, [])
+    assert waited_to_the_end
