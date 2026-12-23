@@ -391,6 +391,21 @@ class TestOncePerLogin:
         assert post.call_count == 1
         assert post.call_args.kwargs["data"]["passwd"] == "testpass123"
 
+    def test_rejected_password_is_sent_once_to_a_form_that_changes(self, headless_auth):
+        """Many login pages give the form another address each time, and other fields."""
+        pages = [
+            _page(
+                self.URL,
+                LOGIN_FORM.replace("/check", f"/check?execution=e1s{n}").replace(
+                    "</form>", f'<input type="hidden" name="try{n}" value="1"></form>'
+                ),
+            )
+            for n in range(20)
+        ]
+        result, post = self._login(headless_auth, pages)
+        assert isinstance(result, LoginRefusedError)
+        assert post.call_count == 1
+
     def test_rejected_code_is_sent_once(self, headless_auth):
         pages = [_page(self.URL, CODE_FORM)] * 20
         result, post = self._login(headless_auth, pages)

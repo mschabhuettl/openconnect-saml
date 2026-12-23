@@ -341,7 +341,7 @@ class Authenticator:
                 token_name = str(auth_request_response.token_cookie_name)
                 if token_name in cookies:
                     return cookies[token_name]
-                raise AuthenticationError(
+                raise LoginNotCompletedError(
                     f"SSO token cookie '{token_name}' not found after Chrome authentication"
                 )
 
@@ -373,6 +373,10 @@ class Authenticator:
 
 class AuthenticationError(Exception):
     pass
+
+
+class LoginNotCompletedError(AuthenticationError):
+    """The login in the browser ended without a result."""
 
 
 class AuthResponseError(AuthenticationError):
