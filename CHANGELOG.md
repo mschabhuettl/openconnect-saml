@@ -14,7 +14,8 @@ A safety fix for one corner of `--headless`. Nothing else changes.
 ### Security
 
 - `--headless`, while it waits for a login in your own browser (the
-  fallback when it cannot do the login itself, only with a terminal): a
+  fallback when it cannot do the login itself; since 0.29.2 only with a
+  terminal, before that also without one, as in a systemd unit): a
   web page open in a browser on the same machine could send a value of
   its own to the local address the program waits at, at a fixed port and
   path. The program took it for the result of your login and connected
@@ -36,7 +37,9 @@ A safety fix for one corner of `--headless`. Nothing else changes.
 ### Fixed
 
 - The value is taken as it stands in the address. Before, a `+` in it
-  became a blank and a `&` cut it off.
+  became a blank and a `&` cut it off. A percent sequence such as `%3D`
+  is no longer decoded either: a script that hands the value over must
+  not encode it.
 - A connection to the local address that sends nothing no longer holds up
   the next one, and the address opened as printed, with `VALUE` not
   replaced, no longer uses up the one attempt.
