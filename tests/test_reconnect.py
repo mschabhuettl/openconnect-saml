@@ -264,11 +264,16 @@ class TestOpenconnectDoesNotStayUp:
         # more after a login that worked: three in all that count.
         assert (rc, connect.call_count) == (1, 1 + 5 + 2)
 
-    def test_a_tunnel_that_the_local_mode_saw_up_does_not_count(self):
+    @pytest.mark.parametrize(("up_in_rounds", "rounds"), [(range(6), 6), ([0], 4)])
+    def test_a_tunnel_that_the_local_mode_saw_up_does_not_count(self, up_in_rounds, rounds):
+        """``up_in_rounds``: in which runs of openconnect the ports could be used.
+        What one run saw does not hold for the next."""
         local = MagicMock()
+        ran = iter(range(6))
 
         def openconnect(*args, **kwargs):
-            local.was_up = True
+            if next(ran) in up_in_rounds:
+                local.was_up = True
             return 1
 
         with (
@@ -283,7 +288,13 @@ class TestOpenconnectDoesNotStayUp:
             _run_with_reconnect(
                 MagicMock(), MagicMock(), MagicMock(), MagicMock(), max_retries=6, local=local
             )
-        assert connect.call_count == 6
+        assert connect.call_count == rounds
+
+    def test_started_by_hand_in_a_terminal_that_systemd_started_it_ends(self):
+        """Such a terminal hands on the variable that marks a unit."""
+        with patch("sys.stdin") as stdin:
+            stdin.isatty.return_value = True
+            assert self._run([2, 2, 2], unit=True) == (1, 3, 2)
 
     def test_a_tunnel_with_the_answer_of_an_older_login_starts_the_count_again(self):
         ran = iter([2, 2, 600, 2, 2, 2])

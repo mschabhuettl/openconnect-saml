@@ -464,6 +464,8 @@ RECONNECT_BACKOFF = [30, 60, 120, 300]
 # openconnect that ends this soon after a login had no tunnel worth the
 # name, and after this many times in a row another login changes nothing.
 # With --local the program knows whether the tunnel was up, and goes by that.
+# The time includes an on-connect hook and a wait for the sudo password: one
+# of 30 seconds or more reads as a tunnel that was up, and it goes on as before.
 TUNNEL_UP_SECONDS = 30
 ROUNDS_WITHOUT_TUNNEL = 3
 
@@ -570,7 +572,10 @@ def _run_with_reconnect(
             if without_tunnel >= ROUNDS_WITHOUT_TUNNEL:
                 # A unit would be started again at once, with the short pauses
                 # of a new run: there the pause below, which grows, is the limit.
-                in_unit = bool(os.environ.get("INVOCATION_ID"))
+                # A terminal that systemd started hands the variable on, so a
+                # terminal on stdin means a start by hand. When in doubt it goes on.
+                in_unit = bool(os.environ.get("INVOCATION_ID")) and not sys.stdin.isatty()
+            if without_tunnel >= ROUNDS_WITHOUT_TUNNEL and fresh_login:
                 logger.error(
                     f"The login works, but openconnect ended {without_tunnel} times in a row "
                     "right after it"
