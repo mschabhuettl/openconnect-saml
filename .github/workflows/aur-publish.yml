@@ -23,10 +23,13 @@ jobs:
         env:
           GIVEN: ${{ github.event.inputs.version || github.event.client_payload.version }}
         run: |
-          # From the release that asked for it, or typed in by hand.
+          # From the release that asked for it, or typed in by hand. A release
+          # from a branch cut before this was handed over says nothing: then it
+          # is the tag made last, wherever it is, not the latest one on main.
           VERSION="${GIVEN#v}"
           if [ -z "$VERSION" ]; then
-            VERSION=$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//')
+            VERSION=$(git for-each-ref --sort=-creatordate --count=1 \
+              --format='%(refname:short)' refs/tags | sed 's/^v//')
           fi
           if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
             echo "::error::Not a version: $VERSION"
