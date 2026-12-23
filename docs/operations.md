@@ -35,8 +35,12 @@ openconnect-saml connect work --reconnect --max-retries 5
 ```
 
 Logs in again if the connection drops, after 30, 60, 120 and then every 300
-seconds. Without `--max-retries` it does not give up. For this to work
-unattended, the login must not need your input.
+seconds. Without `--max-retries` it does not give up while the gateway
+cannot be reached. For this to work unattended, the login must not need
+your input.
+
+If the new login is refused, for example because the password has changed,
+it is not tried again: the program ends with exit code 27.
 
 ## systemd
 
@@ -53,7 +57,19 @@ openconnect-saml service uninstall --server vpn.example.com
 
 - `-u` is the VPN user. `--user` means a unit for your account, as with
   `systemctl --user`.
-- Log in once by hand first, so that the password is in the keyring.
+- The unit logs in [without a browser](browsers.md#without-a-browser), with
+  nobody to ask. It needs the password in the keyring (log in once by hand
+  first) and, if the login wants a one-time code, a
+  [configured source for it](authentication.md#one-time-codes-totp). A login that needs an
+  approval on your phone, a security key or a browser window does not work
+  in a unit. Try it first:
+  `openconnect-saml connect --server vpn.example.com -u alice@example.com --headless --authenticate >/dev/null`
+- After a failed login the unit stays stopped (exit code 27) until you
+  start it again, so that a wrong password is not sent again and again.
+  If the gateway cannot be reached or the connection drops, it starts
+  again after 30 seconds as before. Units installed with a version before
+  0.29.2 do not have this: run the same `service install` command again,
+  then `service stop` and `service start`. `doctor` shows such units.
 - `openconnect` needs root, so `sudo` must be able to start it without a
   password.
 - Without `loginctl enable-linger` the unit stops when you log out.

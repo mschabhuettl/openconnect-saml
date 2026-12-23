@@ -26,3 +26,9 @@ def _no_real_config(tmp_path_factory, monkeypatch):
     directory = str(tmp_path_factory.mktemp("config"))
     monkeypatch.setattr(xdg.BaseDirectory, "xdg_config_home", directory)
     monkeypatch.setattr(xdg.BaseDirectory, "xdg_config_dirs", [directory])
+
+
+@pytest.fixture
+def terminal(monkeypatch):
+    """A person at a terminal, who can open the address of a login in a browser."""
+    monkeypatch.setattr("openconnect_saml.headless._has_terminal", lambda: True)

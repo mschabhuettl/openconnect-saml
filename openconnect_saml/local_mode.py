@@ -34,6 +34,9 @@ logger = structlog.get_logger()
 
 EXIT_MISSING = 20
 EXIT_PORT = 26
+# The login was refused or cannot be done. Not a code that ``openconnect``
+# returns, so a systemd unit can tell it from a lost tunnel.
+EXIT_LOGIN_FAILED = 27
 START_TIMEOUT = 60
 _LABEL = r"[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?"
 _HOST = re.compile(rf"{_LABEL}(?:\.{_LABEL})*")

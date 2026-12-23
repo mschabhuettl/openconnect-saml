@@ -97,6 +97,7 @@ clicked, without the values.
 | 21 | 2FAuth is not configured, or `--strap` without `cryptography` |
 | 22, 23, 24, 25 | Bitwarden, 1Password, pass or KeePassXC is not configured |
 | 26 | A port for `--socks` or `--forward` cannot be opened |
+| 27 | The login was refused or could not be completed |
 | 130 | Stopped with Ctrl-C |
 
 Once the tunnel has started, the exit code of `openconnect` is returned.

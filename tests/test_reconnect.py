@@ -5,7 +5,12 @@ from __future__ import annotations
 import argparse
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+import requests
+
 from openconnect_saml.app import RECONNECT_BACKOFF, _run_with_reconnect
+from openconnect_saml.authenticator import AuthenticationError, AuthResponseError
+from openconnect_saml.headless import HeadlessAuthError
 
 
 class TestReconnectBackoff:
@@ -150,6 +155,38 @@ class TestRunWithReconnect:
         _run_with_reconnect(args, cfg, MagicMock(), MagicMock(), max_retries=3)
         # After first failure + reauth failure, continues to try again
         assert mock_sleep.call_count >= 1
+
+
+class TestLoginFailsOnReconnect:
+    """After a lost tunnel a refused login ends the run; other errors are tried again."""
+
+    def _run(self, error):
+        with (
+            patch("openconnect_saml.app._run", new_callable=AsyncMock) as login,
+            patch("openconnect_saml.app.run_openconnect", return_value=1) as connect,
+            patch("openconnect_saml.app.handle_disconnect"),
+            patch("time.sleep"),
+        ):
+            login.side_effect = [error, (MagicMock(), MagicMock())]
+            rc = _run_with_reconnect(
+                MagicMock(), MagicMock(), MagicMock(), MagicMock(), max_retries=3
+            )
+        return rc, login.call_count, connect.call_count
+
+    @pytest.mark.parametrize(
+        "error", [HeadlessAuthError("asks again"), AuthenticationError("no token")]
+    )
+    def test_refused_login_is_not_tried_again(self, error):
+        assert self._run(error) == (27, 1, 1)
+
+    @pytest.mark.parametrize(
+        "error",
+        [requests.ConnectionError("down"), AuthResponseError("odd answer"), OSError("x")],
+    )
+    def test_other_errors_are_tried_again(self, error):
+        rc, logins, connects = self._run(error)
+        assert rc == 1  # of openconnect, when the retries are used up
+        assert logins == 2 and connects == 3
 
 
 class TestReconnectKeepsConnectionOptions:

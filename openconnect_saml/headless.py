@@ -81,6 +81,23 @@ class EntraAuthError(HeadlessAuthError):
     """Raised when the scripted Microsoft Entra ID login fails."""
 
 
+class LoginRefusedError(HeadlessAuthError):
+    """The login page rejected the password or the one-time code."""
+
+
+def _is_temporary(exc) -> bool:
+    """A login page that cannot be reached or has a server error is no failed
+    login: such errors are passed on as they are, so that the caller can try
+    again later."""
+    if isinstance(exc, requests.HTTPError):
+        return exc.response is not None and exc.response.status_code >= 500
+    return isinstance(exc, (requests.ConnectionError, requests.Timeout))
+
+
+def _has_terminal() -> bool:
+    return any(s is not None and s.isatty() for s in (sys.stdin, sys.stdout, sys.stderr))
+
+
 class HeadlessAuthenticator:
     """Authenticate to a SAML SSO endpoint without a browser.
 
@@ -208,6 +225,7 @@ class HeadlessAuthenticator:
         token_cookie_name = str(auth_request_response.token_cookie_name)
 
         is_entra = _is_ms_entra_idp(login_url)
+        failure = ""
 
         # Priority 1: External auth script
         if self.auth_script and self.credentials.username and self.credentials.password:
@@ -248,6 +266,8 @@ class HeadlessAuthenticator:
                     if token:
                         return token
                 except Exception as exc:
+                    if _is_temporary(exc):
+                        raise
                     # Keep the actionable cause (wrong creds, FIDO2-only
                     # tenant, federated tenant, ...) and append the
                     # ``--browser chrome`` hint so users have both the
@@ -265,21 +285,32 @@ class HeadlessAuthenticator:
                     )
                     if token:
                         return token
-                except EntraAuthError:
+                except (EntraAuthError, LoginRefusedError):
                     raise
                 except HeadlessAuthError as exc:
+                    failure = str(exc)
                     logger.warning(
                         "Automatic headless auth failed, falling back to callback server",
                         error=str(exc),
                     )
                 except Exception as exc:
+                    if _is_temporary(exc):
+                        raise
+                    failure = str(exc)
                     logger.warning(
                         "Automatic headless auth failed unexpectedly, "
                         "falling back to callback server",
                         error=str(exc),
                     )
 
-        # Fallback: callback server
+        # Fallback: callback server. It prints an address for a person to open
+        # in a browser; without a terminal there is nobody to read it.
+        if not _has_terminal():
+            raise HeadlessAuthError(
+                (failure.rstrip(".") or "The login without a browser is not possible")
+                + ". There is no terminal to show the address for a login in a browser, "
+                "so the program does not wait for one."
+            )
         logger.info("Starting callback server for browser-based authentication")
         token = await asyncio.get_event_loop().run_in_executor(
             None,
@@ -310,6 +341,9 @@ class HeadlessAuthenticator:
         resp = self.session.get(login_url, timeout=self.timeout, allow_redirects=True)
         resp.raise_for_status()
 
+        # Forms that were sent in this login, and whether the password or the
+        # code was in them
+        answered: dict[tuple, bool] = {}
         max_steps = 20
         for step in range(max_steps):
             current_url = resp.url
@@ -332,6 +366,8 @@ class HeadlessAuthenticator:
                         current_url, login_final_url, token_cookie_name, resp=resp
                     )
                 except Exception as exc:
+                    if _is_temporary(exc):
+                        raise
                     raise EntraAuthError(f"{exc}\n\n{_ENTRA_HEADLESS_HINT}") from exc
 
             # Check if we've reached the final URL
@@ -392,8 +428,23 @@ class HeadlessAuthenticator:
             for name in fields:
                 form_data[name] = fields[name] or ""
 
+            # A form that comes back after it got the password or the code has
+            # rejected them. Nothing is sent to it a second time.
+            asked = (action, method, tuple(sorted(form_data)))
+            if answered.get(asked):
+                raise LoginRefusedError(
+                    "The login page asks for the password or the one-time code again. "
+                    "They are not sent a second time: check them and start the login again."
+                )
+            if asked in answered:
+                raise HeadlessAuthError("The login page asks for a password that is not saved.")
+
             # Fill in credentials
+            secrets_before = dict(form_data)
             filled = self._fill_form(form, form_data, doc)
+            sent_secret = self._filled_secret(form, secrets_before, form_data)
+            if sent_secret or form.xpath('.//input[@type="password"]'):
+                answered[asked] = sent_secret
 
             if not filled:
                 # Check if this is a SAML response form (auto-submit)
@@ -1002,6 +1053,17 @@ class HeadlessAuthenticator:
                 logger.debug("Filled TOTP field", field=name)
 
         return filled
+
+    def _filled_secret(self, form, before, after) -> bool:
+        """True if ``_fill_form`` put the password or a one-time code into the form."""
+        for name, value in after.items():
+            if value == before.get(name):
+                continue
+            el = form.xpath(f'.//input[@name="{name}"]')[0]
+            input_type = (el.get("type") or "text").lower()
+            if not (input_type in ("email", "text") and self._is_username_field(name.lower(), el)):
+                return True
+        return False
 
     @staticmethod
     def _is_username_field(name_lower, el):

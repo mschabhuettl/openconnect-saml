@@ -206,7 +206,11 @@ class _Handler(BaseHTTPRequestHandler):
                 }
             except Exception:
                 pass
-        # Always succeed; set the SSO token cookie and return a tiny success page.
+        if self.server_owner.refuse_login:
+            # As after a wrong password: the form again.
+            self._serve_login_form()
+            return
+        # Otherwise succeed; set the SSO token cookie and return a tiny success page.
         self.send_response(200)
         self.send_header("Set-Cookie", f"webvpn={SSO_TOKEN}; Path=/")
         self.send_header("Content-Type", "text/html")
@@ -226,9 +230,10 @@ class _Handler(BaseHTTPRequestHandler):
 class MockGateway:
     """HTTPS server combining mock gateway + mock SAML IdP on one origin."""
 
-    def __init__(self, host: str = "localhost", verbose: bool = False):
+    def __init__(self, host: str = "localhost", verbose: bool = False, refuse_login: bool = False):
         self.host = host
         self.verbose = verbose
+        self.refuse_login = refuse_login
         self.port = _free_port()
         self.url = f"https://{host}:{self.port}"
         self.request_log: list[dict] = []

@@ -83,11 +83,16 @@ If the login stops somewhere, see
 openconnect-saml --server vpn.example.com --user user@example.com --headless
 ```
 
+The password and the one-time code are sent once per login. If the page
+shows the same form again, it has rejected them, and the login ends there.
+
 If the login page needs something it cannot do, the program prints an
 address to open in a browser on the same machine and waits for the result
 at a local address. This only works if the gateway sends the browser back to
 that local address. If the program stops with a timeout, use one of the
-browsers above.
+browsers above. Without a terminal, as in a systemd unit or a cron job,
+there is nobody to open the address: the program does not wait and ends
+with exit code 27.
 
 `--allowed-hosts` limits
 [which hosts the login may visit](networking.md#limit-the-hosts-of-a-login).

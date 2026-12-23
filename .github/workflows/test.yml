@@ -47,6 +47,12 @@ jobs:
         run: |
           pip install -e ".[chrome]"
           playwright install --with-deps chromium
+      - name: A systemd of the user (the same job, for the unit of service install)
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        run: |
+          sudo loginctl enable-linger "$USER"
+          for i in $(seq 1 20); do [ -S "/run/user/$(id -u)/bus" ] && break; sleep 1; done
+          XDG_RUNTIME_DIR="/run/user/$(id -u)" systemctl --user show-environment >/dev/null
       - name: Run tests with coverage
         # ``set -o pipefail`` + ``tee`` is portable across bash and
         # Git Bash on Windows. Without the file capture the Windows
@@ -60,6 +66,7 @@ jobs:
           PYTHONIOENCODING: utf-8
           # In the job with Chromium its tests must run, not be skipped.
           OPENCONNECT_SAML_NEED_CHROMIUM: ${{ matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12' && '1' || '' }}
+          OPENCONNECT_SAML_NEED_SYSTEMD: ${{ matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12' && '1' || '' }}
         run: |
           set -o pipefail
           pytest -v --cov=openconnect_saml --cov-report=xml --cov-report=term-missing 2>&1 | tee pytest-output.txt

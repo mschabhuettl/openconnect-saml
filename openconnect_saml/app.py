@@ -27,6 +27,7 @@ from openconnect_saml.authenticator import (
     CHROME_HIDDEN_MODE,
     CHROME_MODE,
     HEADLESS_MODE,
+    AuthenticationError,
     Authenticator,
     AuthGroupSelectionError,
     AuthResponseError,
@@ -41,8 +42,14 @@ from openconnect_saml.config import (
     PassConfig,
     TwoFAuthConfig,
 )
+from openconnect_saml.headless import HeadlessAuthError
 from openconnect_saml.history import ConnectionTracker
-from openconnect_saml.local_mode import LocalMode, LocalModeError, check_openconnect_args
+from openconnect_saml.local_mode import (
+    EXIT_LOGIN_FAILED,
+    LocalMode,
+    LocalModeError,
+    check_openconnect_args,
+)
 from openconnect_saml.profile import get_profiles
 from openconnect_saml.redact import command_for_log
 from openconnect_saml.totp_providers import (
@@ -220,6 +227,9 @@ def _login_and_connect(args, cfg, local, _bail):
             "does this endpoint do SSO?), exiting"
         )
         return _bail(3)
+    except LOGIN_FAILURES as exc:
+        logger.error(_login_failure_message(exc))
+        return _bail(EXIT_LOGIN_FAILED)
 
     config.save(cfg)
 
@@ -433,6 +443,14 @@ def _setup_killswitch(args, cfg, selected_profile):
 # Backoff schedule for reconnection (seconds)
 RECONNECT_BACKOFF = [30, 60, 120, 300]
 
+LOGIN_FAILURES = (AuthenticationError, HeadlessAuthError)
+
+
+def _login_failure_message(exc) -> str:
+    # Only the headless login puts a text for the user into the exception.
+    reason = f": {exc}" if isinstance(exc, HeadlessAuthError) else ""
+    return f"The login failed{reason}"
+
 
 def _run_with_reconnect(
     args,
@@ -554,6 +572,16 @@ def _run_with_reconnect(
                 handle_disconnect(cfg.on_disconnect)
                 return 0
             except Exception as exc:
+                if isinstance(exc, LOGIN_FAILURES) and not isinstance(
+                    exc, (AuthResponseError, AuthGroupSelectionError)
+                ):
+                    # A refused login is not tried again and again: each try
+                    # would send the password once more.
+                    logger.error(f"{_login_failure_message(exc)}. Not connecting again.")
+                    if tracker:
+                        tracker.error("login failed on reconnect")
+                    handle_disconnect(cfg.on_disconnect)
+                    return EXIT_LOGIN_FAILED
                 logger.error("Re-authentication failed", error=str(exc))
                 if tracker:
                     tracker.error(f"re-auth failed: {exc}")

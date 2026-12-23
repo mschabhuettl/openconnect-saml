@@ -8,11 +8,13 @@ from unittest.mock import MagicMock, patch
 from urllib.parse import urlencode
 
 import pytest
+import requests
 
 from openconnect_saml.headless import (
     DEFAULT_CALLBACK_PORT,
     HeadlessAuthenticator,
     HeadlessAuthError,
+    LoginRefusedError,
 )
 
 
@@ -345,12 +347,145 @@ class TestAutoAuthenticate:
                 )
 
 
+def _http_error(status):
+    response = requests.Response()
+    response.status_code = status
+    return requests.HTTPError(f"{status} for url", response=response)
+
+
+def _page(url, body):
+    resp = MagicMock()
+    resp.url = url
+    resp.content = body.encode()
+    resp.text = body
+    resp.headers = {"content-type": "text/html"}
+    return resp
+
+
+LOGIN_FORM = """<html><body><form method="POST" action="https://login.example.com/check">
+<input type="text" name="username"><input type="password" name="passwd">
+</form></body></html>"""
+CODE_FORM = """<html><body><form method="POST" action="https://login.example.com/code">
+<input type="text" name="otc"></form></body></html>"""
+
+
+class TestOncePerLogin:
+    """A form that comes back has rejected what it got. It gets nothing twice."""
+
+    URL = "https://login.example.com/login"
+
+    def _login(self, auth, pages):
+        with (
+            patch.object(auth.session, "get", return_value=_page(self.URL, LOGIN_FORM)),
+            patch.object(auth.session, "post", side_effect=pages) as post,
+        ):
+            try:
+                token = auth._auto_authenticate(self.URL, "https://vpn.example.com/final", "t")
+            except HeadlessAuthError as exc:
+                token = exc
+        return token, post
+
+    def test_rejected_password_is_sent_once(self, headless_auth):
+        result, post = self._login(headless_auth, [_page(self.URL, LOGIN_FORM)] * 20)
+        assert isinstance(result, LoginRefusedError)
+        assert post.call_count == 1
+        assert post.call_args.kwargs["data"]["passwd"] == "testpass123"
+
+    def test_rejected_code_is_sent_once(self, headless_auth):
+        pages = [_page(self.URL, CODE_FORM)] * 20
+        result, post = self._login(headless_auth, pages)
+        assert isinstance(result, LoginRefusedError)
+        assert [call.kwargs["data"].get("otc") for call in post.call_args_list] == [None, "123456"]
+
+    def test_form_without_a_password_to_give_is_sent_once(self, headless_auth):
+        headless_auth.credentials.password = None
+        result, post = self._login(headless_auth, [_page(self.URL, LOGIN_FORM)] * 20)
+        assert "not saved" in str(result)
+        # Not a refusal: with a terminal the login in a browser is still offered.
+        assert not isinstance(result, LoginRefusedError)
+        assert post.call_count == 1
+
+    def test_password_then_code_goes_through(self, headless_auth):
+        done = _page("https://vpn.example.com/final", "<html><body>done</body></html>")
+        with patch.object(headless_auth, "_extract_token", return_value="token"):
+            result, post = self._login(headless_auth, [_page(self.URL, CODE_FORM), done])
+        assert result == "token"
+        assert post.call_count == 2
+
+
 class TestAsyncAuthenticate:
     """Test the main async authenticate method."""
 
     @pytest.mark.asyncio
-    async def test_falls_back_to_callback_on_auto_failure(
+    async def test_no_wait_for_a_browser_without_a_terminal(
         self, mock_credentials, mock_auth_response
+    ):
+        auth = HeadlessAuthenticator(credentials=mock_credentials, timeout=5)
+        with (
+            patch.object(auth, "_auto_authenticate", side_effect=HeadlessAuthError("nope")),
+            patch.object(auth, "_callback_authenticate") as callback,
+            pytest.raises(HeadlessAuthError, match="nope. There is no terminal"),
+        ):
+            await auth.authenticate(mock_auth_response)
+        callback.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_refused_login_is_not_handed_to_a_browser(
+        self, mock_credentials, mock_auth_response, terminal
+    ):
+        auth = HeadlessAuthenticator(credentials=mock_credentials, timeout=5)
+        with (
+            patch.object(auth, "_auto_authenticate", side_effect=LoginRefusedError("again")),
+            patch.object(auth, "_callback_authenticate") as callback,
+            pytest.raises(LoginRefusedError),
+        ):
+            await auth.authenticate(mock_auth_response)
+        callback.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_page_that_refuses_the_request_is_a_failed_login(
+        self, mock_credentials, mock_auth_response
+    ):
+        auth = HeadlessAuthenticator(credentials=mock_credentials, timeout=5)
+        with (
+            patch.object(auth, "_auto_authenticate", side_effect=_http_error(401)),
+            pytest.raises(HeadlessAuthError),
+        ):
+            await auth.authenticate(mock_auth_response)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "error",
+        [requests.ConnectionError("down"), requests.Timeout("slow"), _http_error(503)],
+        ids=["no connection", "timeout", "server error"],
+    )
+    async def test_unreachable_login_page_is_no_failed_login(
+        self, mock_credentials, mock_auth_response, terminal, error
+    ):
+        auth = HeadlessAuthenticator(credentials=mock_credentials, timeout=5)
+        with (
+            patch.object(auth, "_auto_authenticate", side_effect=error),
+            patch.object(auth, "_callback_authenticate") as callback,
+            pytest.raises(type(error)),
+        ):
+            await auth.authenticate(mock_auth_response)
+        callback.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_server_error_at_a_microsoft_login_is_no_failed_login(
+        self, mock_credentials, mock_auth_response
+    ):
+        mock_auth_response.login_url = "https://login.microsoftonline.com/x/saml2"
+        auth = HeadlessAuthenticator(credentials=mock_credentials, timeout=5)
+        with (
+            patch.object(auth, "_auto_authenticate_entra", side_effect=_http_error(503)),
+            pytest.raises(requests.HTTPError),
+        ):
+            await auth.authenticate(mock_auth_response)
+
+    @pytest.mark.asyncio
+    async def test_falls_back_to_callback_on_auto_failure(
+        self, mock_credentials, mock_auth_response, terminal
     ):
         """Test that authenticate falls back to callback when auto-auth fails."""
         auth = HeadlessAuthenticator(
@@ -383,7 +518,7 @@ class TestAsyncAuthenticate:
             mock_callback.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_no_credentials_goes_to_callback(self, mock_auth_response):
+    async def test_no_credentials_goes_to_callback(self, mock_auth_response, terminal):
         """Test that without credentials, goes straight to callback."""
         auth = HeadlessAuthenticator(
             credentials=None,

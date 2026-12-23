@@ -106,6 +106,29 @@ def test_authenticate_shell_against_mock_gateway(isolated_xdg, monkeypatch):
 
 
 @pytest.mark.integration
+def test_refused_login_gets_the_password_once_and_exits_with_27(isolated_xdg):
+    with MockGateway(refuse_login=True) as gw:
+        result = _run_cli(
+            "--server",
+            gw.url,
+            "--headless",
+            "--user",
+            "alice@example.com",
+            "--no-totp",
+            "--no-cert-check",
+            "--no-history",
+            "--reconnect",
+            stdin_input="dummy-password\n",
+        )
+
+    assert result.returncode == 27, result.stderr
+    assert "Traceback" not in result.stderr
+    assert "asks for the password" in result.stderr
+    sent = [r for r in gw.request_log if b"passwd=dummy-password" in r["body"]]
+    assert len(sent) == 1
+
+
+@pytest.mark.integration
 def test_authenticate_json_format(isolated_xdg, monkeypatch):
     """The ``--authenticate json`` form should produce parseable JSON."""
     import json

@@ -15,7 +15,12 @@ from pathlib import Path
 
 import structlog
 
-from openconnect_saml.local_mode import LocalModeError, parse_forward, parse_port
+from openconnect_saml.local_mode import (
+    EXIT_LOGIN_FAILED,
+    LocalModeError,
+    parse_forward,
+    parse_port,
+)
 
 logger = structlog.get_logger()
 
@@ -145,6 +150,8 @@ def generate_unit(
         ExecStart={exec_start}
         Restart=on-failure
         RestartSec=30
+        # Not after a failed login: each start would send the password again.
+        RestartPreventExitStatus={EXIT_LOGIN_FAILED}
         Environment=HOME={Path.home()}
 
         [Install]
@@ -206,11 +213,15 @@ def install(
         return 1
 
     sysctl = _systemctl_args(user_mode)
-    subprocess.run([*sysctl, "daemon-reload"], check=True)  # nosec
-    logger.info("Systemd unit installed", unit=unit_name)
-
-    subprocess.run([*sysctl, "enable", unit_name], check=True)  # nosec
-    logger.info("Systemd unit enabled", unit=unit_name)
+    for action in (["daemon-reload"], ["enable", unit_name]):
+        if subprocess.run([*sysctl, *action]).returncode != 0:  # nosec
+            logger.error(
+                f"The unit file was written, but `{' '.join([*sysctl, *action])}` failed. "
+                "See its message above.",
+                path=str(unit_path),
+            )
+            return 1
+    logger.info("Systemd unit installed and enabled", unit=unit_name)
 
     print(f"✓ Unit installed: {unit_path}")
     if user_mode:
@@ -254,7 +265,12 @@ def uninstall(server: str, user_mode: bool = False) -> int:
         logger.error("Permission denied. Run with sudo or as root.")
         return 1
 
-    subprocess.run([*sysctl, "daemon-reload"], check=True)  # nosec
+    if subprocess.run([*sysctl, "daemon-reload"]).returncode != 0:  # nosec
+        logger.error(
+            f"The unit file was removed, but `{' '.join(sysctl)} daemon-reload` failed. "
+            "See its message above."
+        )
+        return 1
     logger.info("Systemd unit removed", unit=unit_name)
     print(f"✓ Unit removed: {unit_path}")
     return 0

@@ -592,7 +592,7 @@ def test_wrong_password_is_reported_and_sent_once():
     assert auth.session.post.call_count == 2
 
 
-def test_entra_host_outside_allowed_hosts_gets_no_credentials():
+def test_entra_host_outside_allowed_hosts_gets_no_credentials(terminal):
     auth = _authenticator(allowed_hosts=["vpn.example.com"])
     auth.session.get.side_effect = [_login_page()]
 
@@ -600,7 +600,7 @@ def test_entra_host_outside_allowed_hosts_gets_no_credentials():
     auth.session.post.assert_not_called()
 
 
-def test_without_password_the_browser_fallback_stays():
+def test_without_password_the_browser_fallback_stays(terminal):
     auth = _authenticator(with_password=False)
     auth.session.get.side_effect = [_login_page(), _html("<html><body>No JS</body></html>")]
 

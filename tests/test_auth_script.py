@@ -171,7 +171,9 @@ class TestAuthScriptAsyncIntegration:
             mock_callback.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_auth_script_fallback_to_callback(self, mock_credentials, mock_auth_response):
+    async def test_auth_script_fallback_to_callback(
+        self, mock_credentials, mock_auth_response, terminal
+    ):
         """Test that script failure falls back to callback server."""
         auth = HeadlessAuthenticator(
             credentials=mock_credentials,
