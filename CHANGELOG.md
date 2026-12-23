@@ -86,11 +86,15 @@ Units need no reinstall for this, unless they are from before 0.29.2.
 - **The real Microsoft login in `--browser qt` is unproven with this
   version.** Pages built like it go through in the tests. If yours stops
   at a step, finish it by hand and please report it.
-- A login that needs the password on two pages, or that asks for the
-  password, a choice and the code without loading a new page in between,
-  now stops for you to go on by hand (Qt, Chrome) or ends with exit code
-  27 (`--headless`). There is no option to allow it. Please report such
-  a login.
+- A login that needs the password on two pages stops at the second one.
+  In `--browser qt` and `--browser chrome` you see the page with the
+  empty field and a line in the output: type the password and go on.
+  `--headless` ends with exit code 27. There is no option to allow it.
+  Please report such a login.
+- A login that asks for the password, a choice and the code without
+  loading a new page in between goes on by itself in `--browser qt` only
+  if the page takes the password out of its field after each step. If it
+  keeps it there, nothing more is clicked: click yourself.
 - What the program cannot prevent: a page whose own script sends what it
   was given more than once, a page that sends it on in another form, and
   a browser that repeats a request by itself after a redirect (Qt and
@@ -98,8 +102,9 @@ Units need no reinstall for this, unless they are from before 0.29.2.
 - A hidden Qt window can still wait without end on a page that rejects
   the login with a message only.
 - `--browser qt` allows one click for a password or code it wrote. On a
-  page where the first thing to click is not the button that sends the
-  form, for example a checkbox, the login stops there for you to go on.
+  page where the first thing its rules click is not the button that
+  sends the form, for example a checkbox, the form stays filled in and
+  is not sent: click the button yourself.
 
 ## [0.29.3] – 2026-12-23
 
