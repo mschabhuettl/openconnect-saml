@@ -8,7 +8,6 @@ import socket
 import threading
 import time
 from unittest.mock import MagicMock, patch
-from urllib.parse import urlencode
 
 import pytest
 import requests
@@ -302,7 +301,15 @@ class TestHandingOverTheCookie:
         requests.get(f"{address}{secret}?sso=mine", timeout=5)
         assert end() == "mine"
 
-    def test_connection_that_sends_nothing_does_not_hold_up_the_value(self, waiting, monkeypatch):
+    def test_form_sent_to_the_address_is_taken(self, waiting):
+        import requests
+
+        address, secret, end, _, _ = waiting
+        sent = requests.post(f"{address}{secret}", data={"sso": "post-token-value"}, timeout=5)
+        assert sent.status_code == 200
+        assert end() == "post-token-value"
+
+    def test_connection_that_sends_nothing_does_not_hold_up_the_value(self, waiting):
         import requests
 
         address, secret, end, _, _ = waiting
@@ -345,91 +352,6 @@ class TestHandingOverTheCookie:
 
 class TestCallbackServer:
     """Test the local callback HTTP server approach."""
-
-    @pytest.mark.skipif(True, reason="Integration test: requires real HTTP server timing")
-    def test_callback_receives_token_get(self, mock_credentials, mock_auth_response):
-        """Test that the callback server accepts GET with token parameter."""
-        auth = HeadlessAuthenticator(
-            credentials=mock_credentials,
-            timeout=5,
-            callback_port=0,  # Random port
-            callback_timeout=10,
-        )
-
-        # We need to test the callback server mechanism
-        # Start it in a thread and send a request
-        result = {}
-
-        def run_callback():
-            try:
-                token = auth._callback_authenticate(
-                    str(mock_auth_response.login_url),
-                    str(mock_auth_response.login_final_url),
-                    str(mock_auth_response.token_cookie_name),
-                )
-                result["token"] = token
-            except Exception as e:
-                result["error"] = e
-
-        thread = threading.Thread(target=run_callback)
-        thread.start()
-
-        # Give server time to start
-        time.sleep(0.5)
-
-        # Send callback request
-        import requests
-
-        port = auth.callback_port
-        resp = requests.get(
-            f"http://127.0.0.1:{port}/callback?sso-token=test-token-value",
-            timeout=5,
-        )
-        assert resp.status_code == 200
-
-        thread.join(timeout=5)
-        assert result.get("token") == "test-token-value"
-
-    @pytest.mark.skipif(True, reason="Integration test: requires real HTTP server timing")
-    def test_callback_receives_token_post(self, mock_credentials, mock_auth_response):
-        """Test that the callback server accepts POST with token."""
-        auth = HeadlessAuthenticator(
-            credentials=mock_credentials,
-            timeout=5,
-            callback_port=0,  # Random port
-            callback_timeout=10,
-        )
-
-        result = {}
-
-        def run_callback():
-            try:
-                token = auth._callback_authenticate(
-                    str(mock_auth_response.login_url),
-                    str(mock_auth_response.login_final_url),
-                    str(mock_auth_response.token_cookie_name),
-                )
-                result["token"] = token
-            except Exception as e:
-                result["error"] = e
-
-        thread = threading.Thread(target=run_callback)
-        thread.start()
-        time.sleep(0.5)
-
-        import requests
-
-        port = auth.callback_port
-        resp = requests.post(
-            f"http://127.0.0.1:{port}/callback",
-            data=urlencode({"sso-token": "post-token-value"}),
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
-            timeout=5,
-        )
-        assert resp.status_code == 200
-
-        thread.join(timeout=5)
-        assert result.get("token") == "post-token-value"
 
     def test_callback_timeout(self, mock_credentials, mock_auth_response):
         """Test that the callback server times out properly."""
