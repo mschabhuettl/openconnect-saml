@@ -574,7 +574,11 @@ def _run_with_reconnect(
                 # of a new run: there the pause below, which grows, is the limit.
                 # A terminal that systemd started hands the variable on, so a
                 # terminal on stdin means a start by hand. When in doubt it goes on.
-                in_unit = bool(os.environ.get("INVOCATION_ID")) and not sys.stdin.isatty()
+                try:
+                    by_hand = sys.stdin.isatty()
+                except (AttributeError, ValueError):  # no stdin, or a closed one
+                    by_hand = False
+                in_unit = bool(os.environ.get("INVOCATION_ID")) and not by_hand
             if without_tunnel >= ROUNDS_WITHOUT_TUNNEL and fresh_login:
                 logger.error(
                     f"The login works, but openconnect ended {without_tunnel} times in a row "

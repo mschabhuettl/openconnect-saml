@@ -208,7 +208,7 @@ class TestLoginFailsOnReconnect:
 class TestOpenconnectDoesNotStayUp:
     """A login that works does not help when openconnect ends at once."""
 
-    def _run(self, seconds, unit=False):
+    def _run(self, seconds, unit=False, stdin="not a terminal"):
         """``seconds``: how long openconnect ran each time before it ended with 1.
 
         After the last of them it is interrupted, as by the end of a unit."""
@@ -234,7 +234,10 @@ class TestOpenconnectDoesNotStayUp:
             patch("time.sleep", side_effect=sleep),
             patch("time.monotonic", side_effect=lambda: clock[0]),
             patch.dict("os.environ", {"INVOCATION_ID": "1"} if unit else {}),
+            patch("sys.stdin", None if stdin is None else MagicMock()) as input_,
         ):
+            if stdin is not None:
+                input_.isatty.return_value = stdin == "terminal"
             if not unit:
                 os.environ.pop("INVOCATION_ID", None)
             login.return_value = (MagicMock(), MagicMock())
@@ -292,9 +295,10 @@ class TestOpenconnectDoesNotStayUp:
 
     def test_started_by_hand_in_a_terminal_that_systemd_started_it_ends(self):
         """Such a terminal hands on the variable that marks a unit."""
-        with patch("sys.stdin") as stdin:
-            stdin.isatty.return_value = True
-            assert self._run([2, 2, 2], unit=True) == (1, 3, 2)
+        assert self._run([2, 2, 2], unit=True, stdin="terminal") == (1, 3, 2)
+
+    def test_in_a_unit_without_stdin_it_goes_on(self):
+        assert self._run([2] * 100, unit=True, stdin=None)[0] == 0
 
     def test_a_tunnel_with_the_answer_of_an_older_login_starts_the_count_again(self):
         ran = iter([2, 2, 600, 2, 2, 2])
