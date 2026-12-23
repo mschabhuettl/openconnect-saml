@@ -22,7 +22,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import TYPE_CHECKING
-from urllib.parse import parse_qs, quote_plus, unquote, urljoin, urlparse
+from urllib.parse import parse_qs, quote_plus, urljoin, urlparse
 
 import requests
 import structlog
@@ -1224,15 +1224,14 @@ class HeadlessAuthenticator:
                 if not self._is_ours():
                     return
                 parsed = urlparse(self.path)
-                # Not parse_qs: a value typed into the address bar keeps its "+".
-                params = {
-                    name: [unquote(value)]
-                    for name, _, value in (pair.partition("=") for pair in parsed.query.split("&"))
-                }
+                params = parse_qs(parsed.query)
 
-                # Try to get token from query params
+                # The value of the cookie as it was put into the address, with
+                # every "+", "%" and "&" of it: all that follows its name.
                 token = None
-                if token_cookie_name in params:
+                if parsed.query.startswith(f"{token_cookie_name}="):
+                    token = parsed.query[len(token_cookie_name) + 1 :]
+                elif token_cookie_name in params:
                     token = params[token_cookie_name][0]
 
                 # Check common parameter names

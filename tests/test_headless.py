@@ -259,8 +259,9 @@ class TestHandingOverTheCookie:
         import requests
 
         address, secret, end, bound, _ = waiting
-        assert requests.get(f"{address}{secret}?sso=ab+c/d%3D", timeout=5).status_code == 200
-        assert end() == "ab+c/d="  # as typed: the plus sign is no blank
+        value = "ab+c/d%3D&e=f%2Bg"  # signs a cookie may hold, and none of them is changed
+        assert requests.get(f"{address}{secret}?sso={value}", timeout=5).status_code == 200
+        assert end() == value
         assert bound == ["127.0.0.1"]
 
     def test_after_one_value_nothing_listens_any_more(self, waiting):
