@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `--browser qt`: a one-time code that expires in the moment before its
+  click is not sent any more. A new one is written first.
+
 ## [0.30.0] – 2026-12-23
 
 A safety fix, and the last of three. 0.29.2 and 0.29.3 limited how often a

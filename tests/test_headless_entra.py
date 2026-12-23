@@ -7,14 +7,20 @@ in a queue. That covers the full sequence (initial GET → ``$Config``
 extract → ``GetCredentialType`` → password POST → optional TOTP →
 optional KMSI → SAMLResponse form auto-submit) without requiring a
 real Entra tenant.
+
+With the session replaced, the count of what goes out never sees these
+requests. ``TestThroughTheWireCount`` at the end runs whole logins through
+the real session.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 from unittest.mock import MagicMock
 
 import pytest
+import requests
 
 from openconnect_saml.headless import HeadlessAuthenticator, HeadlessAuthError
 
@@ -634,3 +640,71 @@ def test_fallback_text_goes_to_stderr(capsys):
     out, err = capsys.readouterr()
     assert out == ""
     assert GATEWAY_LOGIN in err
+
+
+class _Wire(requests.adapters.BaseAdapter):
+    """Answers the requests of a real session, one after the other, and keeps them."""
+
+    def __init__(self, *answers):
+        super().__init__()
+        self.answers = list(answers)
+        self.requests = []
+
+    def send(self, request, **kwargs):
+        self.requests.append(request)
+        body, url, cookies = self.answers.pop(0)
+        response = requests.Response()
+        response.status_code = 200
+        response.url = url or request.url
+        response.request = request
+        response._content = (body if isinstance(body, str) else json.dumps(body)).encode()
+        response.encoding = "utf-8"
+        response.cookies.update(cookies or {})
+        return response
+
+    def close(self):
+        pass
+
+
+class TestThroughTheWireCount:
+    """The other tests here replace the session, so the count of what goes out
+    (``HeadlessAuthenticator._count``) never sees their requests. These run a
+    whole login through the real session."""
+
+    def _login(self, *answers):
+        creds = MagicMock(username="alice@example.com", password="hunter2", totp="123456")
+        auth = HeadlessAuthenticator(credentials=creds, timeout=5)
+        wire = _Wire(*answers)
+        auth.session.mount("https://", wire)
+        try:
+            result = auth._auto_authenticate_entra(LOGIN_URL, FINAL_URL, COOKIE_NAME)
+        except HeadlessAuthError as exc:
+            result = exc
+        sent = [f"{r.url} {r.body if isinstance(r.body, str) else ''}" for r in wire.requests]
+        return result, sent
+
+    ASKS_FOR_CODE = (_config_html(extra='<input id="idTxtBx_SAOTCC_OTC">'), None, None)
+    START = [
+        (_config_html(), None, None),
+        ({"Credentials": {"HasPassword": True}}, None, None),
+    ]
+
+    def test_good_login_with_a_code_goes_through(self):
+        token, sent = self._login(
+            *self.START,
+            self.ASKS_FOR_CODE,
+            (_saml_form_html(), None, None),
+            ("done", FINAL_URL, {COOKIE_NAME: "TOKEN"}),
+        )
+        assert token == "TOKEN"
+        assert sum("hunter2" in request for request in sent) == 1
+        assert sum("otc=123456" in request for request in sent) == 1
+
+    def test_password_that_comes_back_in_the_next_form_is_not_sent_again(self):
+        """A page after the password that carries it in a field of its own."""
+        echo = _saml_form_html().replace(
+            "</form>", '<input type="hidden" name="passwd" value="hunter2"></form>'
+        )
+        result, sent = self._login(*self.START, (echo, None, None), ("done", FINAL_URL, None))
+        assert isinstance(result, HeadlessAuthError)
+        assert sum("hunter2" in request for request in sent) == 1

@@ -236,3 +236,21 @@ def test_code_that_expires_before_the_click_is_not_sent_without_a_new_one():
     posts, _, _, given = run({name: [page, "<p>Welcome</p>"]}, "2", "2")
     assert given[-1] is None
     assert posts == {name: []}
+
+
+def test_page_that_stays_after_the_code_is_clicked_on_when_the_code_has_expired():
+    """The code went out with the first click. That it is too old by the time
+    of the next one, 5 seconds later, does not matter any more."""
+    name = "code, then a question on the same page"
+    page = (
+        f"<input name=otc id=idTxtBx_SAOTCC_OTC>{BUTTON}<span id=more></span><script>"
+        "var [code, button] = document.querySelectorAll('input');"
+        "button.onclick = () => { if (!code.isConnected) { return true; }"
+        " fetch(location.href, {method: 'POST', body: 'otc=' + code.value}); code.remove();"
+        " more.innerHTML = 'Stay signed in? <input type=checkbox id=KmsiCheckboxField name=kmsi>';"
+        " return false; };</script>"
+    )
+    posts, refused, _, given = run({name: [page, "<p>Welcome</p>", "<p>Welcome</p>"]}, "2", "1000")
+    # The last code that was fetched went out, and none was fetched after it.
+    assert posts == {name: [[given[-1]], ["on"]]}
+    assert refused == {name: False}

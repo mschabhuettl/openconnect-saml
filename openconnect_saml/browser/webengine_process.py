@@ -513,7 +513,7 @@ autoFill();
                     self._clicks_left[page] = 0  # the old one is not sent: the user's turn
                 return None
             self._written["totp"] = value
-            return f"state.rewrite('totp', {json.dumps(value)});"
+            return f"state.rewrite('totp', {json.dumps(value)}); {self._good_until()}"
         for kind, how in report["wants"].items():
             if kind in self._written:
                 return self._stop(page, f"The login page asks for the {WHAT[kind]} again.")
@@ -522,11 +522,17 @@ autoFill();
                 if value:
                     self._written[kind] = value
                     self._clicks_left[page] = self._clicks_left.get(page, 0) + 1
+                    self._on_update(Released(kind))
+                    answer = f"state.write({json.dumps(kind)}, {json.dumps(value)});"
                     if kind == "totp":
                         self._code_page = page
-                    self._on_update(Released(kind))
-                    return f"state.write({json.dumps(kind)}, {json.dumps(value)});"
+                        answer += self._good_until()
+                    return answer
             return None  # nothing is clicked while the field is there
+        if report["late"] and page == self._code_page:
+            # The code expired before the click that was allowed: it was not made.
+            self._clicks_left[page] += 1
+            return "state.late = false;"
         if report["stop"] and self._written:
             return self._stop(page, "The login page has rejected the login.")
         if not report["asks"]:
@@ -543,6 +549,11 @@ autoFill();
                 return self._stop(page, "The login does not come to an end.")
             self._clicks_after += 1
         return "state.asks = false; state.permit = performance.now() + 2000;"
+
+    def _good_until(self):
+        """Tells the page until when its code may be clicked on, in its own clock."""
+        left = int((self._code_expires - time.time()) * 1000)
+        return f"state.until = Date.now() + {left};"
 
     def _stop(self, page, why):
         self._stopped.add(page)
@@ -630,6 +641,7 @@ REPORT = """(() => {
     var state = window.autoFillState;
     return state ? JSON.stringify({
         id: state.id, wants: state.wants ?? {}, asks: !!state.asks, stop: !!state.stop,
+        late: !!state.late,
         values: Array.from(document.querySelectorAll("input, textarea"), e => e.value)
             .filter(Boolean),
     }) : null;
@@ -713,6 +725,10 @@ function clickOne() {
     if (!elem) { return; }
     if (!(state.permit > now)) { state.asks = true; return; }
     state.permit = 0;
+    // A code that has just expired is not sent: the window brings a new one.
+    var code = state.wrote?.totp;
+    if (code?.isConnected && code.value && Date.now() >= state.until) { state.late = true; return; }
+    state.until = Infinity;  // this click sends it
     state.last = now;
     state.clicked.set(elem, [now, (state.clicked.get(elem)?.[1] ?? 0) + 1]);
     elem.dispatchEvent(new Event("focus"));

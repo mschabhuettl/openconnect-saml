@@ -25,8 +25,9 @@ code_expires = webengine_process.code_expires
 codes = json.loads(sys.argv[1])
 last_code = codes[-1]
 asked = []
-# One second before a code expires, and ahead of the clock in the page.
-now = [time.time() // 30 * 30 + 3629]
+# Five seconds before a code expires: time enough for the click. And ahead
+# of the clock in the page.
+now = [time.time() // 30 * 30 + 3625]
 
 class User:
     username = "user"
@@ -37,7 +38,7 @@ class User:
         asked.append(1)
         code = codes.pop(0)
         if code == "slow":
-            now[0] += 2  # The code expires before it arrives.
+            now[0] += 6  # The code expires before it arrives.
         return code
 
 PAGE = b'''<input id=idTxtBx_SAOTCC_OTC><input type=submit id=idSIButton9><script>
