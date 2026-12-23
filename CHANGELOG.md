@@ -21,10 +21,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failed login like any other: exit code 27, and a unit stays stopped
   until you start it again.
 
+- `--headless`, when it falls back to a login in your own browser: it
+  now says what to do. Before, it waited for the gateway to send the
+  result to a local address, which no gateway does, and timed out. The
+  local address has a new part that only the terminal shows; a request to
+  the old address `/callback` is answered with 404. If a script of yours
+  calls that address, take it from the output.
+
 ### Fixed
 
 - `--browser qt`: a one-time code that expires in the moment before its
   click is not sent any more. A new one is written first.
+
+### Not verified
+
+- The login in your own browser with `--headless`: whether a real gateway
+  accepts the value of the cookie when it is handed over by hand.
 
 ## [0.30.0] – 2026-12-23
 

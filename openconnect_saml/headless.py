@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import html
 import re
+import secrets
 import subprocess
 import sys
 import threading
@@ -1207,16 +1208,37 @@ class HeadlessAuthenticator:
         result = {"token": None, "error": None}  # nosec
         server_ready = threading.Event()
         server = None
+        # Any page in the user's browser can send a request to this port. Only
+        # who read the address in the terminal knows this part of it.
+        path = f"/{secrets.token_urlsafe(16)}/callback"
 
         class CallbackHandler(BaseHTTPRequestHandler):
+            # A connection that sends nothing does not hold up the next one.
+            timeout = 5
+
+            def _is_ours(self):
+                try:
+                    asked = urlparse(self.path).path.encode()
+                except ValueError:
+                    asked = b""
+                if secrets.compare_digest(asked, path.encode()):
+                    return True
+                self.send_error(404)
+                return False
+
             def do_GET(self):
                 """Handle GET callback with token in query params or cookies."""
+                if not self._is_ours():
+                    return
                 parsed = urlparse(self.path)
                 params = parse_qs(parsed.query)
 
-                # Try to get token from query params
+                # The value of the cookie as it was put into the address, with
+                # every "+", "%" and "&" of it: all that follows its name.
                 token = None
-                if token_cookie_name in params:
+                if parsed.query.startswith(f"{token_cookie_name}="):
+                    token = parsed.query[len(token_cookie_name) + 1 :]
+                elif token_cookie_name in params:
                     token = params[token_cookie_name][0]
 
                 # Check common parameter names
@@ -1224,7 +1246,9 @@ class HeadlessAuthenticator:
                     if key in params and not token:
                         token = params[key][0]
 
-                if token:
+                if token == "VALUE":  # the address as printed, not filled in
+                    self.send_error(400, "Put the value of the cookie in place of VALUE")
+                elif token:
                     result["token"] = token
                     self.send_response(200)
                     self.send_header("Content-Type", "text/html")
@@ -1246,6 +1270,8 @@ class HeadlessAuthenticator:
 
             def do_POST(self):
                 """Handle POST callback (some SAML flows POST the response)."""
+                if not self._is_ours():
+                    return
                 content_length = int(self.headers.get("Content-Length", 0))
                 body = self.rfile.read(content_length).decode("utf-8", errors="replace")
                 params = parse_qs(body)
@@ -1270,31 +1296,44 @@ class HeadlessAuthenticator:
                 )
 
             def log_message(self, format, *args):
-                """Suppress default HTTP server logging."""
-                logger.debug("Callback server", message=format % args)
+                """Suppress default HTTP server logging. Not the request line:
+                it holds the value that was handed over."""
+                logger.debug("Callback server got a request")
 
         try:
             server = HTTPServer(("127.0.0.1", self.callback_port), CallbackHandler)
         except OSError:
             # Port in use - try random port
             server = HTTPServer(("127.0.0.1", 0), CallbackHandler)
-            self.callback_port = server.server_address[1]
+        self.callback_port = server.server_address[1]
 
         server_ready.set()
-        callback_url = f"http://127.0.0.1:{self.callback_port}/callback"
+        callback_url = f"http://127.0.0.1:{self.callback_port}{path}"
 
         # Show the URL on stderr, stdout may be read by a script (--authenticate)
         separator = "=" * 70
         print(f"\n{separator}", file=sys.stderr)
-        print("HEADLESS AUTHENTICATION - Browser Required", file=sys.stderr)
+        print("LOGIN IN YOUR OWN BROWSER", file=sys.stderr)
         print(separator, file=sys.stderr)
-        print("\n  Open this URL in your browser:\n", file=sys.stderr)
-        print(f"  {login_url}", file=sys.stderr)
-        print("\n  After authenticating, you will be redirected.", file=sys.stderr)
-        print("  If prompted for a callback URL, use:\n", file=sys.stderr)
-        print(f"  {callback_url}", file=sys.stderr)
         print(
-            f"\n  Waiting for authentication (timeout: {self.callback_timeout}s)...",
+            "\n  1. Open this address in a browser on this machine and log in:\n", file=sys.stderr
+        )
+        print(f"     {login_url}", file=sys.stderr)
+        print(
+            "\n  2. The gateway does not send the result here by itself. When the login\n"
+            f"     is finished, look up the cookie named {token_cookie_name} that the\n"
+            f"     browser now holds for {urlparse(login_final_url).hostname or 'the gateway'}\n"
+            "     (developer tools, storage or application, cookies).",
+            file=sys.stderr,
+        )
+        print(
+            "\n  3. Open this address, with the value of the cookie in place of VALUE:\n",
+            file=sys.stderr,
+        )
+        print(f"     {callback_url}?{token_cookie_name}=VALUE", file=sys.stderr)
+        print(
+            "\n  The value lets anybody use your VPN session: do not pass it on.\n"
+            f"  Waiting for {self.callback_timeout} seconds.",
             file=sys.stderr,
         )
         print(f"{separator}\n", file=sys.stderr)
@@ -1314,8 +1353,9 @@ class HeadlessAuthenticator:
             return result["token"]
 
         raise HeadlessAuthError(
-            f"Callback server timed out after {self.callback_timeout}s. "
-            "No authentication response received."
+            f"The wait for the value of the cookie {token_cookie_name} timed out after "
+            f"{self.callback_timeout} seconds. A login in your own browser is not enough "
+            "by itself: see the three steps above, or use --browser qt or --browser chrome."
         )
 
     def _run_auth_script(self, login_url, login_final_url, token_cookie_name):
