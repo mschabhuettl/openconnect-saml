@@ -14,6 +14,7 @@ from openconnect_saml.authenticator import (
     AuthResponseError,
     LoginNotCompletedError,
 )
+from openconnect_saml.browser import Terminated
 from openconnect_saml.headless import HeadlessAuthError
 
 
@@ -182,6 +183,9 @@ class TestLoginFailsOnReconnect:
     )
     def test_refused_login_is_not_tried_again(self, error):
         assert self._run(error) == (27, 1, 1)
+
+    def test_closed_browser_window_ends_the_run_as_at_the_first_login(self):
+        assert self._run(Terminated()) == (2, 1, 1)
 
     @pytest.mark.parametrize(
         "error",

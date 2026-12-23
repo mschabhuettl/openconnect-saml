@@ -1052,8 +1052,13 @@ class HeadlessAuthenticator:
                     filled = True
                     logger.debug("Filled password field", field=name)
 
-            # TOTP fields
-            elif self._is_totp_field(name_lower, el) and totp:
+            # TOTP fields: only one that a user would type the code into
+            elif (
+                totp
+                and input_type in ("text", "tel", "number")
+                and not {"disabled", "readonly", "hidden"} & set(el.attrib)
+                and self._is_totp_field(name_lower, el)
+            ):
                 form_data[name] = totp
                 filled = True
                 logger.debug("Filled TOTP field", field=name)

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Stricter rules for where `--browser qt` and `--headless` fill in the
+  password and the one-time code. The details come with the release.
+
 ## [0.29.2] – 2026-12-23
 
 A safety fix for `--headless`, `--reconnect` and the units of

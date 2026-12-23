@@ -420,6 +420,35 @@ class TestOncePerLogin:
         assert not isinstance(result, LoginRefusedError)
         assert post.call_count == 1
 
+    @pytest.mark.parametrize(
+        "field",
+        [
+            '<input type="hidden" name="csrf_token" value="abc">',
+            '<input type="hidden" name="code" value="">',
+            '<input type="text" name="code" value="abc" disabled>',
+            '<input type="text" name="token" value="abc" readonly>',
+            '<input type="text" name="otp" value="abc" hidden>',
+            '<input type="submit" name="send_code" value="abc">',
+        ],
+    )
+    def test_code_only_goes_into_a_field_for_typing(self, headless_auth, field):
+        """A field named like a code that the user never types into keeps its value,
+        and the code form after it is not taken for a second request."""
+        first = _page(self.URL, LOGIN_FORM.replace("</form>", field + "</form>"))
+        done = _page("https://vpn.example.com/final", "<html><body>done</body></html>")
+        with (
+            patch.object(headless_auth.session, "get", return_value=first),
+            patch.object(
+                headless_auth.session, "post", side_effect=[_page(self.URL, CODE_FORM), done]
+            ) as post,
+            patch.object(headless_auth, "_extract_token", return_value="token"),
+        ):
+            token = headless_auth._auto_authenticate(self.URL, "https://vpn.example.com/final", "t")
+        assert token == "token"
+        sent = [call.kwargs["data"] for call in post.call_args_list]
+        assert "123456" not in sent[0].values()
+        assert sent[1]["otc"] == "123456"
+
     def test_password_then_code_goes_through(self, headless_auth):
         done = _page("https://vpn.example.com/final", "<html><body>done</body></html>")
         with patch.object(headless_auth, "_extract_token", return_value="token"):

@@ -72,7 +72,9 @@ from openconnect_saml.config import AutoFillRule, get_default_auto_fill_rules
 rules = [AutoFillRule(**rule) for rule in get_default_auto_fill_rules()["https://*"]]
 webengine_process.code_expires = lambda: time.time() + 60
 user = SimpleNamespace(username="user", password="secret", totp="123456")
-script = "function fill() {" + get_selectors(rules, user) + "} fill(); setInterval(fill, 1000);"
+# The window lets the page have the password and the code, see test_qt_rejected_login.
+released = "window.autoFillState = {last: -Infinity, released: {password: true, totp: true}};"
+script = released + "function fill() {" + get_selectors(rules, user) + "} fill(); setInterval(fill, 1000);"
 app = QApplication(sys.argv)
 views, result = [], {}
 pages, expected = json.loads(sys.stdin.read())

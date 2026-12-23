@@ -202,6 +202,10 @@ class WebBrowser(QWebEngineView):
         self._on_update = on_update
         self._auto_fill_rules = auto_fill_rules
         self._webauthn_request = None
+        # The hosts that were let have the password or the code in this login
+        self._released = set()
+        self._refused = set()
+        self._asking = False
         page = QWebEnginePage(profile, self)
         self.setPage(page)
         cookie_store = self.page().profile().cookieStore()
@@ -443,8 +447,59 @@ autoFill();
             self._code_timer = QTimer(self)
             self._code_timer.timeout.connect(self._check_code)
             self._code_timer.start(500)
+            self._wants_timer = QTimer(self)
+            self._wants_timer.timeout.connect(self._check_wants)
+            self._wants_timer.start(300)
 
         self.load(QUrl(url))
+
+    def _check_wants(self):
+        # One question at a time: a second answer to the same request of a
+        # page would be taken for the page asking again.
+        if self._asking:
+            return
+        self._asking = True
+        self.page().runJavaScript(
+            "JSON.stringify([location.host, Object.keys(window.autoFillState?.wants ?? {})])",
+            QWebEngineScript.ScriptWorldId.ApplicationWorld.value,
+            self._release,
+        )
+
+    def _release(self, wants):
+        """Let the page that shows a field for it have the password or the code.
+
+        Once for each host in a login. A host that asks again, on another
+        page, has rejected what it got: nothing is filled in or clicked there
+        any more, and the user goes on.
+        """
+        host, kinds = json.loads(wants or '["", []]')
+        if not kinds:
+            self._asking = False
+            return
+        asked = {(kind, host) for kind in kinds}
+        if asked & self._released:
+            answer = "state.refused = true;"
+            for kind, _host in sorted(asked & self._released - self._refused):
+                what = "one-time code" if kind == "totp" else kind
+                logger.warning(
+                    f"The login page asks for the {what} again. It is not filled in a "
+                    "second time: enter it yourself, or close the window and check it."
+                )
+            self._refused |= asked
+            if QApplication.platformName() == "minimal":
+                logger.error("Nobody can enter it in a hidden window: the login ends here.")
+                QApplication.quit()
+        else:
+            self._released |= asked
+            answer = (
+                f"Object.assign(state.released ??= {{}}, {json.dumps(dict.fromkeys(kinds, True))});"
+            )
+        self.page().runJavaScript(
+            f"{{ let state = window.autoFillState; if (state && location.host === {json.dumps(host)}) "
+            f"{{ state.wants = {{}}; {answer} }} }}",
+            QWebEngineScript.ScriptWorldId.ApplicationWorld.value,
+            lambda _result: setattr(self, "_asking", False),
+        )
 
     def _check_code(self):
         self.page().runJavaScript(
@@ -526,23 +581,44 @@ def code_expires():
 
 # Runs once a second. A click ends the round, and the next one has to wait: a
 # second click while the page still works on the first breaks logins at Entra.
-# The same element gets another one if other fields are visible now, or much later.
+# The same element gets another one if other fields are visible now, or much
+# later, and three at most.
+#
+# The password and the one-time code go into a field that the user can see,
+# and only after WebBrowser._release() said so for this page. Until then, and
+# after it said no, nothing is clicked either.
 CLICK_SCRIPT = """
 var state = window.autoFillState ??= {last: -Infinity};
-var clicks = [], visible = [];
+if (state.refused) { return; }
+var clicks = [], visible = [], waiting = false;
+function shown(elem) {
+    var box = elem.getBoundingClientRect();
+    return box.width > 0 && box.height > 0 && box.right > 0 && box.bottom > 0
+        && elem.checkVisibility({checkOpacity: true, checkVisibilityCSS: true,
+                                 opacityProperty: true, visibilityProperty: true});
+}
+function released(elem, kind) {
+    if (!shown(elem)) { return false; }
+    if (state.released?.[kind]) { return true; }
+    (state.wants ??= {})[kind] = true;
+    waiting = true;
+    return false;
+}
 function clickOne() {
     var now = performance.now();
     if (visible.join() !== state.visible) {
         state.visible = visible.join();
         state.clicked = new WeakMap();
     }
-    if (now - state.last < 5000) { return; }
+    if (waiting || now - state.last < 5000) { return; }
     // Only now, because filling a field can make the page draw its buttons again.
-    var elem = clicks.map(selector => document.querySelector(selector))
-        .find(e => e && now - (state.clicked.get(e) ?? -Infinity) >= 15000);
+    var elem = clicks.map(selector => document.querySelector(selector)).find(e => {
+        var [last, times] = (e && state.clicked.get(e)) ?? [-Infinity, 0];
+        return e && now - last >= 15000 && times < 3;
+    });
     if (!elem) { return; }
     state.last = now;
-    state.clicked.set(elem, now);
+    state.clicked.set(elem, [now, (state.clicked.get(elem)?.[1] ?? 0) + 1]);
     elem.dispatchEvent(new Event("focus"));
     elem.click();
 }
@@ -563,12 +639,16 @@ def get_selectors(rules, credentials):
             if value:
                 value = json.dumps(value)
                 expired = renewed = ""
+                # The user name goes into any field, the rest waits for the window.
+                found = "elem"
+                if rule.fill != "username":
+                    found = f"elem && released(elem, {json.dumps(rule.fill)})"
                 if rule.fill == "totp":
                     # Without a valid code, wait for WebBrowser._renew_code().
                     expired = f"if (elem.getClientRects().length && Date.now() >= (state.codeExpires ?? {expires * 1000})) {{ state.codeExpired = true; setTimeout(autoFill, 1000); return; }}"
                     renewed = "if (state.code) { elem.value = state.code; }"
                 statements.append(
-                    f"""var elem = document.querySelector({selector}); if (elem) {{ {expired} if (elem.getClientRects().length) {{ visible.push({selector}); }} elem.dispatchEvent(new Event("focus")); elem.value = {value}; {renewed} elem.dispatchEvent(new Event("change", {{bubbles: true}})); elem.dispatchEvent(new Event("input", {{bubbles: true}})); elem.dispatchEvent(new Event("blur")); }}"""
+                    f"""var elem = document.querySelector({selector}); if ({found}) {{ {expired} if (elem.getClientRects().length) {{ visible.push({selector}); }} elem.dispatchEvent(new Event("focus")); elem.value = {value}; {renewed} elem.dispatchEvent(new Event("change", {{bubbles: true}})); elem.dispatchEvent(new Event("input", {{bubbles: true}})); elem.dispatchEvent(new Event("blur")); }}"""
                 )
             else:
                 logger.warning(
