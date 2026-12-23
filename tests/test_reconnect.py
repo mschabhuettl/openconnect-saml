@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 import requests
 
+from openconnect_saml import once
 from openconnect_saml.app import RECONNECT_BACKOFF, _run_with_reconnect
 from openconnect_saml.authenticator import (
     AuthenticationError,
@@ -200,6 +201,52 @@ class TestLoginFailsOnReconnect:
         rc, logins, connects = self._run(error)
         assert rc == 1  # of openconnect, when the retries are used up
         assert logins == 2 and connects == 3
+
+
+class TestAfterThePasswordWentOut:
+    """Whatever ends a login after that, there is no second attempt."""
+
+    def _run(self, gives_out, error):
+        async def login(args, cfg):
+            if gives_out:
+                once.take("password")
+            raise error
+
+        with (
+            patch("openconnect_saml.app._run", side_effect=login) as attempts,
+            patch("openconnect_saml.app.run_openconnect", return_value=1),
+            patch("openconnect_saml.app.handle_disconnect"),
+            patch("time.sleep"),
+        ):
+            rc = _run_with_reconnect(
+                MagicMock(), MagicMock(), MagicMock(), MagicMock(), max_retries=3
+            )
+        return rc, attempts.call_count
+
+    @pytest.mark.parametrize(
+        "error",
+        [requests.ConnectionError("down"), KeyError("token"), Terminated(), OSError("x")],
+    )
+    def test_every_error_ends_the_run_as_a_failed_login(self, error):
+        assert self._run(True, error) == (27, 1)
+
+    def test_the_same_error_before_it_is_tried_again(self):
+        rc, attempts = self._run(False, requests.ConnectionError("down"))
+        assert rc == 1 and attempts == 2  # as often as openconnect ended
+
+    def test_message_says_what_to_do(self, monkeypatch):
+        from openconnect_saml.app import _login
+
+        async def login(args, cfg):
+            once.take("password")
+            raise requests.ConnectionError("down")
+
+        monkeypatch.setenv("INVOCATION_ID", "1")
+        with (
+            patch("openconnect_saml.app._run", side_effect=login),
+            pytest.raises(LoginNotCompletedError, match="check it, then start the unit again"),
+        ):
+            _login(MagicMock(), MagicMock())
 
 
 class TestReconnectKeepsConnectionOptions:

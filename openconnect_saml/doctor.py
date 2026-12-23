@@ -570,6 +570,37 @@ def _check_old_units() -> list[CheckResult]:
     return results
 
 
+def _check_stopped_units() -> list[CheckResult]:
+    """Units that stay stopped because their login was not completed."""
+    from openconnect_saml.service import UNIT_DIR, UNIT_PREFIX, USER_UNIT_DIR, _systemctl_args
+
+    results = []
+    for directory in (UNIT_DIR, USER_UNIT_DIR):
+        for path in directory.glob(f"{UNIT_PREFIX}@*.service"):
+            show = [*_systemctl_args(directory == USER_UNIT_DIR), "show", path.name]
+            try:
+                state = subprocess.run(  # nosec
+                    [*show, "-p", "ActiveState", "-p", "ExecMainStatus"],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                ).stdout.split()
+            except (OSError, subprocess.SubprocessError):
+                continue
+            if "ActiveState=failed" in state and "ExecMainStatus=27" in state:
+                results.append(
+                    CheckResult(
+                        "systemd unit",
+                        STATUS_WARN,
+                        f"{path.name} is stopped: its login was not completed, and it is "
+                        "not tried again, because that would send the password again",
+                        hint="Check the saved password and the one-time code, then "
+                        "`service start`. The reason is in `service logs`.",
+                    )
+                )
+    return results
+
+
 def _check_killswitch_state() -> CheckResult:
     """Check whether the kill-switch is currently active (Linux only)."""
     if platform.system() != "Linux":
@@ -644,6 +675,7 @@ def run_all(server: str | None = None) -> list[CheckResult]:
     results.append(_check_sessions())
     results.append(_check_killswitch_state())
     results.extend(_check_old_units())
+    results.extend(_check_stopped_units())
     return results
 
 

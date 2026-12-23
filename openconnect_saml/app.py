@@ -209,9 +209,11 @@ def _login(args, cfg):
         if not once.released() or isinstance(exc, LOGIN_FAILURES):
             raise
         reason = str(exc) or type(exc).__name__
+        # systemd sets the variable for what it starts
+        again = "start the unit" if os.environ.get("INVOCATION_ID") else "start"
         raise LoginNotCompletedError(
-            f"It was not completed after the password was sent ({reason}). "
-            "Check the password, then start again."
+            f"It was not completed after the password was sent ({reason}). It is not "
+            f"tried again, because that would send the password again: check it, then {again} again."
         ) from exc
 
 
