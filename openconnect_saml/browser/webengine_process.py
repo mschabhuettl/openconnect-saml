@@ -468,18 +468,15 @@ autoFill();
             self._poll_timer.timeout.connect(self._poll)
             self._poll_timer.start(300)
 
-        self._something_happened()
-        self.load(QUrl(url))
-
-    def _something_happened(self):
         if QApplication.platformName() == "minimal":
             self._waiting.start(int(HIDDEN_WAIT * 1000))
+        self.load(QUrl(url))
 
     def _waited_too_long(self):
         logger.error(
-            f"The hidden window has shown the same page for {HIDDEN_WAIT} seconds, with "
-            "nothing on it to fill in or click. The login ends here: run it without "
-            "--browser-display-mode hidden to see what the page says.",
+            f"The hidden window has not finished the login in {HIDDEN_WAIT} seconds. "
+            "It ends here: run it without --browser-display-mode hidden to see what "
+            "the page says.",
             url=url_for_log(self.page().url().toString()),
         )
         QApplication.quit()
@@ -507,7 +504,6 @@ autoFill();
         if not answer:
             self._asking = False
             return
-        self._something_happened()
         self.page().runJavaScript(
             f"{{ let state = window.autoFillState; if (state?.id === {json.dumps(report['id'])}) "
             f"{{ {answer} }} }}",
@@ -606,7 +602,6 @@ autoFill();
     def _on_load_finished(self, success):
         url = self.page().url().toString()
         logger.debug("Page loaded", url=url_for_log(url))
-        self._something_happened()
 
         self._on_update(Url(url))
 
@@ -654,8 +649,9 @@ WHAT = {"password": "password", "totp": "one-time code"}
 # Clicks in a login after the password or the code went out, on other pages
 # than the one that got it: choosing a method, "Stay signed in?".
 CLICKS_AFTER = 10
-# A hidden window with no page loaded and nothing filled in or clicked for
-# this many seconds is waiting for somebody who cannot see it.
+# A hidden window that has not finished a login after this many seconds is
+# waiting for somebody who cannot see it. Counted from the start, so that
+# no page can put it off, for example by loading itself again.
 HIDDEN_WAIT = 180
 
 # What WebBrowser._decide() gets to know about the page.

@@ -382,6 +382,24 @@ class TestAfterThePasswordWentOut:
         ):
             _login(MagicMock(), MagicMock())
 
+    def test_message_names_a_window_that_ended(self):
+        """As a hidden window does that has waited too long."""
+        from openconnect_saml.app import _login
+        from openconnect_saml.browser.browser import Browser
+
+        async def login(args, cfg):
+            once.take("password")
+            browser = Browser.__new__(Browser)
+            browser._urls = MagicMock(get=AsyncMock())
+            browser.running = False
+            await browser.page_loaded()
+
+        with (
+            patch("openconnect_saml.app._run", side_effect=login),
+            pytest.raises(LoginNotCompletedError, match=r"\(the browser window ended\)"),
+        ):
+            _login(MagicMock(), MagicMock())
+
 
 class TestReconnectKeepsConnectionOptions:
     @patch("openconnect_saml.app.handle_disconnect")
