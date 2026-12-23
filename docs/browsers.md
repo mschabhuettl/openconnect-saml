@@ -100,9 +100,9 @@ The password and the one-time code are each sent in one request of a
 login. If a page asks for one of them again, or would be sent it again by
 a redirect, the login ends there.
 
-If the login page needs something it cannot do, for example a passkey,
-you can log in in your own browser and hand the result over by hand. The
-program prints three steps and waits 5 minutes:
+If the login page needs something it cannot do, you can log in in your
+own browser and hand the result over by hand. The program prints three
+steps and waits 5 minutes:
 
 1. Open the address of the login page in a browser on the same machine
    and log in.
@@ -115,10 +115,13 @@ program prints three steps and waits 5 minutes:
 The local address listens on this machine only, has a part that only the
 terminal shows, and takes one value. The value is a login secret for as
 long as the session lasts, and it stays in the history of your browser:
-remove it there. A value with a `#`, a blank, a quotation mark, `<` or
-`>` in it cannot be handed over, because a browser cuts the address off
-there or changes these signs. This way is not verified with a real
+remove it there. A value with a `#`, a blank, `"`, `'`, `<`, `>` or a
+sign outside ASCII in it cannot be handed over, because a browser cuts
+the address off there or changes these signs. This way is not verified with a real
 gateway; if the value is not accepted, use one of the browsers above.
+
+A Microsoft login with a user name set does not come to this: it ends
+with a message, and one of the browsers above is the way.
 
 Without a terminal, as in a systemd unit or a cron job, there is nobody
 to do this: the program does not wait and ends with exit code 27.

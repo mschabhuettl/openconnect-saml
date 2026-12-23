@@ -21,22 +21,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failed login like any other: exit code 27, and a unit stays stopped
   until you start it again.
 
-- `--headless`, when it falls back to a login in your own browser: it
-  now says what to do. Before, it waited for the gateway to send the
-  result to a local address, which no gateway does, and timed out. The
-  local address has a new part that only the terminal shows; a request to
-  the old address `/callback` is answered with 404. If a script of yours
-  calls that address, take it from the output.
-
 ### Fixed
 
 - `--browser qt`: a one-time code that expires in the moment before its
   click is not sent any more. A new one is written first.
 
+## [0.30.1] – 2026-12-23
+
+A safety fix for one corner of `--headless`. Nothing else changes.
+
+### Security
+
+- `--headless`, while it waits for a login in your own browser (the
+  fallback when it cannot do the login itself; since 0.29.2 only with a
+  terminal, before that also without one, as in a systemd unit): a
+  web page open in a browser on the same machine could send a value of
+  its own to the local address the program waits at, at a fixed port and
+  path. The program took it for the result of your login and connected
+  you to a VPN session chosen by that page. No password or code of yours
+  left. All versions with `--headless` up to 0.30.0. Now the address has a
+  part that only the terminal shows; everything else is answered with 404.
+- The same local address wrote each request, with the value in it, to the
+  log at `--log-level DEBUG`. It does not any more.
+
+### Changed
+
+- The fallback now says what to do, in three steps: log in in your
+  browser, look up the cookie it names, open the local address with the
+  value of that cookie. Before, it waited for the gateway to send the
+  result there, which no gateway does, and timed out.
+- A request to the old address `/callback` is answered with 404. If a
+  script of yours calls that address, take it from the output.
+
+### Fixed
+
+- The value is taken as it stands in the address. Before, a `+` in it
+  became a blank and a `&` cut it off. A percent sequence such as `%3D`
+  is no longer decoded either: a script that hands the value over must
+  not encode it.
+- A connection to the local address that sends nothing no longer holds up
+  the next one, and the address opened as printed, with `VALUE` not
+  replaced, no longer uses up the one attempt.
+
 ### Not verified
 
-- The login in your own browser with `--headless`: whether a real gateway
-  accepts the value of the cookie when it is handed over by hand.
+- Whether a real gateway accepts the value of the cookie when it is
+  handed over by hand. Only tested against the local address itself.
 
 ## [0.30.0] – 2026-12-23
 
