@@ -27,6 +27,11 @@ it: nothing is filled in or clicked there any more. Go on yourself, or
 close the window and check the saved password. A hidden window ends the
 login instead.
 
+A hidden window also ends the login when it has shown the same page for 3
+minutes with nothing on it to fill in or click, for example a message of
+the login page or a request that waits for your phone. Run it without
+`--browser-display-mode hidden` to see what the page says.
+
 ## Chromium
 
 Uses [Playwright](https://playwright.dev/python/).

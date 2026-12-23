@@ -218,6 +218,9 @@ class WebBrowser(QWebEngineView):
         self._code_page = None
         self._stopped = set()
         self._asking = False
+        self._waiting = QTimer(self)
+        self._waiting.setSingleShot(True)
+        self._waiting.timeout.connect(self._waited_too_long)
         page = QWebEnginePage(profile, self)
         self.setPage(page)
         cookie_store = self.page().profile().cookieStore()
@@ -465,7 +468,21 @@ autoFill();
             self._poll_timer.timeout.connect(self._poll)
             self._poll_timer.start(300)
 
+        self._something_happened()
         self.load(QUrl(url))
+
+    def _something_happened(self):
+        if QApplication.platformName() == "minimal":
+            self._waiting.start(int(HIDDEN_WAIT * 1000))
+
+    def _waited_too_long(self):
+        logger.error(
+            f"The hidden window has shown the same page for {HIDDEN_WAIT} seconds, with "
+            "nothing on it to fill in or click. The login ends here: run it without "
+            "--browser-display-mode hidden to see what the page says.",
+            url=url_for_log(self.page().url().toString()),
+        )
+        QApplication.quit()
 
     def _poll(self):
         # One question at a time: a second answer to the same report of a
@@ -490,6 +507,7 @@ autoFill();
         if not answer:
             self._asking = False
             return
+        self._something_happened()
         self.page().runJavaScript(
             f"{{ let state = window.autoFillState; if (state?.id === {json.dumps(report['id'])}) "
             f"{{ {answer} }} }}",
@@ -588,6 +606,7 @@ autoFill();
     def _on_load_finished(self, success):
         url = self.page().url().toString()
         logger.debug("Page loaded", url=url_for_log(url))
+        self._something_happened()
 
         self._on_update(Url(url))
 
@@ -635,6 +654,9 @@ WHAT = {"password": "password", "totp": "one-time code"}
 # Clicks in a login after the password or the code went out, on other pages
 # than the one that got it: choosing a method, "Stay signed in?".
 CLICKS_AFTER = 10
+# A hidden window with no page loaded and nothing filled in or clicked for
+# this many seconds is waiting for somebody who cannot see it.
+HIDDEN_WAIT = 180
 
 # What WebBrowser._decide() gets to know about the page.
 REPORT = """(() => {
