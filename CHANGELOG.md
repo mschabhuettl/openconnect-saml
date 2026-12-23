@@ -7,10 +7,74 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.3] – 2026-12-23
+
+A safety fix for `--browser qt`, the browser that is used when no other
+is chosen. It completes 0.29.2, which only covered `--headless`.
+
+### Security
+
+- The window of `--browser qt` could send a rejected password or one-time
+  code again and again. It fills in the form and clicks the button by
+  itself, and it did so on every page anew: a login page that answered a
+  wrong password with a new page and the same form got the password
+  again at once, several times a second, for as long as the window was
+  open. In a test with a local page that was more than 500 times in 40
+  seconds. A page that stays and only shows a message got it again every
+  15 seconds. This can lock the account.
+  It happens on pages whose fields and button the
+  [auto-fill rules](docs/configuration.md#auto-fill-rules) match: with
+  rules of your own for a login page, and on pages that name their
+  fields as Microsoft's do. Microsoft's own page for a wrong password
+  was spared, because the default rules stop there; they have no such
+  stop for a wrong one-time code.
+  This affects all versions up to 0.29.2. The notes of 0.29.2 said that
+  the browsers were not part of the problem: for `--browser qt` that was
+  wrong. `--browser chrome` already had the limit; that was tested again.
+- With `--browser qt` and `--reconnect`, a login that was refused after a
+  lost connection opened the window again after every pause.
+
 ### Changed
 
-- Stricter rules for where `--browser qt` and `--headless` fill in the
-  password and the one-time code. The details come with the release.
+- `--browser qt` fills in the password and the one-time code once per
+  login and host. If a page of that host asks for one of them again,
+  nothing is filled in or clicked there any more, and a line in the
+  output says so: enter it yourself, or close the window and check the
+  saved password. With `--browser-display-mode hidden` nobody can do
+  that, so the login ends there with exit code 2.
+- While a page stays the same, `--browser qt` clicks a button at most
+  three times.
+- `--browser qt` puts the password and the code only into a field that
+  can be seen. Before, a hidden field was filled as well, and its content
+  was sent along with the step before. A rule of your own that fills a
+  hidden field with `fill = "password"` or `fill = "totp"` no longer does
+  anything; the user name is filled in as before.
+- `--reconnect` ends with exit code 2 when the browser window is closed
+  during the login after a lost connection, as at the first login.
+  Before, it tried again.
+- `--headless` puts the one-time code only into a text field that a user
+  could type into: not into a hidden, disabled or read-only field, and
+  not into a button.
+
+### Fixed
+
+- `--headless` with a one-time code: a login form with a hidden field
+  whose name contains "token" or "code", as many forms have against
+  forged requests, got the code written into that field. Since 0.29.2
+  the form for the code that followed was then taken for a second
+  request, and the login ended there.
+
+### Not verified
+
+- All of this was tested against login pages on the test machine, in a
+  real Qt window and a real Chromium, not against a real identity
+  provider or gateway.
+- A login that shows the password field on two pages of the same host on
+  purpose now waits for you at the second one with `--browser qt`.
+  Please report such a login page.
+- A page that rejects the password without loading a new page, and
+  without the mark of Microsoft's page, can still get it up to three
+  times in `--browser qt`, 15 seconds apart.
 
 ## [0.29.2] – 2026-12-23
 
@@ -29,7 +93,8 @@ your units.
   every failed login. Each of these sends the password once more, which
   can lock the account. This affects all versions up to 0.29.1; the
   browsers (`--browser qt`, `--browser chrome`) were not part of it,
-  except through `--reconnect` and units.
+  except through `--reconnect` and units. (Corrected with 0.29.3:
+  `--browser qt` had a problem of its own, see there.)
 
 ### Changed
 

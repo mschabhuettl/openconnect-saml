@@ -40,7 +40,9 @@ cannot be reached. For this to work unattended, the login must not need
 your input.
 
 If the new login is refused, for example because the password has changed,
-it is not tried again: the program ends with exit code 27.
+it is not tried again: the program ends with exit code 27. With
+`--browser qt` the window stays open for you instead, and closing it ends
+the program with exit code 2.
 
 ## systemd
 

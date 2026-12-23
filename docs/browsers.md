@@ -20,6 +20,12 @@ adapt that to a login page.
 - `--window-size 1024x768` sets the size of the window.
 - `--browser-display-mode hidden` does not show it.
 
+The password and the one-time code are filled in once per login and host,
+and only into a field that can be seen. If the page asks for one of them
+again, it has rejected it: nothing is filled in or clicked there any more.
+Enter it yourself, or close the window and check the saved password. A
+hidden window ends the login instead.
+
 ## Chromium
 
 Uses [Playwright](https://playwright.dev/python/).
