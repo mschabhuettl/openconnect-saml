@@ -7,10 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.1] – 2026-12-23
+
+Nothing changes in how the program connects or logs in.
+
 ### Fixed
 
 - The completions for zsh and fish offer `--client-os` and
   `--chrome-user-data-dir`, as the one for bash already did.
+
+### Documentation
+
+- Installation with pipx or uv, with the commands that `--browser chrome`
+  needs there.
+- Diagnostics has a section for the login with `--browser chrome`: what
+  "The login page asks for the password again" means and what to do.
+
+### Tests
+
+- The login of `--browser chrome` now runs in a real Chromium against
+  local test pages on every change, and once a week all tests run against
+  the newest Python, Playwright, Chromium, Qt, `openconnect` and `ocserv`.
+
+### Not verified
+
+- The list of 0.29.0 still holds, with one change: that
+  `--chrome-user-data-dir` removes the token of an earlier login is now
+  tested in a real Chromium, against local test pages.
 
 ## [0.29.0] – 2026-12-22
 
