@@ -30,6 +30,19 @@ def microsoft_like(hidden):
 
 
 GOOD_LOGINS = {
+    # The page stays after the password and asks its next question.
+    "one page for all steps": [
+        f"<input type=email name=loginfmt><input type=password name=passwd>{BUTTON}"
+        "<span id=more></span><script>"
+        "var [user, password, button] = document.querySelectorAll('input');"
+        "button.onclick = () => { if (!password.isConnected) { return true; }"
+        " fetch(location.href, {method: 'POST', body: 'passwd=' + password.value});"
+        " user.remove(); password.remove();"
+        " more.innerHTML = 'Stay signed in? <input type=checkbox id=KmsiCheckboxField name=kmsi>';"
+        " return false; };</script>",
+        "<p>Welcome</p>",
+        "<p>Welcome</p>",
+    ],
     "field without a size": microsoft_like(OFF_SCREEN),
     "field moved off the screen": microsoft_like("position: absolute; left: -5000px"),
 }
@@ -91,12 +104,20 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+given = []
+
 class User:
     username = "user@example.com"
     password = "pw-123"
-    totp = "123456"
 
-webengine_process.code_expires = lambda: time.time() + 600
+    @property
+    def totp(self):
+        given.append(f"{123456 + len(given)}")
+        return given[-1]
+
+# With an argument: a code is only good for so many seconds.
+good_for = float(sys.argv.pop()) if len(sys.argv) > 1 and sys.argv[-1][0].isdigit() else 600
+webengine_process.code_expires = lambda: time.time() + good_for
 app = QApplication(sys.argv)
 rules = [AutoFillRule(**rule) for rule in get_default_auto_fill_rules()["https://*"]]
 windows = []
@@ -132,7 +153,7 @@ finished = []
 wait()
 app.exec()
 refused = {name: bool(web._stopped) for name, (web, _profile, _server) in zip(names, windows)}
-print(json.dumps([posts, refused, bool(finished)]), flush=True)
+print(json.dumps([posts, refused, bool(finished), given]), flush=True)
 """
 
 
@@ -151,11 +172,12 @@ def run(logins, *options):
 
 
 def test_password_and_code_go_to_a_host_once():
-    posts, refused, _ = run({**LOGINS, **GOOD_LOGINS})
+    posts, refused, _, given = run({**LOGINS, **GOOD_LOGINS})
+    # One request with one of the codes that the windows were given.
+    assert posts.pop("rejected one-time code") in [[[code]] for code in given]
     # Every request with a form is here, also one without the password.
     assert posts == {
         "rejected password": [["pw-123"]],
-        "rejected one-time code": [["123456"]],
         "user name, then password": [[], ["pw-123"]],
         "page that is busy": [["pw-123"]],
         **dict.fromkeys(GOOD_LOGINS, GOOD),
@@ -172,14 +194,30 @@ def test_password_and_code_go_to_a_host_once():
 def test_hidden_window_ends_the_login_when_the_page_asks_again():
     """With ``--browser-display-mode hidden`` nobody could enter the password."""
     name = "rejected password"
-    posts, refused, waited_to_the_end = run({name: LOGINS[name]}, "-platform", "minimal")
+    posts, refused, waited_to_the_end, _ = run({name: LOGINS[name]}, "-platform", "minimal")
     assert posts == {name: [["pw-123"]]}
     assert refused == {name: True}
     assert not waited_to_the_end
 
 
 def test_hidden_window_goes_through_a_login_with_fields_nobody_sees():
-    posts, refused, waited_to_the_end = run(GOOD_LOGINS, "-platform", "minimal")
+    posts, refused, waited_to_the_end, _ = run(GOOD_LOGINS, "-platform", "minimal")
     assert posts == dict.fromkeys(GOOD_LOGINS, GOOD)
     assert refused == dict.fromkeys(GOOD_LOGINS, False)
     assert waited_to_the_end
+
+
+def test_code_that_expires_before_the_click_is_replaced():
+    """The click after the user name makes the next one wait 5 seconds, longer
+    than this code is good for. It was not sent yet, so a new one goes in."""
+    name = "user name, then code"
+    page = (
+        "<input type=email name=loginfmt><input name=otc id=idTxtBx_SAOTCC_OTC style='display: none'>"
+        f"{BUTTON}<script>var [user, code, button] = document.querySelectorAll('input');"
+        "button.onclick = () => { if (code.style.display == '') { return true; }"
+        " code.style.display = ''; return false; };</script>"
+    )
+    posts, refused, _, given = run({name: [page, "<p>Welcome</p>"]}, "2")
+    assert len(given) > 2
+    assert posts == {name: [[given[-1]]]}
+    assert refused == {name: False}

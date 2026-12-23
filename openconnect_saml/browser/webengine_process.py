@@ -215,6 +215,7 @@ class WebBrowser(QWebEngineView):
         self._written = {}
         self._clicks_left = {}
         self._clicks_after = 0
+        self._code_page = None
         self._stopped = set()
         self._asking = False
         page = QWebEnginePage(profile, self)
@@ -500,6 +501,16 @@ autoFill();
         page = report["id"]
         if page in self._stopped:
             return None
+        # A code that expires before its click is replaced. Nothing was sent yet.
+        if (
+            page == self._code_page
+            and self._clicks_left[page]
+            and (time.time() >= self._code_expires)
+        ):
+            value = self._value("totp")
+            if value and value != self._written["totp"]:
+                self._written["totp"] = value
+                return f"state.rewrite('totp', {json.dumps(value)});"
         for kind, how in report["wants"].items():
             if kind in self._written:
                 return self._stop(page, f"The login page asks for the {WHAT[kind]} again.")
@@ -508,6 +519,8 @@ autoFill();
                 if value:
                     self._written[kind] = value
                     self._clicks_left[page] = self._clicks_left.get(page, 0) + 1
+                    if kind == "totp":
+                        self._code_page = page
                     self._on_update(Released(kind))
                     return f"state.write({json.dumps(kind)}, {json.dumps(value)});"
             return None  # nothing is clicked while the field is there
@@ -515,13 +528,13 @@ autoFill();
             return self._stop(page, "The login page has rejected the login.")
         if not report["asks"]:
             return None
-        if page in self._clicks_left:
+        if self._clicks_left.get(page):
             # The page that was given the password or the code: one click for each.
-            if not self._clicks_left[page]:
-                return None
             self._clicks_left[page] -= 1
         elif self._written:
             if set(self._written.values()) & set(report["values"]):
+                if page in self._clicks_left:
+                    return None  # still in the field it was written to
                 return self._stop(page, "The login page holds the password or the code again.")
             if self._clicks_after >= CLICKS_AFTER:
                 return self._stop(page, "The login does not come to an end.")
@@ -647,6 +660,14 @@ state.write = (kind, value) => {
     delete state.wants[kind];
     if (!elem || !elem.isConnected || elem.value !== "") { return; }
     state.written.add(elem);
+    (state.wrote ??= {})[kind] = elem;
+    state.set(elem, value);
+};
+state.rewrite = (kind, value) => {
+    var elem = state.wrote?.[kind];
+    if (elem?.isConnected && elem.value !== "") { state.set(elem, value); }
+};
+state.set = (elem, value) => {
     elem.dispatchEvent(new Event("focus"));
     elem.value = value;
     elem.dispatchEvent(new Event("change", {bubbles: true}));
