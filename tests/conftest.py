@@ -7,6 +7,8 @@ import os
 import pytest
 import xdg.BaseDirectory
 
+from openconnect_saml import once
+
 os.environ["COVERAGE_PROCESS_START"] = ".coveragerc"
 
 
@@ -26,6 +28,12 @@ def _no_real_config(tmp_path_factory, monkeypatch):
     directory = str(tmp_path_factory.mktemp("config"))
     monkeypatch.setattr(xdg.BaseDirectory, "xdg_config_home", directory)
     monkeypatch.setattr(xdg.BaseDirectory, "xdg_config_dirs", [directory])
+
+
+@pytest.fixture(autouse=True)
+def _new_login_attempt():
+    """Each test is a login attempt of its own: nothing was given out before it."""
+    once.start()
 
 
 @pytest.fixture

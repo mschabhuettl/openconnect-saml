@@ -115,7 +115,7 @@ give_up = time.monotonic() + 60
 def wait():
     # A login is over when the window refused the page, or when the last page is shown.
     over = all(
-        web._refused or len(posts[name]) >= len(logins[name]) - 1 > 0
+        web._stopped or len(posts[name]) >= len(logins[name]) - 1 > 0
         for name, (web, _profile, _server) in zip(names, windows)
     )
     if over or time.monotonic() > give_up:
@@ -131,8 +131,7 @@ def finish():
 finished = []
 wait()
 app.exec()
-refused = {name: sorted(kind for kind, _host in web._refused)
-           for name, (web, _profile, _server) in zip(names, windows)}
+refused = {name: bool(web._stopped) for name, (web, _profile, _server) in zip(names, windows)}
 print(json.dumps([posts, refused, bool(finished)]), flush=True)
 """
 
@@ -162,11 +161,11 @@ def test_password_and_code_go_to_a_host_once():
         **dict.fromkeys(GOOD_LOGINS, GOOD),
     }
     assert refused == {
-        "rejected password": ["password"],
-        "rejected one-time code": ["totp"],
-        "user name, then password": [],
-        "page that is busy": [],
-        **dict.fromkeys(GOOD_LOGINS, []),
+        "rejected password": True,
+        "rejected one-time code": True,
+        "user name, then password": False,
+        "page that is busy": False,
+        **dict.fromkeys(GOOD_LOGINS, False),
     }
 
 
@@ -175,12 +174,12 @@ def test_hidden_window_ends_the_login_when_the_page_asks_again():
     name = "rejected password"
     posts, refused, waited_to_the_end = run({name: LOGINS[name]}, "-platform", "minimal")
     assert posts == {name: [["pw-123"]]}
-    assert refused == {name: ["password"]}
+    assert refused == {name: True}
     assert not waited_to_the_end
 
 
 def test_hidden_window_goes_through_a_login_with_fields_nobody_sees():
     posts, refused, waited_to_the_end = run(GOOD_LOGINS, "-platform", "minimal")
     assert posts == dict.fromkeys(GOOD_LOGINS, GOOD)
-    assert refused == dict.fromkeys(GOOD_LOGINS, [])
+    assert refused == dict.fromkeys(GOOD_LOGINS, False)
     assert waited_to_the_end
