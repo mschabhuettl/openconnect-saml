@@ -17,9 +17,10 @@ your units.
 
 - `--headless` could send a rejected password again and again. A login
   form that came back after a wrong password got the password up to 20
-  times within one login. With `--reconnect`, a login that was refused
-  after a lost connection was repeated without end, at most 5 minutes
-  apart. A unit from `service install` was started again 30 seconds after
+  times within one login, and the scripted Microsoft login could send a
+  rejected one-time code up to 8 times. With `--reconnect`, a login that
+  was refused after a lost connection was repeated without end, at most
+  5 minutes apart. A unit from `service install` was started again 30 seconds after
   every failed login. Each of these sends the password once more, which
   can lock the account. This affects all versions up to 0.29.1; the
   browsers (`--browser qt`, `--browser chrome`) were not part of it,
@@ -27,13 +28,14 @@ your units.
 
 ### Changed
 
-- `--headless` sends the password and the one-time code once per login.
-  If the page shows the same form again, it has rejected them, and the
-  login ends there.
+- `--headless` sends the password and the one-time code once per login
+  and host. If the login page asks for one of them again, it has rejected
+  it, and the login ends there.
 - A login that was refused or cannot be completed ends with the new exit
   code 27 and one line that says why. Before, it ended with a Python
   error and exit code 1. A gateway or login page that cannot be reached,
-  or that answers with a server error, still ends with 4.
+  or that answers with a server error, still ends with 4, and an answer
+  of the gateway that the program does not understand ends as before.
 - `--reconnect` ends with exit code 27 when the login after a lost
   connection is refused. It keeps trying while the gateway cannot be
   reached, as before.
@@ -72,12 +74,13 @@ your units.
   under a real systemd (a refused login is tried once, a lost tunnel
   starts the unit again). Not tested with a real gateway or a real login
   page.
-- `--headless` takes a form for rejected when the same form comes back
-  after it got the password or the code. A login page that shows the same
-  form twice on purpose now ends the login; use `--browser chrome` or
-  `--browser qt` then, and please report it.
-- The scripted Microsoft Entra login of `--headless` was not changed: it
-  already sent the password once.
+- `--headless` takes the password or the code for rejected when the same
+  host asks for it a second time in one login. A login that asks twice on
+  purpose now ends there; use `--browser chrome` or `--browser qt` then,
+  and please report it.
+- The scripted Microsoft Entra login of `--headless` already sent the
+  password once. That it now sends the code once was tested with stand-ins
+  for Microsoft's pages only.
 
 ## [0.29.1] – 2026-12-23
 
