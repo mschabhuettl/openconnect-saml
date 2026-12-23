@@ -81,9 +81,17 @@ class EntraAuthError(HeadlessAuthError):
     """Raised when the scripted Microsoft Entra ID login fails."""
 
 
-# A gateway or login page that cannot be reached is no failed login: these
-# are passed on as they are, so that the caller can try again later.
-_NETWORK_ERRORS = (requests.ConnectionError, requests.Timeout)
+class LoginRefusedError(HeadlessAuthError):
+    """The login page rejected the password or the one-time code."""
+
+
+def _is_temporary(exc) -> bool:
+    """A login page that cannot be reached or has a server error is no failed
+    login: such errors are passed on as they are, so that the caller can try
+    again later."""
+    if isinstance(exc, requests.HTTPError):
+        return exc.response is not None and exc.response.status_code >= 500
+    return isinstance(exc, (requests.ConnectionError, requests.Timeout))
 
 
 def _has_terminal() -> bool:
@@ -257,9 +265,9 @@ class HeadlessAuthenticator:
                     )
                     if token:
                         return token
-                except _NETWORK_ERRORS:
-                    raise
                 except Exception as exc:
+                    if _is_temporary(exc):
+                        raise
                     # Keep the actionable cause (wrong creds, FIDO2-only
                     # tenant, federated tenant, ...) and append the
                     # ``--browser chrome`` hint so users have both the
@@ -277,7 +285,7 @@ class HeadlessAuthenticator:
                     )
                     if token:
                         return token
-                except (EntraAuthError, *_NETWORK_ERRORS):
+                except (EntraAuthError, LoginRefusedError):
                     raise
                 except HeadlessAuthError as exc:
                     failure = str(exc)
@@ -286,6 +294,8 @@ class HeadlessAuthenticator:
                         error=str(exc),
                     )
                 except Exception as exc:
+                    if _is_temporary(exc):
+                        raise
                     failure = str(exc)
                     logger.warning(
                         "Automatic headless auth failed unexpectedly, "
@@ -331,8 +341,9 @@ class HeadlessAuthenticator:
         resp = self.session.get(login_url, timeout=self.timeout, allow_redirects=True)
         resp.raise_for_status()
 
-        # Forms that already got the password or the code in this login
-        answered: set[tuple] = set()
+        # Forms that were sent in this login, and whether the password or the
+        # code was in them
+        answered: dict[tuple, bool] = {}
         max_steps = 20
         for step in range(max_steps):
             current_url = resp.url
@@ -354,9 +365,9 @@ class HeadlessAuthenticator:
                     return self._auto_authenticate_entra(
                         current_url, login_final_url, token_cookie_name, resp=resp
                     )
-                except _NETWORK_ERRORS:
-                    raise
                 except Exception as exc:
+                    if _is_temporary(exc):
+                        raise
                     raise EntraAuthError(f"{exc}\n\n{_ENTRA_HEADLESS_HINT}") from exc
 
             # Check if we've reached the final URL
@@ -418,22 +429,22 @@ class HeadlessAuthenticator:
                 form_data[name] = fields[name] or ""
 
             # A form that comes back after it got the password or the code has
-            # rejected them, or there is no password to give it. Nothing is
-            # sent to it a second time.
+            # rejected them. Nothing is sent to it a second time.
             asked = (action, method, tuple(sorted(form_data)))
-            if asked in answered:
-                raise HeadlessAuthError(
+            if answered.get(asked):
+                raise LoginRefusedError(
                     "The login page asks for the password or the one-time code again. "
                     "They are not sent a second time: check them and start the login again."
                 )
+            if asked in answered:
+                raise HeadlessAuthError("The login page asks for a password that is not saved.")
 
             # Fill in credentials
             secrets_before = dict(form_data)
             filled = self._fill_form(form, form_data, doc)
-            if self._filled_secret(form, secrets_before, form_data) or form.xpath(
-                './/input[@type="password"]'
-            ):
-                answered.add(asked)
+            sent_secret = self._filled_secret(form, secrets_before, form_data)
+            if sent_secret or form.xpath('.//input[@type="password"]'):
+                answered[asked] = sent_secret
 
             if not filled:
                 # Check if this is a SAML response form (auto-submit)
