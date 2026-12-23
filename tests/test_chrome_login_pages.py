@@ -255,3 +255,70 @@ class TestKeptProfile:
         profile = str(tmp_path / "profile")
         assert login(serve(earlier, host="localhost"), user_data_dir=profile) == "old"
         assert login(serve(gateway), user_data_dir=profile) == "new"
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "<img src='{old}?sso=planted'>",
+        "<script>location = '{old}?sso=planted'</script>",
+        "<form method=post action='{old}'><input name=sso value=planted></form>"
+        "<script>document.forms[0].submit()</script>",
+    ],
+    ids=["image", "navigation", "form"],
+)
+def test_page_in_a_browser_hands_nothing_to_a_headless_login_that_waits(page, monkeypatch):
+    """The login in the user's own browser of --headless waits at a local
+    address. A page from another origin that sends the browser to the part of
+    that address it can know is not taken for the user."""
+    import re
+    import urllib.request
+
+    from playwright.sync_api import sync_playwright
+
+    import openconnect_saml.headless as headless
+
+    shown, asked, result = [], [], []
+    monkeypatch.setattr(headless, "print", lambda *a, **k: shown.append(" ".join(a)), raising=False)
+    monkeypatch.setattr(headless.logger, "debug", lambda *a, **k: asked.append(a))
+    auth = headless.HeadlessAuthenticator(
+        credentials=SimpleNamespace(), timeout=5, callback_port=0, callback_timeout=60
+    )
+    wait = threading.Thread(
+        target=lambda: result.append(
+            auth._callback_authenticate("https://idp.example/", "https://vpn.example/", "sso")
+        )
+    )
+    wait.start()
+    while not any("Waiting for" in line for line in shown):
+        wait.join(0.05)
+    address = re.search(r"http://127\.0\.0\.1:\d+/\S+/callback", "\n".join(shown))[0]
+    old = f"http://127.0.0.1:{auth.callback_port}/callback"
+
+    class Site(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = page.format(old=old).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    site = ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            tab = browser.new_page()
+            tab.goto(f"http://localhost:{site.server_port}/")
+            tab.wait_for_timeout(1500)
+            browser.close()
+        assert asked, "the page did not reach the local address at all"
+        urllib.request.urlopen(f"{address}?sso=mine", timeout=5)
+        wait.join(10)
+    finally:
+        site.shutdown()
+    assert result == ["mine"]
