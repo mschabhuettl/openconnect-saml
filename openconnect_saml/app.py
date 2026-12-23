@@ -463,6 +463,7 @@ def _setup_killswitch(args, cfg, selected_profile):
 RECONNECT_BACKOFF = [30, 60, 120, 300]
 # openconnect that ends this soon after a login had no tunnel worth the
 # name, and after this many times in a row another login changes nothing.
+# With --local the program knows whether the tunnel was up, and goes by that.
 TUNNEL_UP_SECONDS = 30
 ROUNDS_WITHOUT_TUNNEL = 3
 
@@ -509,6 +510,8 @@ def _run_with_reconnect(
     try:
         while True:
             started = time.monotonic()
+            if local:
+                local.was_up = False
             try:
                 rc = run_openconnect(
                     auth_response,
@@ -562,7 +565,7 @@ def _run_with_reconnect(
 
             if not fresh_login:
                 pass  # it ran with the answer of an older login: says nothing
-            elif time.monotonic() - started < TUNNEL_UP_SECONDS:
+            elif time.monotonic() - started < TUNNEL_UP_SECONDS and not (local and local.was_up):
                 without_tunnel += 1
             else:
                 without_tunnel = 0

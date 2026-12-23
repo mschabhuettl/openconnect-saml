@@ -264,6 +264,27 @@ class TestOpenconnectDoesNotStayUp:
         # more after a login that worked: three in all that count.
         assert (rc, connect.call_count) == (1, 1 + 5 + 2)
 
+    def test_a_tunnel_that_the_local_mode_saw_up_does_not_count(self):
+        local = MagicMock()
+
+        def openconnect(*args, **kwargs):
+            local.was_up = True
+            return 1
+
+        with (
+            patch("openconnect_saml.app._run", new_callable=AsyncMock) as login,
+            patch("openconnect_saml.app.run_openconnect", side_effect=openconnect) as connect,
+            patch("openconnect_saml.app.handle_disconnect"),
+            patch("time.sleep"),
+            patch.dict("os.environ"),
+        ):
+            os.environ.pop("INVOCATION_ID", None)
+            login.return_value = (MagicMock(), MagicMock())
+            _run_with_reconnect(
+                MagicMock(), MagicMock(), MagicMock(), MagicMock(), max_retries=6, local=local
+            )
+        assert connect.call_count == 6
+
     def test_in_a_unit_it_goes_on_and_no_faster_than_before(self):
         """Ending there would mean a new start 30 seconds later, with the short
         pauses of a new run. In an hour: pauses of 30, 60 and 120 seconds, then

@@ -42,7 +42,8 @@ your input.
 If the login works but openconnect ends within 30 seconds, three times in
 a row, the program ends with the exit code of openconnect: another login
 would change nothing. The messages of openconnect say what is wrong, for
-example a missing right to set up the tunnel.
+example a missing right to set up the tunnel. With `--local` a tunnel
+whose ports could be used does not count, however short it lived.
 
 A unit from `service install` does not end there, because systemd would
 start it again at once. It keeps trying with a pause that grows to 5
