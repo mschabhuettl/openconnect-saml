@@ -88,7 +88,7 @@ clicked, without the values.
 |---:|---|
 | 0 | Success |
 | 1 | Error |
-| 2 | Wrong arguments, or the browser window was closed |
+| 2 | Wrong arguments, or the browser window was closed before the password was sent |
 | 3 | The gateway's answer contains no SAML login |
 | 4 | Request during the login failed |
 | 17, 18 | No AnyConnect profile found, or none chosen |
@@ -97,7 +97,7 @@ clicked, without the values.
 | 21 | 2FAuth is not configured, or `--strap` without `cryptography` |
 | 22, 23, 24, 25 | Bitwarden, 1Password, pass or KeePassXC is not configured |
 | 26 | A port for `--socks` or `--forward` cannot be opened |
-| 27 | The login was refused or could not be completed |
+| 27 | The login was refused, or it was not completed after the password was sent |
 | 130 | Stopped with Ctrl-C |
 
 Once the tunnel has started, the exit code of `openconnect` is returned.
