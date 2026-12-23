@@ -31,6 +31,38 @@ playwright install chromium     # not needed if you use an installed browser
 See [Browsers](browsers.md#using-an-installed-browser) for using a Chrome,
 Edge or Chromium that is already installed.
 
+## pipx or uv
+
+[pipx](https://pipx.pypa.io/) and [uv](https://docs.astral.sh/uv/) give the
+program an environment of its own, apart from your other Python packages,
+and put `openconnect-saml` on your `PATH`. The extras are the same:
+
+```bash
+pipx install "openconnect-saml[gui,tui]"
+uv tool install "openconnect-saml[gui,tui]"
+```
+
+`pipx upgrade openconnect-saml` or `uv tool upgrade openconnect-saml`
+updates it.
+
+For `--browser chrome`, Chromium is downloaded once with the `playwright`
+command. Neither tool puts that command on your `PATH` unless you ask:
+
+```bash
+pipx install "openconnect-saml[chrome]"
+pipx inject --include-apps --force openconnect-saml playwright
+```
+
+```bash
+uv tool install "openconnect-saml[chrome]" --with-executables-from playwright
+```
+
+Then, as with pip:
+
+```bash
+playwright install chromium     # not needed if you use an installed browser
+```
+
 ## Arch Linux
 
 ```bash

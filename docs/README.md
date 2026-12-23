@@ -5,7 +5,7 @@ openconnect-saml does the login and hands the session to `openconnect`.
 
 | Page | Content |
 |---|---|
-| [Installation](installation.md) | pip, AUR, Docker, from source |
+| [Installation](installation.md) | pip, pipx, uv, AUR, Docker, from source |
 | [Authentication](authentication.md) | Passwords, one-time codes, security keys, certificates, own login script |
 | [Browsers](browsers.md) | Login with Qt, with Chromium or without a browser |
 | [Profiles](profiles.md) | Saved connections, groups, import and export |

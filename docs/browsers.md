@@ -72,6 +72,9 @@ does not work this way.
 openconnect-saml connect work --browser chrome --browser-display-mode hidden
 ```
 
+If the login stops somewhere, see
+[Diagnostics](diagnostics.md#login-with-browser-chrome).
+
 ## Without a browser
 
 `--headless` sends the login forms itself:
