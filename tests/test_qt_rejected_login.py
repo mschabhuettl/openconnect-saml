@@ -76,7 +76,7 @@ class User:
     totp = "123456"
 
 webengine_process.code_expires = lambda: time.time() + 600
-app = QApplication(sys.argv[:1])
+app = QApplication(sys.argv)
 rules = [AutoFillRule(**rule) for rule in get_default_auto_fill_rules()["https://*"]]
 windows = []
 for number, name in enumerate(names):
@@ -104,28 +104,34 @@ def wait():
         QTimer.singleShot(200, wait)
 
 def finish():
-    refused = {name: sorted(kind for kind, _host in web._refused)
-               for name, (web, _profile, _server) in zip(names, windows)}
-    print(json.dumps([posts, refused]), flush=True)
+    finished.append(True)
     app.quit()
 
+finished = []
 wait()
 app.exec()
+refused = {name: sorted(kind for kind, _host in web._refused)
+           for name, (web, _profile, _server) in zip(names, windows)}
+print(json.dumps([posts, refused, bool(finished)]), flush=True)
 """
 
 
-def test_password_and_code_go_to_a_host_once():
+def run(logins, *options):
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QTWEBENGINE_DISABLE_SANDBOX": "1"}
     result = subprocess.run(
-        [sys.executable, "-c", PROGRAM],
-        input=json.dumps(LOGINS),
+        [sys.executable, "-c", PROGRAM, *options],
+        input=json.dumps(logins),
         capture_output=True,
         text=True,
         timeout=120,
         env=env,
     )
     assert result.returncode == 0, result.stderr
-    posts, refused = json.loads(result.stdout.splitlines()[-1])
+    return json.loads(result.stdout.splitlines()[-1])
+
+
+def test_password_and_code_go_to_a_host_once():
+    posts, refused, _ = run(LOGINS)
     # Every request with a form is here, also one without the password.
     assert posts == {
         "rejected password": [["pw-123"]],
@@ -139,3 +145,12 @@ def test_password_and_code_go_to_a_host_once():
         "user name, then password": [],
         "page that is busy": [],
     }
+
+
+def test_hidden_window_ends_the_login_when_the_page_asks_again():
+    """With ``--browser-display-mode hidden`` nobody could enter the password."""
+    name = "rejected password"
+    posts, refused, waited_to_the_end = run({name: LOGINS[name]}, "-platform", "minimal")
+    assert posts == {name: [["pw-123"]]}
+    assert refused == {name: ["password"]}
+    assert not waited_to_the_end

@@ -486,6 +486,9 @@ autoFill();
                     "second time: enter it yourself, or close the window and check it."
                 )
             self._refused |= asked
+            if QApplication.platformName() == "minimal":
+                logger.error("Nobody can enter it in a hidden window: the login ends here.")
+                QApplication.quit()
         else:
             self._released |= asked
             answer = (
