@@ -384,6 +384,7 @@ class TestAfterThePasswordWentOut:
 
     def test_message_names_a_window_that_ended(self):
         """As a hidden window does that has waited too long."""
+        pytest.importorskip("PyQt6.QtWebEngineWidgets")
         from openconnect_saml.app import _login
         from openconnect_saml.browser.browser import Browser
 
