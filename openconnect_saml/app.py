@@ -564,10 +564,19 @@ def _run_with_reconnect(
             else:
                 without_tunnel = 0
             if without_tunnel >= ROUNDS_WITHOUT_TUNNEL:
+                # A unit would be started again at once, with the short pauses
+                # of a new run: there the pause below, which grows, is the limit.
+                in_unit = bool(os.environ.get("INVOCATION_ID"))
                 logger.error(
                     f"The login works, but openconnect ended {without_tunnel} times in a row "
-                    "right after it. Not logging in again: see its messages above."
+                    "right after it"
+                    + (
+                        ". Trying again more slowly: see its messages above."
+                        if in_unit
+                        else ". Not logging in again: see its messages above."
+                    )
                 )
+            if without_tunnel >= ROUNDS_WITHOUT_TUNNEL and not in_unit:
                 if notify:
                     notify_error(selected_profile.vpn_url, "openconnect does not stay up")
                 if tracker:

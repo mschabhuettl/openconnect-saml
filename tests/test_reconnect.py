@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -207,26 +208,37 @@ class TestLoginFailsOnReconnect:
 class TestOpenconnectDoesNotStayUp:
     """A login that works does not help when openconnect ends at once."""
 
-    def _run(self, seconds):
-        """``seconds``: how long openconnect ran each time before it ended with 1."""
+    def _run(self, seconds, unit=False):
+        """``seconds``: how long openconnect ran each time before it ended with 1.
+
+        After the last of them it is interrupted, as by the end of a unit."""
         clock = [0.0]
         runs = iter(seconds)
 
         def openconnect(*args, **kwargs):
-            clock[0] += next(runs)
+            try:
+                clock[0] += next(runs)
+            except StopIteration:
+                raise KeyboardInterrupt from None
             return 1
+
+        def sleep(seconds):
+            clock[0] += seconds
+            if clock[0] >= 3600:
+                raise KeyboardInterrupt
 
         with (
             patch("openconnect_saml.app._run", new_callable=AsyncMock) as login,
             patch("openconnect_saml.app.run_openconnect", side_effect=openconnect) as connect,
             patch("openconnect_saml.app.handle_disconnect"),
-            patch("time.sleep"),
+            patch("time.sleep", side_effect=sleep),
             patch("time.monotonic", side_effect=lambda: clock[0]),
+            patch.dict("os.environ", {"INVOCATION_ID": "1"} if unit else {}),
         ):
+            if not unit:
+                os.environ.pop("INVOCATION_ID", None)
             login.return_value = (MagicMock(), MagicMock())
-            rc = _run_with_reconnect(
-                MagicMock(), MagicMock(), MagicMock(), MagicMock(), max_retries=20
-            )
+            rc = _run_with_reconnect(MagicMock(), MagicMock(), MagicMock(), MagicMock())
         return rc, connect.call_count, login.call_count
 
     def test_three_times_in_a_row_ends_the_run(self):
@@ -234,6 +246,16 @@ class TestOpenconnectDoesNotStayUp:
 
     def test_a_tunnel_that_was_up_starts_the_count_again(self):
         assert self._run([2, 2, 600, 2, 2, 2]) == (1, 6, 5)
+
+    def test_in_a_unit_it_goes_on_and_no_faster_than_before(self):
+        """Ending there would mean a new start 30 seconds later, with the short
+        pauses of a new run. In an hour: pauses of 30, 60 and 120 seconds, then
+        one login every 5 minutes, which is what 0.30.0 did."""
+        rc, connects, logins = self._run([2] * 100, unit=True)
+        assert rc == 0  # interrupted when the hour was over, not ended by itself
+        assert logins == 14
+        with patch("openconnect_saml.app.ROUNDS_WITHOUT_TUNNEL", 10**9):  # as in 0.30.0
+            assert self._run([2] * 100)[2] == 14
 
 
 class TestAfterThePasswordWentOut:
