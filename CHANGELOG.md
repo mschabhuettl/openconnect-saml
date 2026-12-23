@@ -7,18 +7,77 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.2] – 2026-12-23
+
+A safety fix for `--headless`, `--reconnect` and the units of
+`service install`. If you use one of them, read "Changed" and reinstall
+your units.
+
+### Security
+
+- `--headless` could send a rejected password again and again. A login
+  form that came back after a wrong password got the password up to 20
+  times within one login. With `--reconnect`, a login that was refused
+  after a lost connection was repeated without end, at most 5 minutes
+  apart. A unit from `service install` was started again 30 seconds after
+  every failed login. Each of these sends the password once more, which
+  can lock the account. This affects all versions up to 0.29.1; the
+  browsers (`--browser qt`, `--browser chrome`) were not part of it,
+  except through `--reconnect` and units.
+
 ### Changed
 
-- A login that fails ends the program with exit code 27. `--headless`
-  sends the password and the one-time code once per login, `--reconnect`
-  ends when the new login is refused, and a unit from `service install`
-  is not started again after a failed login. Details follow with the
-  release.
+- `--headless` sends the password and the one-time code once per login.
+  If the page shows the same form again, it has rejected them, and the
+  login ends there.
+- A login that was refused or cannot be completed ends with the new exit
+  code 27 and one line that says why. Before, it ended with a Python
+  error and exit code 1. A gateway or login page that cannot be reached,
+  or that answers with a server error, still ends with 4.
+- `--reconnect` ends with exit code 27 when the login after a lost
+  connection is refused. It keeps trying while the gateway cannot be
+  reached, as before.
+- Without a terminal, as in a unit or a cron job, `--headless` no longer
+  waits 5 minutes for a login in a browser that nobody can open. With a
+  terminal it still offers that, but not after a rejected password.
+- A unit from `service install` stays stopped after a failed login, until
+  you start it again. It still starts again after 30 seconds if the
+  gateway cannot be reached or the connection is lost. **Units that are
+  already installed do not have this.** Run the same `service install`
+  command as before again, then restart the unit:
+
+  ```bash
+  openconnect-saml service install --user --server vpn.example.com -u alice@example.com
+  openconnect-saml service stop --user --server vpn.example.com
+  openconnect-saml service start --user --server vpn.example.com
+  ```
+
+  `openconnect-saml doctor` shows units that still need this.
 
 ### Fixed
 
 - `service install` and `service uninstall` show the message of
   `systemctl` if it fails, not a Python error.
+
+### Documentation
+
+- "systemd" in Operations says plainly that a unit logs in without a
+  browser: it needs the password in the keyring and a configured source
+  for the one-time code, and a login with an approval on the phone, a
+  security key or a browser window does not work in a unit.
+
+### Not verified
+
+- Tested against a mock gateway and its login form, and with the unit
+  under a real systemd (a refused login is tried once, a lost tunnel
+  starts the unit again). Not tested with a real gateway or a real login
+  page.
+- `--headless` takes a form for rejected when the same form comes back
+  after it got the password or the code. A login page that shows the same
+  form twice on purpose now ends the login; use `--browser chrome` or
+  `--browser qt` then, and please report it.
+- The scripted Microsoft Entra login of `--headless` was not changed: it
+  already sent the password once.
 
 ## [0.29.1] – 2026-12-23
 
