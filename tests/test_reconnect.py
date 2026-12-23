@@ -123,6 +123,7 @@ class TestRunWithReconnect:
     @patch("openconnect_saml.app.run_openconnect", return_value=1)
     @patch("openconnect_saml.app.handle_disconnect")
     @patch("time.sleep")
+    @patch("openconnect_saml.app.TUNNEL_UP_SECONDS", 0)  # each time the tunnel was up
     def test_backoff_increases(self, mock_sleep, mock_disconnect, mock_run, mock_reauth):
         """Backoff should increase per schedule."""
         mock_reauth.return_value = (MagicMock(), MagicMock())
@@ -201,6 +202,38 @@ class TestLoginFailsOnReconnect:
         rc, logins, connects = self._run(error)
         assert rc == 1  # of openconnect, when the retries are used up
         assert logins == 2 and connects == 3
+
+
+class TestOpenconnectDoesNotStayUp:
+    """A login that works does not help when openconnect ends at once."""
+
+    def _run(self, seconds):
+        """``seconds``: how long openconnect ran each time before it ended with 1."""
+        clock = [0.0]
+        runs = iter(seconds)
+
+        def openconnect(*args, **kwargs):
+            clock[0] += next(runs)
+            return 1
+
+        with (
+            patch("openconnect_saml.app._run", new_callable=AsyncMock) as login,
+            patch("openconnect_saml.app.run_openconnect", side_effect=openconnect) as connect,
+            patch("openconnect_saml.app.handle_disconnect"),
+            patch("time.sleep"),
+            patch("time.monotonic", side_effect=lambda: clock[0]),
+        ):
+            login.return_value = (MagicMock(), MagicMock())
+            rc = _run_with_reconnect(
+                MagicMock(), MagicMock(), MagicMock(), MagicMock(), max_retries=20
+            )
+        return rc, connect.call_count, login.call_count
+
+    def test_three_times_in_a_row_ends_the_run(self):
+        assert self._run([2, 2, 2]) == (1, 3, 2)
+
+    def test_a_tunnel_that_was_up_starts_the_count_again(self):
+        assert self._run([2, 2, 600, 2, 2, 2]) == (1, 6, 5)
 
 
 class TestAfterThePasswordWentOut:

@@ -461,6 +461,10 @@ def _setup_killswitch(args, cfg, selected_profile):
 
 # Backoff schedule for reconnection (seconds)
 RECONNECT_BACKOFF = [30, 60, 120, 300]
+# openconnect that ends this soon after a login had no tunnel worth the
+# name, and after this many times in a row another login changes nothing.
+TUNNEL_UP_SECONDS = 30
+ROUNDS_WITHOUT_TUNNEL = 3
 
 # The login page did not let the user in. An odd answer of the gateway
 # itself is not among them: nothing was refused then.
@@ -500,8 +504,10 @@ def _run_with_reconnect(
         tracker.start()
 
     attempt = 0
+    without_tunnel = 0
     try:
         while True:
+            started = time.monotonic()
             try:
                 rc = run_openconnect(
                     auth_response,
@@ -550,6 +556,22 @@ def _run_with_reconnect(
                     notify_error(selected_profile.vpn_url, f"Max retries ({max_retries}) reached")
                 if tracker:
                     tracker.error(f"max retries ({max_retries}) reached")
+                handle_disconnect(cfg.on_disconnect)
+                return rc
+
+            if time.monotonic() - started < TUNNEL_UP_SECONDS:
+                without_tunnel += 1
+            else:
+                without_tunnel = 0
+            if without_tunnel >= ROUNDS_WITHOUT_TUNNEL:
+                logger.error(
+                    f"The login works, but openconnect ended {without_tunnel} times in a row "
+                    "right after it. Not logging in again: see its messages above."
+                )
+                if notify:
+                    notify_error(selected_profile.vpn_url, "openconnect does not stay up")
+                if tracker:
+                    tracker.error("openconnect does not stay up")
                 handle_disconnect(cfg.on_disconnect)
                 return rc
 
