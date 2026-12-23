@@ -540,19 +540,29 @@ def _check_sessions() -> CheckResult:
 
 
 def _check_old_units() -> list[CheckResult]:
-    """Units from versions before 0.28.0, which systemd restarts every 5 minutes."""
+    """Units from older versions: restarted every 5 minutes (before 0.28.0), or
+    started again after a failed login (before 0.29.2)."""
     from openconnect_saml.service import UNIT_DIR, UNIT_PREFIX, USER_UNIT_DIR
 
     results = []
     for directory in (UNIT_DIR, USER_UNIT_DIR):
         for path in directory.glob(f"{UNIT_PREFIX}@*.service"):
             with contextlib.suppress(OSError):
-                if "WatchdogSec=300" in path.read_text().splitlines():
+                lines = path.read_text().splitlines()
+                problems = []
+                if "WatchdogSec=300" in lines:
+                    problems.append(f"systemd restarts the VPN of {path} every 5 minutes")
+                if not any(line.startswith("RestartPreventExitStatus=") for line in lines):
+                    problems.append(
+                        f"systemd starts {path} again after a failed login, "
+                        "which sends the password again each time"
+                    )
+                for problem in problems:
                     results.append(
                         CheckResult(
                             "systemd unit",
                             STATUS_WARN,
-                            f"systemd restarts the VPN of {path} every 5 minutes",
+                            problem,
                             hint="Run the same `service install` command again, then "
                             "`service stop` and `service start`.",
                         )

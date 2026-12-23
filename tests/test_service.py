@@ -81,6 +81,14 @@ class TestGenerateUnit:
         assert "WantedBy=multi-user.target" in unit
 
 
+def test_unit_does_not_restart_after_a_failed_login():
+    from openconnect_saml.service import generate_unit
+
+    lines = generate_unit("vpn.example.com").splitlines()
+    assert "Restart=on-failure" in lines
+    assert "RestartPreventExitStatus=27" in lines
+
+
 class TestFindExecutable:
     @patch("shutil.which", return_value="/usr/local/bin/openconnect-saml")
     def test_finds_in_path(self, mock_which):
@@ -118,6 +126,43 @@ class TestInstall:
 
         result = install("vpn.example.com")
         assert result == 1
+
+
+class TestSystemctlFails:
+    """No Python error when systemctl fails; its own message is enough."""
+
+    @pytest.mark.parametrize("failing", ["daemon-reload", "enable"])
+    def test_install(self, failing, tmp_path, capsys):
+        from openconnect_saml import service
+
+        def run(command, **kwargs):
+            return MagicMock(returncode=1 if failing in command else 0)
+
+        with (
+            patch("openconnect_saml.service._ensure_systemd_available"),
+            patch("openconnect_saml.service._unit_dir", return_value=tmp_path),
+            patch("subprocess.run", side_effect=run),
+        ):
+            assert service.install("vpn.example.com", user_mode=True) == 1
+        assert (tmp_path / service._unit_name("vpn.example.com")).exists()
+        assert "installed" not in capsys.readouterr().out
+
+    def test_uninstall(self, tmp_path):
+        from openconnect_saml import service
+
+        unit = tmp_path / service._unit_name("vpn.example.com")
+        unit.write_text("")
+
+        def run(command, **kwargs):
+            return MagicMock(returncode=1 if "daemon-reload" in command else 0)
+
+        with (
+            patch("openconnect_saml.service._ensure_systemd_available"),
+            patch("openconnect_saml.service._unit_dir", return_value=tmp_path),
+            patch("subprocess.run", side_effect=run),
+        ):
+            assert service.uninstall("vpn.example.com", user_mode=True) == 1
+        assert not unit.exists()
 
 
 class TestUninstall:

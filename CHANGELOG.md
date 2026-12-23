@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A login that fails ends the program with exit code 27. `--headless`
+  sends the password and the one-time code once per login, `--reconnect`
+  ends when the new login is refused, and a unit from `service install`
+  is not started again after a failed login. Details follow with the
+  release.
+
+### Fixed
+
+- `service install` and `service uninstall` show the message of
+  `systemctl` if it fails, not a Python error.
+
 ## [0.29.1] – 2026-12-23
 
 Nothing changes in how the program connects or logs in.

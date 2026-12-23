@@ -242,3 +242,18 @@ def test_unit_with_watchdog_is_reported(tmp_path, monkeypatch):
     assert result.status == doctor.STATUS_WARN
     assert str(old) in result.message
     assert "service install" in result.hint
+
+
+def test_unit_that_restarts_after_a_failed_login_is_reported(tmp_path, monkeypatch):
+    from openconnect_saml import service
+
+    monkeypatch.setattr(service, "UNIT_DIR", tmp_path / "missing")
+    monkeypatch.setattr(service, "USER_UNIT_DIR", tmp_path)
+    unit = service.generate_unit("vpn.example.com")
+    old = tmp_path / "openconnect-saml@old.service"
+    old.write_text(unit.replace("RestartPreventExitStatus=27\n", ""))
+    assert "RestartPreventExitStatus" not in old.read_text()
+    (result,) = doctor._check_old_units()
+    assert result.status == doctor.STATUS_WARN
+    assert "failed login" in result.message
+    assert "service install" in result.hint
