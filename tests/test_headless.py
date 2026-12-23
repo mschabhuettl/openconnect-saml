@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
+import re
+import socket
 import threading
 import time
 from unittest.mock import MagicMock, patch
@@ -242,7 +245,8 @@ class TestHandingOverTheCookie:
         thread = threading.Thread(target=wait)
         thread.start()
         shown = ""
-        while "Waiting for" not in shown:
+        give_up = time.monotonic() + 10
+        while "Waiting for" not in shown and time.monotonic() < give_up:
             time.sleep(0.05)
             shown += capsys.readouterr().err
 
@@ -252,7 +256,10 @@ class TestHandingOverTheCookie:
 
         address = f"http://127.0.0.1:{auth.callback_port}"
         yield address, "/only-in-the-terminal/callback", end, bound, shown
-        auth.callback_timeout = 0
+        with contextlib.suppress(OSError):  # ends a wait that is still going on
+            socket.create_connection(("127.0.0.1", auth.callback_port), timeout=2).sendall(
+                b"GET /only-in-the-terminal/callback?sso=over HTTP/1.0\r\n\r\n"
+            )
         thread.join(timeout=15)
 
     def test_value_at_the_address_of_the_terminal_is_taken(self, waiting):
@@ -286,6 +293,49 @@ class TestHandingOverTheCookie:
             assert sent.status_code == 404
         requests.get(f"{address}{secret}?sso=mine", timeout=5)
         assert end() == "mine"
+
+    def test_address_as_printed_is_not_taken_for_a_value(self, waiting):
+        import requests
+
+        address, secret, end, _, _ = waiting
+        assert requests.get(f"{address}{secret}?sso=VALUE", timeout=5).status_code == 400
+        requests.get(f"{address}{secret}?sso=mine", timeout=5)
+        assert end() == "mine"
+
+    def test_connection_that_sends_nothing_does_not_hold_up_the_value(self, waiting, monkeypatch):
+        import requests
+
+        address, secret, end, _, _ = waiting
+        with socket.create_connection(("127.0.0.1", int(address.rsplit(":", 1)[1]))):
+            assert requests.get(f"{address}{secret}?sso=mine", timeout=9).status_code == 200
+        assert end() == "mine"
+
+    def test_neither_the_value_nor_the_address_is_logged(self, waiting, monkeypatch):
+        import requests
+
+        import openconnect_saml.headless as headless
+
+        logged = []
+        for level in ("debug", "info", "warning", "error"):
+            monkeypatch.setattr(
+                headless.logger, level, lambda *a, **k: logged.append((a, k)), raising=False
+            )
+        address, secret, end, _, _ = waiting
+        requests.get(f"{address}/callback?sso=mine", timeout=5)
+        requests.get(f"{address}{secret}?sso=mine", timeout=5)
+        end()
+        assert logged and "mine" not in str(logged) and "only-in-the-terminal" not in str(logged)
+
+    def test_part_of_the_address_is_new_for_each_wait(self, mock_credentials, capsys):
+        shown = []
+        for _ in range(2):
+            auth = HeadlessAuthenticator(
+                credentials=mock_credentials, timeout=5, callback_port=0, callback_timeout=0
+            )
+            with pytest.raises(HeadlessAuthError, match="timed out"):
+                auth._callback_authenticate("https://idp.example.com/", "https://vpn/", "sso")
+            shown.append(re.search(r"127\.0\.0\.1:\d+/(\S+)/callback", capsys.readouterr().err)[1])
+        assert shown[0] != shown[1] and len(shown[0]) >= 20
 
     def test_instructions_name_the_cookie_and_the_address(self, waiting):
         address, secret, _, _, shown = waiting

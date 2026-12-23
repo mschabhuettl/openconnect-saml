@@ -1213,8 +1213,15 @@ class HeadlessAuthenticator:
         path = f"/{secrets.token_urlsafe(16)}/callback"
 
         class CallbackHandler(BaseHTTPRequestHandler):
+            # A connection that sends nothing does not hold up the next one.
+            timeout = 5
+
             def _is_ours(self):
-                if secrets.compare_digest(urlparse(self.path).path, path):
+                try:
+                    asked = urlparse(self.path).path.encode()
+                except ValueError:
+                    asked = b""
+                if secrets.compare_digest(asked, path.encode()):
                     return True
                 self.send_error(404)
                 return False
@@ -1239,7 +1246,9 @@ class HeadlessAuthenticator:
                     if key in params and not token:
                         token = params[key][0]
 
-                if token:
+                if token == "VALUE":  # the address as printed, not filled in
+                    self.send_error(400, "Put the value of the cookie in place of VALUE")
+                elif token:
                     result["token"] = token
                     self.send_response(200)
                     self.send_header("Content-Type", "text/html")

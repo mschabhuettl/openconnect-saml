@@ -115,8 +115,9 @@ program prints three steps and waits 5 minutes:
 The local address listens on this machine only, has a part that only the
 terminal shows, and takes one value. The value is a login secret for as
 long as the session lasts, and it stays in the history of your browser:
-remove it there. A value with a `#` in it cannot be handed over, because
-a browser cuts an address off there. This way is not verified with a real
+remove it there. A value with a `#`, a blank, a quotation mark, `<` or
+`>` in it cannot be handed over, because a browser cuts the address off
+there or changes these signs. This way is not verified with a real
 gateway; if the value is not accepted, use one of the browsers above.
 
 Without a terminal, as in a systemd unit or a cron job, there is nobody
