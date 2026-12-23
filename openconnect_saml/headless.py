@@ -341,9 +341,9 @@ class HeadlessAuthenticator:
         resp = self.session.get(login_url, timeout=self.timeout, allow_redirects=True)
         resp.raise_for_status()
 
-        # Forms that were sent in this login, and whether the password or the
-        # code was in them
-        answered: dict[tuple, bool] = {}
+        # What each host was sent in this login: "password", "code", or
+        # "nothing" for a form that wants a password when none is saved
+        sent: set[tuple[str, str]] = set()
         max_steps = 20
         for step in range(max_steps):
             current_url = resp.url
@@ -428,23 +428,23 @@ class HeadlessAuthenticator:
             for name in fields:
                 form_data[name] = fields[name] or ""
 
-            # A form that comes back after it got the password or the code has
-            # rejected them. Nothing is sent to it a second time.
-            asked = (action, method, tuple(sorted(form_data)))
-            if answered.get(asked):
+            # Fill in credentials
+            before = dict(form_data)
+            filled = self._fill_form(form, form_data, doc)
+
+            # A host that asks for the password or the code after it got them
+            # has rejected them. They are not sent to it a second time,
+            # whatever the form looks like or where it is sent to.
+            host = urlparse(action).netloc
+            wanted = {(kind, host) for kind in self._secrets_in(form, before, form_data)}
+            if wanted & sent - {("nothing", host)}:
                 raise LoginRefusedError(
                     "The login page asks for the password or the one-time code again. "
                     "They are not sent a second time: check them and start the login again."
                 )
-            if asked in answered:
+            if wanted & sent:
                 raise HeadlessAuthError("The login page asks for a password that is not saved.")
-
-            # Fill in credentials
-            secrets_before = dict(form_data)
-            filled = self._fill_form(form, form_data, doc)
-            sent_secret = self._filled_secret(form, secrets_before, form_data)
-            if sent_secret or form.xpath('.//input[@type="password"]'):
-                answered[asked] = sent_secret
+            sent |= wanted
 
             if not filled:
                 # Check if this is a SAML response form (auto-submit)
@@ -649,6 +649,7 @@ class HeadlessAuthenticator:
 
         # 4. Iterate: MFA / KMSI / SAML response form. Each step parses a
         # new $Config from the response and submits the next form.
+        code_sent = False
         for step in range(8):
             # Did we already get a SAMLResponse form back to the gateway?
             doc = lxml_html.fromstring(resp.content, base_url=resp.url)
@@ -701,6 +702,11 @@ class HeadlessAuthenticator:
                 or '"sasPostUrl"' in page_text
                 or "idTxtBx_SAOTCC_OTC" in page_text
             ):
+                if code_sent:
+                    raise LoginRefusedError(
+                        "Microsoft asks for the one-time code again. It is not sent a second time."
+                    )
+                code_sent = True
                 otc_payload = {
                     "type": "22",
                     "request": ctx,
@@ -1054,16 +1060,19 @@ class HeadlessAuthenticator:
 
         return filled
 
-    def _filled_secret(self, form, before, after) -> bool:
-        """True if ``_fill_form`` put the password or a one-time code into the form."""
-        for name, value in after.items():
-            if value == before.get(name):
-                continue
-            el = form.xpath(f'.//input[@name="{name}"]')[0]
+    def _secrets_in(self, form, before, after) -> set[str]:
+        """What ``_fill_form`` put into the form: "password" and "code". "nothing"
+        stands for a password field that stayed empty."""
+        kinds = set()
+        for el in form.xpath(".//input[@name]"):
+            name = el.get("name")
             input_type = (el.get("type") or "text").lower()
-            if not (input_type in ("email", "text") and self._is_username_field(name.lower(), el)):
-                return True
-        return False
+            changed = after.get(name) != before.get(name)
+            if input_type == "password":
+                kinds.add("password" if changed else "nothing")
+            elif changed and not self._is_username_field(name.lower(), el):
+                kinds.add("code")
+        return kinds
 
     @staticmethod
     def _is_username_field(name_lower, el):

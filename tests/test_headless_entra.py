@@ -171,6 +171,24 @@ class TestEntraCredentialTypeFork:
         assert called["username"] == "alice@example.com"
         assert called["password"] == "hunter2"
 
+    def test_rejected_one_time_code_is_sent_once(self):
+        from openconnect_saml.headless import LoginRefusedError
+
+        auth = _make_authenticator()
+        asks_for_code = _resp(_config_html(extra='<input id="idTxtBx_SAOTCC_OTC">'))
+        auth.session.get.side_effect = _sequence(_resp(_config_html()))
+        auth.session.post.side_effect = [
+            _resp(json_body={"Credentials": {"HasPassword": True}}),
+            asks_for_code,  # after the password
+            *[asks_for_code] * 8,  # after the code, whatever is sent
+        ]
+        with pytest.raises(LoginRefusedError, match="one-time code again"):
+            auth._auto_authenticate_entra(LOGIN_URL, FINAL_URL, COOKIE_NAME)
+        with_code = [
+            c for c in auth.session.post.call_args_list if "otc" in (c.kwargs.get("data") or {})
+        ]
+        assert len(with_code) == 1
+
     def test_passwordless_tenant_errors_clearly(self):
         """``HasPassword=False`` typically means passwordless / FIDO2
         only. Surface that distinction so users don't think their
