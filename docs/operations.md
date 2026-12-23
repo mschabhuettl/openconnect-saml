@@ -44,12 +44,16 @@ a row, the program ends with the exit code of openconnect: another login
 would change nothing. The messages of openconnect say what is wrong, for
 example a missing right to set up the tunnel. With `--local` a tunnel
 whose ports could be used does not count, however short it lived.
+The 30 seconds include an `on_connect` hook and the wait for the sudo
+password: with one that takes that long, the program goes on as before.
 
 A unit from `service install` does not end there, because systemd would
 start it again at once. It keeps trying with a pause that grows to 5
 minutes and says so in each round: `journalctl -u <unit>` (with `--user`
 for a user unit) shows that line and what openconnect said, and
 `openconnect-saml doctor` checks the usual causes.
+A unit you wrote yourself that puts a terminal on standard input
+(`StandardInput=tty`) is taken for a start by hand and ends instead.
 
 If the new login is refused, for example because the password has changed,
 it is not tried again: the program ends with exit code 27. The same

@@ -71,7 +71,7 @@ LOGINS = {
 }
 
 PROGRAM = """
-import json, sys, threading, time
+import json, os, sys, threading, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs
 from PyQt6.QtCore import QTimer
@@ -120,6 +120,7 @@ timed = len(sys.argv) > 2 and sys.argv[-1][0].isdigit()
 codes = int(sys.argv.pop()) if timed else 1000
 good_for = float(sys.argv.pop()) if timed else 600
 webengine_process.code_expires = lambda: time.time() + good_for
+webengine_process.HIDDEN_WAIT = float(os.environ.get("HIDDEN_WAIT", webengine_process.HIDDEN_WAIT))
 app = QApplication(sys.argv)
 rules = [AutoFillRule(**rule) for rule in get_default_auto_fill_rules()["https://*"]]
 windows = []
@@ -159,8 +160,8 @@ print(json.dumps([posts, refused, bool(finished), given]), flush=True)
 """
 
 
-def run(logins, *options):
-    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QTWEBENGINE_DISABLE_SANDBOX": "1"}
+def run(logins, *options, **env):
+    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QTWEBENGINE_DISABLE_SANDBOX": "1", **env}
     result = subprocess.run(
         [sys.executable, "-c", PROGRAM, *options],
         input=json.dumps(logins),
@@ -200,6 +201,27 @@ def test_hidden_window_ends_the_login_when_the_page_asks_again():
     assert posts == {name: [["pw-123"]]}
     assert refused == {name: True}
     assert not waited_to_the_end
+
+
+MESSAGE = {
+    "password, then only a message": [
+        f"<input type=email name=loginfmt><input type=password name=passwd>{BUTTON}",
+        "<p>Approve the request on your phone.</p>",
+        "<p>Welcome</p>",
+    ]
+}
+
+
+def test_hidden_window_does_not_wait_without_end_on_a_page_with_nothing_to_do():
+    posts, refused, waited_to_the_end, _ = run(MESSAGE, "-platform", "minimal", HIDDEN_WAIT="5")
+    assert posts == {"password, then only a message": [["pw-123"]]}
+    assert not waited_to_the_end
+
+
+def test_window_that_is_shown_waits_on_such_a_page():
+    posts, refused, waited_to_the_end, _ = run(MESSAGE, HIDDEN_WAIT="5")
+    assert posts == {"password, then only a message": [["pw-123"]]}
+    assert waited_to_the_end
 
 
 def test_hidden_window_goes_through_a_login_with_fields_nobody_sees():
