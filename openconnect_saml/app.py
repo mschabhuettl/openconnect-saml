@@ -567,6 +567,12 @@ def _run_with_reconnect(
                     tracker.stop("user interrupted during re-auth")
                 handle_disconnect(cfg.on_disconnect)
                 return 0
+            except Terminated:
+                logger.warning("Browser window terminated, not connecting again")
+                if tracker:
+                    tracker.stop("browser window closed during re-auth")
+                handle_disconnect(cfg.on_disconnect)
+                return 2
             except LOGIN_FAILURES as exc:
                 # A refused login is not tried again and again: each try
                 # would send the password once more.

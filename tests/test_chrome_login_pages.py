@@ -144,14 +144,14 @@ def login(site, steps=None, **options):
     return asyncio.run(run())
 
 
-def rejecting_form(extra="", keep_user=True):
+def rejecting_form(extra="", keep_user=True, keep_password=True):
     """A login form that rejects every password and shows it again."""
 
     def answer(method, path, form):
         user = form.get("loginfmt", "") if keep_user else ""
         return f"""<html><body><form method=post action=/login>
 <input type=email name=loginfmt value="{user}">
-<input type=password name=passwd value="{form.get("passwd", "")}">
+<input type=password name=passwd value="{form.get("passwd", "") if keep_password else ""}">
 {extra}<span>{"Try again" if form else ""}</span>
 <input type=submit id=idSIButton9 value="Sign in"></form></body></html>"""
 
@@ -162,26 +162,30 @@ class TestRejectedPassword:
     """A page that rejects the password gets it once, not on every step."""
 
     @pytest.mark.parametrize(
-        "extra, keep_user",
+        "extra, keep_user, keep_password",
         [
-            pytest.param("", True, id="plain form"),
+            pytest.param("", True, True, id="plain form"),
             pytest.param(
                 "<label><input type=checkbox name=remember> Stay signed in</label>",
+                True,
                 True,
                 id="form with a Stay signed in checkbox",
             ),
             pytest.param(
                 "<input type=checkbox id=KmsiCheckboxField> Keep me signed in",
                 True,
+                True,
                 id="form with the checkbox of Microsoft",
             ),
-            pytest.param("", False, id="form that empties the user name"),
+            pytest.param("", False, True, id="form that empties the user name"),
+            pytest.param("", False, False, id="form that empties all its fields"),
         ],
     )
-    def test_password_is_sent_once(self, serve, extra, keep_user):
-        site = serve(rejecting_form(extra, keep_user))
+    def test_password_is_sent_once(self, serve, extra, keep_user, keep_password):
+        site = serve(rejecting_form(extra, keep_user, keep_password))
         assert login(site, steps=5) is None
         assert site.passwords() == [PASSWORD]
+        assert len(site.posts) == 1  # nor is the form sent without it
 
 
 EMAIL_AND_PASSWORD = """<html><body><form method=post action=/login id=f>
