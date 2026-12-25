@@ -18,7 +18,7 @@ from openconnect_saml.headless import (
     HeadlessAuthError,
     LoginRefusedError,
 )
-from tests.keycloak_frames import in_keycloak_frame
+from tests.keycloak_frames import in_keycloak_frame, question_as_asked
 
 
 @pytest.fixture
@@ -634,7 +634,8 @@ class TestFormsThatAsk:
         )
         result, _post = self._login(headless_auth, [page, self.DONE])
         message = str(result)
-        assert "login.example.com/ask" in message
+        assert "The login page at /ask has a form" in message
+        assert "login.example.com" not in message  # which server it is stays out
         for part in ('<form id="f">', '<input name="state" type="hidden">', '<button id="yes"'):
             assert part in message, message
         assert "s3cr3t" not in message
@@ -867,7 +868,7 @@ class TestTrustThisDevice:
             '<iframe id="kc-switch-organization-form"></iframe>',
             '<form id="kc-switch-organization-form" action="/x" method="post"><button>Accept</button></form>',
             '<input id="kc-switch-organization-form" type="checkbox">',
-            '<div id="kc-switch-organization-form"><form action="/other"><a href="#">x</a></form></div>',
+            '<div id="kc-switch-organization-form"><form action="/other"><a href="#" id="go">x</a></form></div>',
             '<div id="kc-switch-organization-form"><input type="checkbox"></div>',
             '<div id="kc-switch-organization-form"><p contenteditable>x</p></div>',
         ],
@@ -899,7 +900,7 @@ class TestTrustThisDevice:
         [
             lambda page: page.replace(
                 'name="state" value="s1">',
-                'name="state" value="s1"><a id="reset-login" href="/restart">Restart</a>',
+                'name="state" value="s1"><button id="reset-login" type="button">Restart</button>',
             ),
             lambda page: page.replace(
                 "</body>",
@@ -923,6 +924,144 @@ class TestTrustThisDevice:
         assert result == "token"
         assert post.call_args.args[0] == "https://login.example.com/required-action"
         assert post.call_args.kwargs["data"] == {"state": "s1", "trusted-device": "no"}
+
+    @pytest.mark.parametrize("trust", [False, True])
+    @pytest.mark.parametrize(
+        "page, sent",
+        [
+            (question_as_asked(), {"trusted-device-name": ""}),
+            (question_as_asked("My laptop"), {"trusted-device-name": "My laptop"}),
+            (question_as_asked(ticked=True), {"trusted-device-name": "", "trusted-check": "on"}),
+            (
+                question_as_asked(ticked=True).replace(" checked", ' checked value="v"'),
+                {"trusted-device-name": "", "trusted-check": "v"},
+            ),
+            (
+                question_as_asked("x", ticked=True)
+                .replace(' type="text"', ' type="text" disabled')
+                .replace(" checked", " checked disabled"),
+                {},
+            ),
+            (
+                question_as_asked() + '<a href="#" onclick="help()">What is this?</a>',
+                {"trusted-device-name": ""},
+            ),
+            (
+                question_as_asked() + '<form action="/x"><a href="/y">Elsewhere</a></form>',
+                {"trusted-device-name": ""},
+            ),
+            (
+                question_as_asked(more='<input type="hidden" name="h" value="1" disabled>'),
+                {"trusted-device-name": ""},
+            ),
+        ],
+        ids=[
+            "as it comes",
+            "with a name filled in by the page",
+            "with the box ticked by the page",
+            "with a box that has a value of its own",
+            "with the name and the box switched off",
+            "with a link that runs a script beside the form",
+            "with a link in a form of its own",
+            "with a hidden field that is switched off",
+        ],
+    )
+    def test_question_as_it_is_asked_gets_only_its_answer(
+        self, mock_credentials, trust, page, sent
+    ):
+        """The name and the box go out as the page has them, as from a browser
+        in which only the answer is clicked."""
+        auth = HeadlessAuthenticator(credentials=mock_credentials, timeout=5, trust_device=trust)
+        result, post = self._login(auth, f"<html><body>{page}</body></html>")
+        assert result == "token"
+        assert post.call_args.kwargs["data"] == {**sent, "trusted-device": "y1" if trust else "n0"}
+
+    @pytest.mark.parametrize(
+        "page",
+        [
+            question_as_asked(more='<button name="trusted-device" value="x">Other</button>'),
+            question_as_asked(more='<input type="checkbox" name="more">'),
+            question_as_asked(more='<input type="text" name="more">'),
+            question_as_asked(
+                more='<button id="registerWebAuthn" name="b" type="submit">x</button>'
+            ),
+            question_as_asked().replace('type="text"', 'type="number"'),
+            question_as_asked().replace('type="checkbox"', 'type="radio"'),
+            question_as_asked().replace(
+                'id="registerWebAuthn"', 'id="registerWebAuthn" formaction="/other"'
+            ),
+            question_as_asked() + '<button id="other">Other</button>',
+            question_as_asked() + '<a href="#" id="accept" onclick="go()">Other</a>',
+            question_as_asked() + '<a href="#" role="button">Other</a>',
+            question_as_asked(more='<a href="#" name="other">Other</a>'),
+            question_as_asked().replace(
+                'id="kc-trusted-device-no"', 'id="kc-trusted-device-no" formmethod="get"'
+            ),
+            question_as_asked().replace(
+                'id="kc-trusted-device-no"', 'id="kc-trusted-device-no" form="other"'
+            ),
+            question_as_asked() + '<input id="trusted-device-name" name="n" type="text">',
+            question_as_asked().replace(">Passkey<", '><input type="checkbox" name="c">Passkey<'),
+            question_as_asked(more='<a href="/x"><input type="checkbox" name="c"></a>'),
+            question_as_asked().replace(
+                'id="kc-trusted-device-no"', 'id="kc-trusted-device-no" disabled'
+            ),
+            question_as_asked()
+            .replace(
+                '<button id="kc-trusted-device-yes"',
+                '<fieldset disabled><button id="kc-trusted-device-yes"',
+            )
+            .replace("<a href", "</fieldset><a href"),
+        ],
+        ids=[
+            "a fourth button",
+            "a second box",
+            "a second field",
+            "a known id twice",
+            "the name as a number",
+            "the box as a choice",
+            "a button that sends elsewhere",
+            "a button beside the form",
+            "a link with an id beside the form",
+            "a link that stands for a button beside the form",
+            "a link with a name in the form",
+            "the answer sent another way",
+            "the answer for another form",
+            "a known field beside the form",
+            "a box inside a known button",
+            "a box inside a link",
+            "the answer switched off",
+            "the answers in a part that is switched off",
+        ],
+    )
+    def test_question_with_anything_more_still_stops(self, headless_auth, page):
+        result, post = self._login(headless_auth, f"<html><body>{page}</body></html>")
+        assert "is not sent" in str(result)
+        assert post.call_count == 1
+
+    @pytest.mark.parametrize("trust", [False, True])
+    def test_yes_that_is_switched_off_is_not_sent_and_no_still_is(self, mock_credentials, trust):
+        page = question_as_asked().replace(
+            'id="kc-trusted-device-yes"', 'id="kc-trusted-device-yes" disabled'
+        )
+        auth = HeadlessAuthenticator(credentials=mock_credentials, timeout=5, trust_device=trust)
+        result, post = self._login(auth, f"<html><body>{page}</body></html>")
+        if trust:
+            assert "is not sent" in str(result) and post.call_count == 1
+        else:
+            assert result == "token"
+            assert post.call_args.kwargs["data"]["trusted-device"] == "n0"
+
+    def test_question_that_comes_back_is_not_answered_twice(self, headless_auth):
+        page = _page(self.URL, f"<html><body>{question_as_asked()}</body></html>")
+        with (
+            patch.object(headless_auth.session, "get", return_value=_page(self.URL, LOGIN_FORM)),
+            patch.object(headless_auth.session, "post", return_value=page) as post,
+            pytest.raises(HeadlessAuthError, match="not answered a second time") as stopped,
+        ):
+            headless_auth._auto_authenticate(self.URL, "https://vpn.example.com/final", "t")
+        assert post.call_count == 2  # the password, and the answer once
+        assert "login.example.com" not in str(stopped.value)
 
     def test_default_is_no(self, headless_auth):
         result, post = self._login(headless_auth, _trust_page("yes", "no", "input"))

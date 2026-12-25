@@ -28,7 +28,7 @@ import requests
 import structlog
 
 from openconnect_saml import once
-from openconnect_saml.redact import url_for_log
+from openconnect_saml.redact import path_for_log, url_for_log
 
 if TYPE_CHECKING:
     pass
@@ -61,7 +61,15 @@ _KEYCLOAK_FRAME = (
     "reset-login",
     "kc-select-try-another-way-form",
     "kc-switch-organization-form",
+    "changeTheme",
 )
+# What one extension puts into the form of "Trust this device?" beside the
+# two answers, by id, with the kinds of element it may be
+_QUESTION_PARTS = {
+    "trusted-device-name": {("input", "text")},
+    "kcTrustedDeviceConfirmationCheck": {("input", "checkbox")},
+    "registerWebAuthn": {("button", "submit"), ("button", ""), ("input", "submit")},
+}
 _ROLES = {
     "button",
     "link",
@@ -188,6 +196,8 @@ class HeadlessAuthenticator:
         self.verify_tls = verify_tls
         self.auth_script = auth_script
         self.trust_device = trust_device
+        # The question whether to trust this device has had its answer
+        self._answered = False
         # The one-time code of this login, once a page has asked for it
         self._code_asked = False
         self._code_value = None
@@ -500,7 +510,7 @@ class HeadlessAuthenticator:
 
                 raise HeadlessAuthError(
                     f"No forms found on page and no redirect detected, at "
-                    f"{url_for_log(current_url)}. {self._structure(doc)}"
+                    f"{path_for_log(current_url)}. {self._structure(doc)}"
                 )
 
             # Process the first relevant form
@@ -540,16 +550,26 @@ class HeadlessAuthenticator:
                 raise HeadlessAuthError("The login page asks for a password that is not saved.")
             if filled and form.xpath(".//*[starts-with(@id, 'kc-trusted-device-')]"):
                 raise HeadlessAuthError(
-                    f"The login page at {url_for_log(current_url)} asks whether to trust "
+                    f"The login page at {path_for_log(current_url)} asks whether to trust "
                     "this device in the form for the password or the code. It is not sent. "
                     f"{self._structure(doc)}"
                 )
             answer = None if filled else self._known_answer(form, doc)
             if answer is not None:
+                if self._answered:
+                    raise HeadlessAuthError(
+                        f"The login page at {path_for_log(current_url)} asks again whether "
+                        "to trust this device. It is not answered a second time."
+                    )
+                self._answered = True
+                logger.info(
+                    "The login page asks whether to trust this device. Answered: "
+                    + ("yes" if self.trust_device else "no")
+                )
                 form_data = answer
             elif not filled and self._asks(form, doc):
                 raise HeadlessAuthError(
-                    f"The login page at {url_for_log(current_url)} has a form that asks "
+                    f"The login page at {path_for_log(current_url)} has a form that asks "
                     "for something this program has no answer to. It is not sent. "
                     f"{self._structure(doc)}"
                 )
@@ -1129,32 +1149,63 @@ class HeadlessAuthenticator:
     def _known_answer(self, form, doc):
         """What to send for a page whose question is known, or None. That is
         Keycloak's "Trust this device?": two elements with ids of their own,
-        of which the one that was chosen is sent, and nothing else to act on."""
+        of which the one that was chosen is sent, and nothing else to act on
+        but what is known to stand beside them. A name for the device and a
+        box to tick go out as the page has them, as from a browser in which
+        only the answer is clicked."""
         chosen, other = (
             form.xpath(".//*[@id=$id]", id=f"kc-trusted-device-{answer}")
             for answer in (("yes", "no") if self.trust_device else ("no", "yes"))
         )
         if len(chosen) != 1 or len(other) != 1:
             return None
-        if self._asks(form, doc, chosen + other + self._keycloak_frame(doc)):
+        beside = {}
+        for key, kinds in _QUESTION_PARTS.items():
+            found = form.xpath(".//*[@id=$id]", id=key)
+            if len(found) > 1 or any(
+                (el.tag, (el.get("type") or "").strip().lower()) not in kinds
+                or el.get("formaction") is not None
+                for el in found
+            ):
+                return None
+            beside[key] = found
+        # A plain link changes nothing in what the answer sends, in the form or beside it.
+        links = [
+            el for el in doc.iter("a") if not any(el.get(key) for key in ("id", "name", "role"))
+        ]
+        known = [*chosen, *other, *links, *self._keycloak_frame(doc)]
+        if self._asks(form, doc, known + sum(beside.values(), [])):
             return None
         name = chosen[0].get("name")
         kind = (chosen[0].get("type") or "").strip().lower()
         if (
             (chosen[0].tag, kind) not in (("input", "submit"), ("button", ""), ("button", "submit"))
-            or chosen[0].get("formaction") is not None
+            or any(chosen[0].get(key) is not None for key in ("formaction", "formmethod", "form"))
             or not name
+            or self._disabled(chosen[0])
         ):
             return None
-        logger.info(
-            "The login page asks whether to trust this device. Answered: "
-            + ("yes" if self.trust_device else "no")
-        )
         hidden = form.xpath(".//input[@name][translate(@type, 'HIDEN', 'hiden')='hidden']")
+        ticked = [el for el in beside["kcTrustedDeviceConfirmationCheck"] if "checked" in el.attrib]
+        # As a browser sends them: nothing that is switched off, nothing without a name.
+        fields = [
+            *((el, "") for el in hidden + beside["trusted-device-name"]),
+            *((el, "on") for el in ticked),
+        ]
         return {
-            **{el.get("name"): el.get("value", "") for el in hidden},
+            **{
+                el.get("name"): el.get("value", default)
+                for el, default in fields
+                if el.get("name") and not self._disabled(el)
+            },
             name: chosen[0].get("value", ""),
         }
+
+    @staticmethod
+    def _disabled(el) -> bool:
+        return el.get("disabled") is not None or any(
+            a.tag == "fieldset" and a.get("disabled") is not None for a in el.iterancestors()
+        )
 
     @staticmethod
     def _keycloak_frame(doc) -> list:

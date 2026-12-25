@@ -11,7 +11,7 @@ import pytest
 
 pytest.importorskip("PyQt6.QtWebEngineWidgets", exc_type=ImportError)
 
-from tests.keycloak_frames import KEYCLOAK_FRAMES  # noqa: E402
+from tests.keycloak_frames import KEYCLOAK_FRAMES, question_as_asked  # noqa: E402
 
 BUTTON = '<input type=submit id=idSIButton9 value="Sign in">'
 OFF_SCREEN = "position: fixed; bottom: 0; right: 0; height: 0; width: 0; opacity: 0"
@@ -108,7 +108,10 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-FIELDS = ("passwd", "otc", "kmsi", "password", "otp", "trusted-device", "accept", "cancel")
+FIELDS = (
+    "passwd", "otc", "kmsi", "password", "otp", "trusted-device", "accept", "cancel",
+    "trusted-device-name", "trusted-check",
+)
 given = []
 
 class User:
@@ -280,6 +283,18 @@ def test_login_without_a_code_page_does_not_ask_for_a_code():
     posts, _, _, given = run({name: GOOD_LOGINS[name]})
     assert posts[name] == GOOD
     assert given == []
+
+
+@pytest.mark.parametrize("trust", [False, True])
+def test_question_as_it_is_asked_gets_only_its_answer(trust):
+    name = "a name, a box and three buttons"
+    login_page, code_page, _, welcome = keycloak_like("yes", "no", "input", "input")
+    question = f"</form>{question_as_asked(action='')}<form>"
+    env = {"TRUST_DEVICE": "1"} if trust else {}
+    posts, refused, _, _ = run({name: [login_page, code_page, question, welcome]}, **env)
+    assert posts[name][0] == ["pw-123"]
+    assert posts[name][2:] == [["y1" if trust else "n0"]]
+    assert refused == {name: False}
 
 
 def test_question_with_other_buttons_is_left_alone():

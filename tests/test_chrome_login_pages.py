@@ -16,7 +16,7 @@ from urllib.parse import parse_qs
 import pytest
 
 from openconnect_saml.browser.chrome import ChromeBrowser
-from tests.keycloak_frames import in_keycloak_frame
+from tests.keycloak_frames import in_keycloak_frame, question_as_asked
 
 PASSWORD = "pw-123"
 # Seconds after which a login that hangs fails its test. A step takes about 6.
@@ -318,6 +318,22 @@ class TestKeycloakLikeLogin:
             ["trusted-device"],
         ]
         assert site.posts[-1]["trusted-device"] == "no"
+
+    @pytest.mark.parametrize("trust", [False, True])
+    def test_question_as_it_is_asked_gets_only_its_answer(self, serve, trust):
+        pages = keycloak_like("yes", "no", "input", "input")
+
+        def answer(method, path, form):
+            if "otp" in form:
+                return f"<html><body>{question_as_asked()}</body></html>"
+            return pages(method, path, form)
+
+        site = serve(answer)
+        assert login(site, code="123456", trust_device=trust) == "abc"
+        assert len(site.posts) == 3
+        assert site.posts[-1]["trusted-device"] == ("y1" if trust else "n0")
+        assert not site.posts[-1].get("trusted-device-name")
+        assert "trusted-check" not in site.posts[-1]
 
     def test_question_on_a_page_that_holds_the_sent_code_gets_no_answer(self, serve):
         pages = keycloak_like("yes", "no", "input", "input")

@@ -11,7 +11,7 @@ import requests
 import toml
 
 from openconnect_saml import app, cli, config, totp_providers
-from openconnect_saml.redact import command_for_log, url_for_log
+from openconnect_saml.redact import command_for_log, path_for_log, url_for_log
 
 TOP_TOKEN = "canary-top-2fauth"
 PROFILE_TOKEN = "canary-profile-2fauth"
@@ -154,6 +154,8 @@ def test_url_for_log():
     assert url_for_log(url) == "https://idp.example.com/login"
     url = "https://idp.example.com/profile/SSO;jsessionid=s3cr3t/next;x=1?a=b"
     assert url_for_log(url) == "https://idp.example.com/profile/SSO/next"
+    assert path_for_log(url) == "/profile/SSO/next"
+    assert path_for_log("https://idp.example.com?code=abc") == "/"
 
 
 def test_command_for_log():

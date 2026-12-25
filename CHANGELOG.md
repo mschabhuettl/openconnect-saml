@@ -12,8 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The login pages of Keycloak are known in all three ways to log in
   (`--headless`, `--browser chrome`, `--browser qt`): user name and
   password, the one-time code, and the question whether to trust this
-  device. That question is answered with its own "no" button. To answer
-  yes, set `trust_device = true` at the top of the configuration file.
+  device. That question is answered with its own "no" button; a name
+  for the device and a box to tick on that page are left as the page
+  has them. To answer yes, set `trust_device = true` at the top of the
+  configuration file.
 
 ### Changed
 
@@ -51,7 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answer to: a form with nothing for it to fill in and with something to
   type, to tick or to choose between. Its own login ends there (at a
   terminal it then offers the login in your own browser, as after every
-  page it cannot do), and the message says what is on the page (the kind, id and name of its fields
+  page it cannot do), and the message names the page by its path, without
+  the server, and says what is on it (the kind, id and name of its fields
   and buttons, never their values). If your login has such a page, use
   `--browser chrome` or `--browser qt`, or `--auth-script`.
 
