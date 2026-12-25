@@ -23,8 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `--headless` stops at a login page that asks for something it has no
   answer to: a form with nothing for it to fill in and with something to
-  type, to tick or to choose between. The login ends there, and the
-  message says what is on the page (the kind, id and name of its fields
+  type, to tick or to choose between. Its own login ends there (at a
+  terminal it then offers the login in your own browser, as after every
+  page it cannot do), and the message says what is on the page (the kind, id and name of its fields
   and buttons, never their values). If your login has such a page, use
   `--browser chrome` or `--browser qt`, or `--auth-script`.
 

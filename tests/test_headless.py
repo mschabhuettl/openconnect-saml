@@ -535,9 +535,13 @@ QUESTIONS = {
     "field without a type": '<input name="captcha"><input type="submit">',
     "textarea": '<textarea name="reason"></textarea><input type="submit">',
     "link": '<a href="/other">Use another way</a><input type="submit">',
+    "button outside that belongs to it": '<input type="submit"></form>'
+    '<button form="f" name="answer" value="no">No</button><form>',
+    "field outside that belongs to it": '</form><input name="captcha" form="f"><form>',
 }
 REDIRECTS = {
     "hidden fields only": "",
+    "field of another form on the page": '</form><input name="q" form="search"><form>',
     "hidden fields and one submit input": '<noscript><input type="submit" value="Continue">'
     "</noscript>",
     "hidden fields and one button": "<button>Continue</button>",
@@ -636,6 +640,31 @@ class TestAsyncAuthenticate:
         ):
             await auth.authenticate(mock_auth_response)
         callback.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("at_a_terminal", [False, True])
+    async def test_page_that_asks_ends_the_login_by_itself(
+        self, mock_credentials, mock_auth_response, at_a_terminal
+    ):
+        """Without a terminal that is the end. With one, the login in the
+        user's own browser is offered, as after every page it cannot do."""
+        auth = HeadlessAuthenticator(credentials=mock_credentials, timeout=5)
+        url = str(mock_auth_response.login_url)
+        with (
+            patch.object(auth.session, "get", return_value=_page(url, LOGIN_FORM)),
+            patch.object(
+                auth.session, "post", return_value=_page(url, _form(QUESTIONS["two buttons"]))
+            ) as post,
+            patch.object(auth, "_callback_authenticate", return_value="by hand") as callback,
+            patch("openconnect_saml.headless._has_terminal", return_value=at_a_terminal),
+        ):
+            if at_a_terminal:
+                assert await auth.authenticate(mock_auth_response) == "by hand"
+            else:
+                with pytest.raises(HeadlessAuthError, match='is not sent.*<button id="yes"'):
+                    await auth.authenticate(mock_auth_response)
+        assert post.call_count == 1
+        assert callback.call_count == at_a_terminal
 
     @pytest.mark.asyncio
     async def test_refused_login_is_not_handed_to_a_browser(

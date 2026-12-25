@@ -1065,10 +1065,10 @@ class HeadlessAuthenticator:
     def _asks(form, doc) -> bool:
         """True if the form has more than hidden fields and one element that
         sends it: something to type, to tick or to choose between."""
-        if doc.xpath("//*[@form]"):  # belongs to a form from outside it: not looked into
-            return True
+        # With the fields that name this form as theirs from outside it.
+        outside = doc.xpath("//*[@form=$id]", id=form.get("id")) if form.get("id") else []
         sends = 0
-        for el in form.iter("input", "button", "select", "textarea", "a"):
+        for el in [*form.iter("input", "button", "select", "textarea", "a"), *outside]:
             kind = (el.get("type") or "").lower()
             if el.tag == "input" and kind == "hidden":
                 continue
