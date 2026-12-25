@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, PropertyMock
 
 import pytest
 import requests
@@ -159,6 +159,8 @@ class TestEntraCredentialTypeFork:
             return _resp("<html><body>no form</body></html>", url=FINAL_URL)
 
         auth._authenticate_via_ws_trust = fake_ws_trust
+        code = PropertyMock(return_value="123456")
+        type(auth.credentials).totp = code
         auth.session.get.side_effect = _sequence(
             _resp(_config_html(), url="https://login.microsoftonline.com/x")
         )
@@ -174,6 +176,7 @@ class TestEntraCredentialTypeFork:
         )
         with pytest.raises(HeadlessAuthError, match="no SAMLResponse form"):
             auth._auto_authenticate_entra(LOGIN_URL, FINAL_URL, COOKIE_NAME)
+        assert code.call_count == 0  # no page asked for a code
         assert called["username"] == "alice@example.com"
         assert called["password"] == "hunter2"
 
@@ -188,8 +191,11 @@ class TestEntraCredentialTypeFork:
             asks_for_code,  # after the password
             *[asks_for_code] * 8,  # after the code, whatever is sent
         ]
+        code = PropertyMock(return_value="123456")
+        type(auth.credentials).totp = code
         with pytest.raises(LoginRefusedError, match="one-time code again"):
             auth._auto_authenticate_entra(LOGIN_URL, FINAL_URL, COOKIE_NAME)
+        assert code.call_count == 1  # asked when the page wanted it, and not again
         with_code = [
             c for c in auth.session.post.call_args_list if "otc" in (c.kwargs.get("data") or {})
         ]

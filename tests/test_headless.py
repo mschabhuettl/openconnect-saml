@@ -857,6 +857,63 @@ class TestTrustThisDevice:
         assert post.call_count == 1
 
 
+class _CountingCredentials:
+    username = "user@example.com"
+    password = "testpass123"
+
+    def __init__(self):
+        self.asked = 0
+
+    @property
+    def totp(self):
+        self.asked += 1
+        return "123456"
+
+
+class TestCodeIsAskedForOnce:
+    """The source of the one-time code (an app, a server) is asked when a
+    page has a field for the code, and once in a login."""
+
+    URL = "https://login.example.com/login"
+    DONE = _page("https://vpn.example.com/final", "<html><body>done</body></html>")
+    PASS_ON = _page(URL, _form(""))
+
+    @pytest.mark.parametrize(
+        "pages, asked",
+        [
+            ([DONE], 0),
+            ([PASS_ON, PASS_ON, DONE], 0),
+            ([_page(URL, CODE_FORM), DONE], 1),
+            ([PASS_ON, _page(URL, CODE_FORM), PASS_ON, PASS_ON, DONE], 1),
+        ],
+        ids=["no code page", "pages that pass on", "code page", "code page among others"],
+    )
+    def test_asked_as_often_as_there_is_a_field_for_it(self, pages, asked):
+        credentials = _CountingCredentials()
+        auth = HeadlessAuthenticator(credentials=credentials, timeout=5)
+        with (
+            patch.object(auth.session, "get", return_value=_page(self.URL, LOGIN_FORM)),
+            patch.object(auth.session, "post", side_effect=pages) as post,
+            patch.object(auth, "_extract_token", return_value="token"),
+        ):
+            assert (
+                auth._auto_authenticate(self.URL, "https://vpn.example.com/final", "t") == "token"
+            )
+        assert credentials.asked == asked
+        assert post.call_count == len(pages)
+
+    def test_code_page_that_comes_back_does_not_ask_again(self):
+        credentials = _CountingCredentials()
+        auth = HeadlessAuthenticator(credentials=credentials, timeout=5)
+        with (
+            patch.object(auth.session, "get", return_value=_page(self.URL, LOGIN_FORM)),
+            patch.object(auth.session, "post", return_value=_page(self.URL, CODE_FORM)),
+            pytest.raises(LoginRefusedError),
+        ):
+            auth._auto_authenticate(self.URL, "https://vpn.example.com/final", "t")
+        assert credentials.asked == 1
+
+
 class TestAsyncAuthenticate:
     """Test the main async authenticate method."""
 

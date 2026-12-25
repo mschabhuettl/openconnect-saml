@@ -112,6 +112,7 @@ given = []
 class User:
     username = "user@example.com"
     password = "pw-123"
+    totp_source = "2fauth"
 
     @property
     def totp(self):
@@ -215,6 +216,7 @@ def test_keycloak_like_login_goes_through_with_the_answer_asked_for(trust):
         assert len(code) == 1 and code[0] in given, name
         assert answer == ["yes" if trust else "no"], name
     assert not any(refused.values())
+    assert len(given) == len(KEYCLOAK_LOGINS)  # each window asked for one code
 
 
 def test_keycloak_pages_that_are_not_the_login_get_no_click():
@@ -236,6 +238,13 @@ def test_keycloak_pages_that_are_not_the_login_get_no_click():
     assert set(given) <= {None}
     assert not any(refused.values())
     assert posts == {"consent": [["pw-123"]], "no code saved": [["pw-123"]]}
+
+
+def test_login_without_a_code_page_does_not_ask_for_a_code():
+    name = "one page for all steps"
+    posts, _, _, given = run({name: GOOD_LOGINS[name]})
+    assert posts[name] == GOOD
+    assert given == []
 
 
 def test_question_with_other_buttons_is_left_alone():
@@ -313,7 +322,7 @@ def test_code_that_expires_before_the_click_is_replaced():
         " code.style.display = ''; return false; };</script>"
     )
     posts, refused, _, given = run({name: [page, "<p>Welcome</p>"]}, "2", "1000")
-    assert len(given) > 2
+    assert len(given) >= 2  # the one for the field, and at least one in its place
     assert posts == {name: [[given[-1]]]}
     assert refused == {name: False}
 
@@ -326,8 +335,8 @@ def test_code_that_expires_before_the_click_is_not_sent_without_a_new_one():
         "button.onclick = () => { if (code.style.display == '') { return true; }"
         " code.style.display = ''; return false; };</script>"
     )
-    posts, _, _, given = run({name: [page, "<p>Welcome</p>"]}, "2", "2")
-    assert given[-1] is None
+    posts, _, _, given = run({name: [page, "<p>Welcome</p>"]}, "2", "1")
+    assert given[0] and given[-1] is None  # one code, and none in its place
     assert posts == {name: []}
 
 

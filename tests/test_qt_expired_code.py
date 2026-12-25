@@ -1,4 +1,5 @@
-"""The Qt browser gets a new one-time code if the one from the start has expired."""
+"""The Qt browser asks for the one-time code when the page has a field for
+it, and for a new one if that one is too old by the time it arrives."""
 
 from __future__ import annotations
 
@@ -21,7 +22,6 @@ from PyQt6.QtWidgets import QApplication
 from openconnect_saml.browser import webengine_process
 from openconnect_saml.config import AutoFillRule, get_default_auto_fill_rules
 
-code_expires = webengine_process.code_expires
 codes = json.loads(sys.argv[1])
 last_code = codes[-1]
 asked = []
@@ -32,6 +32,7 @@ now = [time.time() // 30 * 30 + 3625]
 class User:
     username = "user"
     password = "secret"
+    totp_source = "2fauth"
 
     @property
     def totp(self):
@@ -65,10 +66,8 @@ rules = [AutoFillRule(**rule) for rule in get_default_auto_fill_rules()["https:/
 web = webengine_process.WebBrowser({"http://127.0.0.1*": rules}, lambda update: None, profile)
 web.resize(400, 300)
 web.show()
-webengine_process.code_expires = lambda: 0  # The code from the start is old.
-web.authenticate_at(f"http://127.0.0.1:{server.server_port}/", User())
-webengine_process.code_expires = code_expires
 webengine_process.time = SimpleNamespace(time=lambda: now[0])
+web.authenticate_at(f"http://127.0.0.1:{server.server_port}/", User())
 
 give_up = time.monotonic() + 45
 
@@ -97,10 +96,11 @@ app.exec()
 @pytest.mark.parametrize(
     "codes, expected",
     [
-        (["111111", "222222"], ["222222;|222222", 2]),
-        (["111111", "slow", "333333"], ["333333;|333333", 3]),
-        # Without a new code, the field is left to the user and nothing is submitted.
-        (["111111", None], ["|", 2]),
+        (["111111"], ["111111;|111111", 1]),
+        (["slow", "333333"], ["333333;|333333", 2]),
+        # Without a code, the field is left to the user and nothing is submitted.
+        ([None], ["|", 1]),
+        (["slow", None], ["|", 2]),
     ],
 )
 def test_expired_code(codes, expected):
