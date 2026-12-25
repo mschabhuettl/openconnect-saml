@@ -247,7 +247,7 @@ class TestMicrosoftLikeLogin:
         assert site.posts[-1].get("answer") == "No"
         assert "LoginOptions" not in site.posts[-1]  # the box is left as it is
         said = capsys.readouterr()
-        assert "Answered: no" in said.out + said.err
+        assert "The answer is no." in said.out + said.err
         assert "not found" not in said.out + said.err
 
     def test_stay_signed_in_is_answered_with_yes_if_set(self, serve, capsys):
@@ -282,8 +282,20 @@ class TestMicrosoftLikeLogin:
         box = "<input type=checkbox id=KmsiCheckboxField name=LoginOptions>"
         site = serve(rejecting_form(box + NO_BUTTON, keep_password=False))
         assert login(site, steps=4) is None
-        assert site.passwords() == [PASSWORD]
-        assert "answer" not in site.posts[0]
+        # Once, with the box ticked as before, and nothing after it.
+        assert site.posts == [
+            {"loginfmt": "user@example.com", "passwd": PASSWORD, "LoginOptions": "on"}
+        ]
+
+    def test_form_that_waits_for_the_user_is_left_alone(self, serve):
+        """No saved password: the user types it. Nothing goes back meanwhile."""
+        box = "<input type=checkbox id=KmsiCheckboxField name=LoginOptions>"
+        site = serve(rejecting_form(box + NO_BUTTON))
+        credentials = SimpleNamespace(
+            username="user@example.com", password=None, totp=None, totp_source="none"
+        )
+        assert login(site, steps=4, credentials=credentials) is None
+        assert not any("answer" in form for form in site.posts)
 
     def test_question_asked_twice_is_answered_twice(self, serve):
         asked = []
@@ -305,7 +317,7 @@ class TestMicrosoftLikeLogin:
         assert login(site, steps=6) is None
         assert len(site.posts) == 1  # the password, and nothing after it
         said = capsys.readouterr()
-        assert (said.out + said.err).count("Answered: no") == 1
+        assert (said.out + said.err).count("The answer is no.") == 1
         assert "not found" not in said.out + said.err
 
     def test_question_with_a_password_field_off_the_screen_gets_no(self, serve):

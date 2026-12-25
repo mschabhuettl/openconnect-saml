@@ -449,13 +449,13 @@ class ChromeBrowser:
                         answer = _TRUST_SELECTORS[0 if self.trust_device else 1]
                         await self._try_click_selectors([answer], clicked_selectors)
                 elif not await self._holds_sent():
-                    if await self._answers_no(filled_any):
+                    if await self._answers_no():
                         # Its own button, once, and no other click on that screen.
                         if not await self._said_no():
                             await self._said_no(True)
                             if await self._try_click_selectors([STAY_SIGNED_IN_NO], set()):
                                 logger.info(
-                                    "The login page asks whether to stay signed in. Answered: no"
+                                    "The login page asks whether to stay signed in. The answer is no."
                                 )
                             else:
                                 await self._said_no(False)
@@ -738,21 +738,37 @@ class ChromeBrowser:
         except Exception:  # nosec - the page is on its way to another one
             return False
 
-    async def _answers_no(self, filled_any: bool) -> bool:
+    async def _field_on_screen(self) -> bool:
+        """The page shows a field for the user name, the password or the
+        code. Not one that the page keeps off the screen."""
+        fields = ", ".join(_USERNAME_SELECTORS + _PASSWORD_SELECTORS + _TOTP_SELECTORS)
+        try:
+            return await self._page.evaluate(
+                """(fields) => Array.from(document.querySelectorAll(fields)).some((e) => {
+                    const box = e.getBoundingClientRect();
+                    return e.getClientRects().length && box.right > 0 && box.bottom > 0
+                        && getComputedStyle(e).visibility !== "hidden";
+                })""",
+                fields,
+            )
+        except Exception:  # nosec - the page is on its way to another one
+            return True
+
+    async def _answers_no(self) -> bool:
         """Whether this is Microsoft's "Stay signed in?" with its button for
         no, to be answered with it and with nothing else: the screen has the
         box "Don't show this again" and that button. It stays that screen
         after the answer for as long as the box is there, also if the page
         takes its buttons away while it works.
 
-        Not a page where something was filled in that is still to be sent:
-        a form with that box and a button to go back is sent as before.
+        Not a page that shows a field of the login: a form with that box
+        and a button to go back is handled as before.
 
         Where the page has the box but not the button, it gets the answer of
         earlier versions, and that is said once."""
-        if self.stay_signed_in or filled_any or await self._pending_secret():
+        if self.stay_signed_in or not await self._visible([STAY_SIGNED_IN_BOX]):
             return False
-        if not await self._visible([STAY_SIGNED_IN_BOX]):
+        if await self._field_on_screen():
             return False
         if await self._said_no() or await self._visible([STAY_SIGNED_IN_NO]):
             return True

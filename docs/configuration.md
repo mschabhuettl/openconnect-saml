@@ -145,7 +145,9 @@ that button, once, and nothing else on that screen. This was tried at
 stand-in pages only, not at Microsoft's. If a page has the box but not
 that button, the answer in the two browsers is yes as before, and one
 warning says so. A page without the box is handled as before, and so is a
-login form that has both next to its fields.
+login form that has both next to its fields. With `--browser qt` that
+also holds if such a field is in the page but not shown: the answer there
+is yes, without a warning.
 
 ## Old files
 

@@ -213,5 +213,5 @@ def test_clicks_on_login_pages():
     assert json.loads(result.stdout.splitlines()[-1]) == expected
     # How "Stay signed in?" was answered is said once for each page that asks.
     said = result.stdout + result.stderr
-    assert said.count("stay signed in. Answered: no") == 3
+    assert said.count("stay signed in. The answer is no.") == 3
     assert said.count("its button for no was not found") == 1

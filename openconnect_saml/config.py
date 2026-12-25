@@ -178,7 +178,7 @@ STAY_SIGNED_IN_NO = "input[id=idBtn_Back]"
 # Not a page with a field of the login: a form with that box and a button
 # to go back is sent as before.
 _FIELDS = "input[type=email], input[type=password], input[id=idTxtBx_SAOTCC_OTC]"
-_QUESTION = f":root:has({STAY_SIGNED_IN_BOX}):has({STAY_SIGNED_IN_NO}):not(:has({_FIELDS}))"
+QUESTION = f":root:has({STAY_SIGNED_IN_BOX}):has({STAY_SIGNED_IN_NO}):not(:has({_FIELDS}))"
 OLD_ANSWER = (
     "The login page asks whether to stay signed in, and its button for no was not "
     "found. Answered with yes, as before. To choose yes yourself, set "
@@ -210,10 +210,10 @@ def _microsoft_rules(stay_signed_in):
     rules = []
     for rule in _EARLIER_RULES:
         if rule["selector"] == STAY_SIGNED_IN_BOX:
-            rules.append({"selector": f"{_QUESTION} {STAY_SIGNED_IN_NO}", "action": "click"})
+            rules.append({"selector": f"{QUESTION} {STAY_SIGNED_IN_NO}", "action": "click"})
             selector = f":root:not(:has({STAY_SIGNED_IN_NO})) {STAY_SIGNED_IN_BOX}"
         elif rule.get("action") == "click" and rule["selector"].startswith("input["):
-            selector = f":root:not({_QUESTION}) {rule['selector']}"
+            selector = f":root:not({QUESTION}) {rule['selector']}"
         else:
             selector = rule["selector"]
         rules.append({**rule, "selector": selector})

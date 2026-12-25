@@ -568,9 +568,6 @@ autoFill();
             return None
         asked = self._answers_no and report.get("question") is not None
         if asked and report["saidNo"]:
-            if self._says_no:
-                self._says_no = False
-                logger.info("The login page asks whether to stay signed in. Answered: no")
             return None  # also if the page takes its buttons away while it works
         if self._clicks_left.get(page):
             # The page that was given the password or the code: one click for each.
@@ -583,7 +580,11 @@ autoFill();
             if self._clicks_after >= CLICKS_AFTER:
                 return self._stop(page, "The login does not come to an end.")
             self._clicks_after += 1
-        if asked and not report["question"] and self._says_old_answer:
+        if asked and report["question"] == "known" and self._says_no:
+            # Said with the permit: the page is mostly gone after the click.
+            self._says_no = False
+            logger.info("The login page asks whether to stay signed in. The answer is no.")
+        if asked and report["question"] == "no button" and self._says_old_answer:
             self._says_old_answer = False
             logger.warning(config.OLD_ANSWER)
         return "state.asks = false; state.permit = performance.now() + 2000;"
@@ -692,18 +693,21 @@ CLICKS_AFTER = 10
 HIDDEN_WAIT = 180
 
 # What WebBrowser._decide() gets to know about the page.
-REPORT = """(() => {
+REPORT = (
+    """(() => {
     var state = window.autoFillState;
     return state ? JSON.stringify({
         id: state.id, wants: state.wants ?? {}, asks: !!state.asks, stop: !!state.stop,
         late: !!state.late,
-        question: document.querySelector(BOX) ? !!document.querySelector(NO) : null,
+        question: !document.querySelector(BOX) ? null : document.querySelector(QUESTION)
+            ? "known" : document.querySelector(NO) ? "form" : "no button",
         saidNo: !!state.saidNo,
         values: Array.from(document.querySelectorAll("input, textarea"), e => e.value)
             .filter(Boolean),
     }) : null;
-})()""".replace("BOX", json.dumps(config.STAY_SIGNED_IN_BOX)).replace(
-    "NO", json.dumps(config.STAY_SIGNED_IN_NO)
+})()""".replace("BOX", json.dumps(config.STAY_SIGNED_IN_BOX))
+    .replace("NO", json.dumps(config.STAY_SIGNED_IN_NO))
+    .replace("QUESTION", json.dumps(config.QUESTION))
 )
 
 # Runs once a second. A click ends the round, and the next one has to wait: a
