@@ -21,6 +21,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failed login like any other: exit code 27, and a unit stays stopped
   until you start it again.
 
+- `--headless` stops at a login page that asks for something it has no
+  answer to: a form with nothing for it to fill in and with something to
+  type, to tick or to choose between. Its own login ends there (at a
+  terminal it then offers the login in your own browser, as after every
+  page it cannot do), and the message says what is on the page (the kind, id and name of its fields
+  and buttons, never their values). If your login has such a page, use
+  `--browser chrome` or `--browser qt`, or `--auth-script`.
+
 ### Fixed
 
 - `--browser qt`: a one-time code that expires in the moment before its

@@ -518,6 +518,249 @@ class TestOncePerLogin:
         assert post.call_count == 2
 
 
+QUESTIONS = {
+    "two submit inputs": '<input type="submit" id="yes" name="answer" value="yes">'
+    '<input type="submit" id="no" name="answer" value="no">',
+    "two submit inputs, the other way round": '<input type="submit" id="no" name="answer" '
+    'value="no"><input type="submit" id="yes" name="answer" value="yes">',
+    "two buttons": '<button id="yes" name="answer" value="yes">Yes</button>'
+    '<button id="no" name="answer" value="no">No</button>',
+    "button and submit input": '<input type="submit" name="a" value="1"><button>Other</button>',
+    "image and submit input": '<input type="image" name="a"><input type="submit" name="b">',
+    "radio": '<input type="radio" name="answer" value="yes"><input type="submit">',
+    "checkbox": '<input type="checkbox" name="remember"><input type="submit">',
+    "select": '<select name="method"><option>a</option><option>b</option></select>'
+    '<input type="submit">',
+    "text field it has nothing for": '<input type="text" name="captcha"><input type="submit">',
+    "field without a type": '<input name="captcha"><input type="submit">',
+    "textarea": '<textarea name="reason"></textarea><input type="submit">',
+    "link": '<a href="/other">Use another way</a><input type="submit">',
+    "button that is no submit": '<button type="button">Other</button><input type="submit">',
+    "reset button": '<button type="reset">Other</button><input type="submit">',
+    "button with an address of its own": '<button formaction="/other">Go</button>',
+    "element that acts as a button": '<div role="button">No</div><input type="submit">',
+    "element with a click of its own": '<span onclick="no()">No</span><input type="submit">',
+    "text to edit": '<div contenteditable="true"></div><input type="submit">',
+    "area of an image": '<map><area href="/no"></map><input type="submit">',
+    "object": '<object data="/prompt"></object><input type="submit">',
+    "button outside every form": "<button>Yes</button></form><button>No</button><form>",
+    "form inside the form": "<div><form><button>A</button></form></div><button>B</button>",
+    "element that acts as a button, in capitals": '<div role="Button link">No</div><button>Y</button>',
+    "two input buttons beside the form": '</form><input type="button" value="Accept" '
+    'onclick="y()"><input type="button" value="Decline" onclick="n()"><form>',
+    "two elements that act as buttons beside the form": '</form><div role="button">A</div>'
+    '<div role="button">B</div><form>',
+    "checkbox beside the form": '</form><input type="checkbox"><form>',
+    "field of another form on the page": '</form><input name="q" form="search"><form>',
+    "text to edit, said the short way": "<div contenteditable></div><input type=submit>",
+    "two buttons for without scripts": "<noscript><button>A</button><button>B</button></noscript>",
+    "element that acts as a switch": '<span role="switch"></span><input type="submit">',
+    "plug-in": '<embed src="/x"><input type="submit">',
+    "part to open": "<details><summary>More</summary></details><input type=submit>",
+    "frame": '<iframe src="/prompt"></iframe><input type="submit">',
+    "two forms with a button each": "<button>Yes</button></form>"
+    '<form action="/no"><button>No</button>',
+    "second form with a checkbox": '</form><form action="/q"><input type="checkbox" name="a">'
+    "<button>OK</button>",
+    "button outside that belongs to it": '<input type="submit"></form>'
+    '<button form="f" name="answer" value="no">No</button><form>',
+    "field outside that belongs to it": '</form><input name="captcha" form="f"><form>',
+}
+REDIRECTS = {
+    "hidden fields only": "",
+    "sign that it is working": '<div class="spinner" role="status"></div>'
+    '<table role="presentation"></table>',
+    "button that says it is one": '<button role="button" onclick="this.disabled=true">'
+    "Continue</button>",
+    "types in capitals": '<input TYPE="HIDDEN" name="h" value="1"><input TYPE="SUBMIT">',
+    "one image to click": '<input type="image" src="/go.png">',
+    "button that names its own form": '<button form="f">Continue</button>',
+    "second form with hidden fields only": '</form><form action="/x">'
+    '<input type="hidden" name="y" value="1">',
+    "button for with scripts and one for without": '<input type="submit" id="go">'
+    '<noscript><button type="submit">Yes, continue</button></noscript>',
+    "form inside the form with the one button": "<div><form><button>Go</button></form></div>",
+    "link beside the form": '</form><a href="/help">Help</a><form>',
+    "hidden fields and one submit input": '<noscript><input type="submit" value="Continue">'
+    "</noscript>",
+    "hidden fields and one button": "<button>Continue</button>",
+}
+
+
+def _form(inside):
+    return (
+        '<html><body><form id="f" method="POST" action="https://login.example.com/next">'
+        f'<input type="hidden" name="state" value="s3cr3t-state">{inside}</form></body></html>'
+    )
+
+
+class TestFormsThatAsk:
+    """A form that asks something the program has no answer for is not sent."""
+
+    URL = "https://login.example.com/login"
+    DONE = _page("https://vpn.example.com/final", "<html><body>done</body></html>")
+
+    def _login(self, auth, pages):
+        with (
+            patch.object(auth.session, "get", return_value=_page(self.URL, LOGIN_FORM)),
+            patch.object(auth.session, "post", side_effect=pages) as post,
+            patch.object(auth, "_extract_token", return_value="token"),
+        ):
+            try:
+                result = auth._auto_authenticate(self.URL, "https://vpn.example.com/final", "t")
+            except HeadlessAuthError as exc:
+                result = exc
+        return result, post
+
+    @pytest.mark.parametrize("inside", QUESTIONS.values(), ids=QUESTIONS.keys())
+    def test_question_is_not_answered(self, headless_auth, inside):
+        result, post = self._login(headless_auth, [_page(self.URL, _form(inside)), self.DONE])
+        assert isinstance(result, HeadlessAuthError), result
+        assert not isinstance(result, LoginRefusedError)
+        assert post.call_count == 1  # the password, and nothing after it
+        assert "is not sent" in str(result)
+
+    @pytest.mark.parametrize("inside", REDIRECTS.values(), ids=REDIRECTS.keys())
+    def test_form_without_a_choice_goes_on(self, headless_auth, inside):
+        result, post = self._login(headless_auth, [_page(self.URL, _form(inside)), self.DONE])
+        assert result == "token"
+        assert post.call_count == 2
+        assert post.call_args.kwargs["data"]["state"] == "s3cr3t-state"
+
+    def test_message_says_what_is_on_the_page_without_its_values(self, headless_auth):
+        page = _page(
+            "https://login.example.com/ask?session=s3cr3t-query", _form(QUESTIONS["two buttons"])
+        )
+        result, _post = self._login(headless_auth, [page, self.DONE])
+        message = str(result)
+        assert "login.example.com/ask" in message
+        for part in ('<form id="f">', '<input name="state" type="hidden">', '<button id="yes"'):
+            assert part in message, message
+        assert "s3cr3t" not in message
+        assert "/next" not in message
+
+    def test_what_the_page_calls_its_fields_cannot_write_into_the_message(self, headless_auth):
+        inside = (
+            '<button id="a\x1b[31m&#10;b">Yes</button><button id="' + "x" * 200 + '">No</button>'
+        )
+        result, _post = self._login(headless_auth, [_page(self.URL, _form(inside)), self.DONE])
+        message = str(result)
+        assert "is not sent" in message
+        assert "\x1b" not in message and "\n" not in message
+        assert "x" * 60 not in message
+
+    def test_long_page_is_cut(self, headless_auth):
+        inside = '<input type="checkbox" name="c">' * 500
+        result, _post = self._login(headless_auth, [_page(self.URL, _form(inside)), self.DONE])
+        assert len(str(result)) < 3000
+        assert "more" in str(result)
+
+    @pytest.mark.parametrize("field", ["SAMLResponse", "wresult"])
+    def test_form_that_passes_a_login_on_goes_beside_another_form(self, headless_auth, field):
+        page = (
+            _form("")
+            .replace('name="state"', f'name="{field}"')
+            .replace(
+                "</body>",
+                '<form action="/search"><input name="q"><button>Find</button></form></body>',
+            )
+        )
+        result, post = self._login(headless_auth, [_page(self.URL, page), self.DONE])
+        assert result == "token"
+        assert post.call_count == 2
+
+    def test_password_page_without_a_saved_password_says_so(self, headless_auth):
+        headless_auth.credentials.password = None
+        page = '<html><body><form action="/p"><input type="password" name="p"></form></body></html>'
+        with (
+            patch.object(headless_auth.session, "get", return_value=_page(self.URL, page)),
+            patch.object(headless_auth.session, "post") as post,
+            pytest.raises(HeadlessAuthError, match="not saved"),
+        ):
+            headless_auth._auto_authenticate(self.URL, "https://vpn.example.com/final", "t")
+        post.assert_not_called()
+
+    @pytest.mark.parametrize("field", ["SAMLRequest", "state"])
+    def test_two_forms_to_choose_between_are_a_question(self, headless_auth, field):
+        one = f'<form action="/{{}}"><input type="hidden" name="{field}" value="x"><button>Go</button></form>'
+        page = f"<html><body>{one.format('a')}{one.format('b')}</body></html>"
+        result, post = self._login(headless_auth, [_page(self.URL, page), self.DONE])
+        assert "is not sent" in str(result)
+        assert post.call_count == 1
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            # A form that a script writes, on a page with something to choose.
+            "<button onclick='go()'>Accept</button><button>Decline</button><script>function go()"
+            """{d.innerHTML='<form action="/n"><input type="hidden" name="a" value="1"></form>'}"""
+            "</script>",
+            '<!-- <form action="/x"><input type="checkbox" name="agree" value="1"></form> -->',
+            '<!-- <formset action="/n"><input type="hidden" name="a" value="1"></form> -->',
+            """<script>var t = '<formset action="/n"><input type="hidden" name="a"></form>'</script>""",
+        ],
+    )
+    def test_text_that_only_looks_like_a_form_is_no_form(self, headless_auth, text):
+        page = f"<html><body>{text}<script>f.submit()</script></body></html>"
+        result, post = self._login(headless_auth, [_page(self.URL, page), self.DONE])
+        assert "No forms found" in str(result)
+        assert post.call_count == 1
+
+    def test_form_that_a_script_writes_goes_on(self, headless_auth):
+        page = (
+            '<html><body><script><!--\ndocument.write(\'<form action="/n">'
+            '<input type="hidden" name="a" value="1"></form>\'); document.forms[0].submit()'
+            "\n//--></script></body></html>"
+        )
+        result, post = self._login(headless_auth, [_page(self.URL, page), self.DONE])
+        assert result == "token"
+        assert post.call_args.kwargs["data"] == {"a": "1"}
+
+    @pytest.mark.parametrize(
+        "inside",
+        [
+            '<input type="checkbox" name="consent">',
+            '<a href="/other">Other account</a>',
+            '</form><input type="checkbox" form="f"><form>',
+        ],
+    )
+    def test_form_that_passes_a_login_on_can_ask_too(self, headless_auth, inside):
+        page = _form(inside + "<button>Go</button>").replace('name="state"', 'name="SAMLResponse"')
+        result, post = self._login(headless_auth, [_page(self.URL, page), self.DONE])
+        assert "is not sent" in str(result)
+        assert post.call_count == 1
+
+    def test_only_form_that_passes_a_login_on_goes_beside_a_menu(self, headless_auth):
+        page = (
+            _form('<noscript><input type="submit" value="Continue"></noscript>')
+            .replace('name="state"', 'name="SAMLRequest"')
+            .replace(
+                "<body>", "<body><select id=lang><option>en</option><option>de</option></select>"
+            )
+        )
+        result, post = self._login(headless_auth, [_page(self.URL, page), self.DONE])
+        assert result == "token"
+        assert post.call_count == 2
+
+    def test_message_names_what_asks_before_the_hidden_fields(self, headless_auth):
+        hidden = '<input type="hidden" name="h">' * 100
+        page = _form(hidden + "<button>Go</button>").replace(
+            "</body>", '<a role="button">Decline</a></body>'
+        )
+        result, _post = self._login(headless_auth, [_page(self.URL, page), self.DONE])
+        assert '<a role="button">' in str(result)
+        assert "more" in str(result)
+
+    def test_page_without_a_form_is_described_too(self, headless_auth):
+        page = _page(
+            self.URL,
+            '<html><body><p id="msg">Sorry</p><a id="back" href="/x">Back</a></body></html>',
+        )
+        result, _post = self._login(headless_auth, [page])
+        assert "No forms found" in str(result)
+        assert '<a id="back">' in str(result)
+
+
 class TestAsyncAuthenticate:
     """Test the main async authenticate method."""
 
@@ -533,6 +776,31 @@ class TestAsyncAuthenticate:
         ):
             await auth.authenticate(mock_auth_response)
         callback.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("at_a_terminal", [False, True])
+    async def test_page_that_asks_ends_the_login_by_itself(
+        self, mock_credentials, mock_auth_response, at_a_terminal
+    ):
+        """Without a terminal that is the end. With one, the login in the
+        user's own browser is offered, as after every page it cannot do."""
+        auth = HeadlessAuthenticator(credentials=mock_credentials, timeout=5)
+        url = str(mock_auth_response.login_url)
+        with (
+            patch.object(auth.session, "get", return_value=_page(url, LOGIN_FORM)),
+            patch.object(
+                auth.session, "post", return_value=_page(url, _form(QUESTIONS["two buttons"]))
+            ) as post,
+            patch.object(auth, "_callback_authenticate", return_value="by hand") as callback,
+            patch("openconnect_saml.headless._has_terminal", return_value=at_a_terminal),
+        ):
+            if at_a_terminal:
+                assert await auth.authenticate(mock_auth_response) == "by hand"
+            else:
+                with pytest.raises(HeadlessAuthError, match='is not sent.*<button id="yes"'):
+                    await auth.authenticate(mock_auth_response)
+        assert post.call_count == 1
+        assert callback.call_count == at_a_terminal
 
     @pytest.mark.asyncio
     async def test_refused_login_is_not_handed_to_a_browser(

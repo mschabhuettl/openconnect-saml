@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from urllib.parse import urlsplit, urlunsplit
 
 import toml
@@ -33,16 +34,17 @@ def describe_config_error(exc: Exception) -> str:
 
 
 def url_for_log(url: str) -> str:
-    """Return ``url`` without credentials, query and fragment.
+    """Return ``url`` without credentials, query, fragment and path parameters.
 
-    During a login the query can contain one-time codes and SAML messages.
+    During a login the query can contain one-time codes and SAML messages,
+    and a path can carry a session (``;jsessionid=...``).
     """
     try:
         parts = urlsplit(str(url))
     except ValueError:
         return "<invalid URL>"
     host = parts.netloc.rpartition("@")[2]
-    return urlunsplit((parts.scheme, host, parts.path, "", ""))
+    return urlunsplit((parts.scheme, host, re.sub(r";[^/]*", "", parts.path), "", ""))
 
 
 def _proxy_for_log(proxy: str) -> str:

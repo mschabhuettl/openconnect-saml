@@ -40,6 +40,39 @@ DEFAULT_CALLBACK_PORT = 29786
 # Timeout for waiting on callback (seconds)
 DEFAULT_CALLBACK_TIMEOUT = 300
 
+# For HeadlessAuthenticator._asks(): what a user can act on in a page, by its
+# tag and by what it says it is in its role attribute.
+_CONTROLS = (
+    "input",
+    "button",
+    "select",
+    "textarea",
+    "area",
+    "iframe",
+    "object",
+    "embed",
+    "summary",
+)
+_ROLES = {
+    "button",
+    "link",
+    "checkbox",
+    "radio",
+    "switch",
+    "option",
+    "menuitem",
+    "menuitemcheckbox",
+    "menuitemradio",
+    "tab",
+    "treeitem",
+    "textbox",
+    "combobox",
+    "listbox",
+    "slider",
+    "spinbutton",
+    "searchbox",
+}
+
 
 # Hosts that handle authentication for Microsoft Entra ID / Azure AD /
 # Microsoft 365 SSO. The login flow is JavaScript-heavy (Conditional
@@ -433,7 +466,7 @@ class HeadlessAuthenticator:
 
                 # Check for auto-submit forms via regex as fallback
                 auto_url = self._find_auto_post_form(resp.text, current_url)
-                if auto_url:
+                if auto_url and not self._asks(None, doc):
                     resp = self.session.post(
                         auto_url[0],
                         data=auto_url[1],
@@ -443,7 +476,10 @@ class HeadlessAuthenticator:
                     resp.raise_for_status()
                     continue
 
-                raise HeadlessAuthError("No forms found on page and no redirect detected")
+                raise HeadlessAuthError(
+                    f"No forms found on page and no redirect detected, at "
+                    f"{url_for_log(current_url)}. {self._structure(doc)}"
+                )
 
             # Process the first relevant form
             form = forms[0]
@@ -475,6 +511,17 @@ class HeadlessAuthenticator:
             if wanted & sent:
                 raise HeadlessAuthError("The login page asks for a password that is not saved.")
             sent |= wanted
+
+            # A form with nothing to fill in is only sent if it leaves nothing
+            # to choose, like the ones that pass a login on between servers.
+            if not filled and "nothing" in wanted:
+                raise HeadlessAuthError("The login page asks for a password that is not saved.")
+            if not filled and self._asks(form, doc):
+                raise HeadlessAuthError(
+                    f"The login page at {url_for_log(current_url)} has a form that asks "
+                    "for something this program has no answer to. It is not sent. "
+                    f"{self._structure(doc)}"
+                )
 
             if not filled:
                 # Check if this is a SAML response form (auto-submit)
@@ -1049,6 +1096,89 @@ class HeadlessAuthenticator:
             )
         return None
 
+    @staticmethod
+    def _asks(form, doc) -> bool:
+        """True if the page has more than hidden fields and one element that
+        sends a form: something to type, to tick, to click or to choose
+        between, in a form or beside it. Only a form that carries a finished
+        login back (``SAMLResponse``, ``wresult``) is looked at alone, and
+        one that passes a login on (``SAMLRequest``) if it is the only form.
+        ``form`` is None for a page of which no form is known."""
+        names = set(form.fields) if form is not None else set()
+        alone = {"SAMLResponse", "wresult"} & names or (
+            "SAMLRequest" in names and len(doc.forms) == 1
+        )
+        if alone:
+            own = form.get("id")
+            elements = [*form.iter()]
+            # With the fields that name this form as theirs from outside it.
+            elements += [
+                el
+                for el in doc.iter()
+                if own and el.get("form") == own and form not in el.iterancestors()
+            ]
+        else:
+            elements = [*doc.iter()]
+        senders = []
+        for el in elements:
+            if not isinstance(el.tag, str):  # a comment
+                continue
+            kind = (el.get("type") or "").strip().lower()
+            if el.tag == "input" and kind == "hidden":
+                continue
+            if (el.tag == "input" and kind in ("submit", "image")) or (
+                el.tag == "button" and kind in ("", "submit")
+            ):
+                if el.get("formaction") is not None:
+                    return True
+                senders.append(el)
+            elif (
+                el.tag in _CONTROLS
+                or (el.tag == "a" and (alone or any(a.tag == "form" for a in el.iterancestors())))
+                or el.get("onclick") is not None
+                or el.get("contenteditable", "false").strip().lower() != "false"
+                or set((el.get("role") or "").lower().split()) & _ROLES
+            ):
+                return True
+        # What a page offers without scripts stands in for what it does with them.
+        with_scripts = [
+            el for el in senders if not any(a.tag == "noscript" for a in el.iterancestors())
+        ]
+        return len(with_scripts or senders) > 1
+
+    @staticmethod
+    def _structure(doc) -> str:
+        """What is on a page, for the message about a login that stops there:
+        tag, id, name and type, cut short and in plain characters, since
+        all of it is the page's own wording. No values and no addresses."""
+        found = []
+        for el in doc.iter():
+            if not isinstance(el.tag, str):
+                continue
+            if (
+                el.tag not in ("form", *_CONTROLS)
+                and el.get("onclick") is None
+                and el.get("contenteditable") is None
+                and not set((el.get("role") or "").lower().split()) & _ROLES
+                and not (
+                    el.tag == "a"
+                    and (el.get("id") or any(a.tag == "form" for a in el.iterancestors()))
+                )
+            ):
+                continue
+            attrs = "".join(
+                f' {key}="{re.sub(r"[^A-Za-z0-9_.:-]", "?", el.get(key))[:40]}"'
+                for key in ("id", "name", "type", "role")
+                if el.get(key)
+            )
+            found.append(f"<{el.tag}{attrs}>")
+        # Hidden fields last: there can be many, and the list is cut.
+        found.sort(key=lambda one: ' type="hidden"' in one)
+        if not found:
+            return "On the page: nothing to fill in or to click."
+        more = f" and {len(found) - 40} more" if len(found) > 40 else ""
+        return f"On the page: {' '.join(found[:40])}{more}."
+
     def _fill_form(self, form, form_data, doc):
         """Fill form fields with credentials. Returns True if anything was filled."""
         if not self.credentials:
@@ -1157,6 +1287,12 @@ class HeadlessAuthenticator:
             return None
 
         if "submit()" not in html_text.lower():
+            return None
+
+        from lxml import html as lxml_html
+
+        found = lxml_html.fromstring(form_match.group(0))
+        if not found.forms or HeadlessAuthenticator._asks(None, found):
             return None
 
         action = html.unescape(form_match.group(1))

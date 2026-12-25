@@ -152,6 +152,8 @@ def test_repr_of_config_objects():
 def test_url_for_log():
     url = "https://user:pw@idp.example.com/login?code=abc&SAMLRequest=def#state"
     assert url_for_log(url) == "https://idp.example.com/login"
+    url = "https://idp.example.com/profile/SSO;jsessionid=s3cr3t/next;x=1?a=b"
+    assert url_for_log(url) == "https://idp.example.com/profile/SSO/next"
 
 
 def test_command_for_log():
