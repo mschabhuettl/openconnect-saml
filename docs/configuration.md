@@ -149,7 +149,8 @@ page that has both next to a field for the user name, the password or the
 code, also one that the page keeps off the screen: a login form is sent
 as before, and if it is the question after all, the answer is yes, or
 the login stops there and you answer it yourself. One warning says that
-the page was handled as before.
+the page was handled as before. One difference: `--browser qt` no longer
+ticks the box on such a page.
 
 ## Old files
 
