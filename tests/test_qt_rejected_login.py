@@ -322,7 +322,7 @@ def test_code_that_expires_before_the_click_is_replaced():
         " code.style.display = ''; return false; };</script>"
     )
     posts, refused, _, given = run({name: [page, "<p>Welcome</p>"]}, "2", "1000")
-    assert len(given) > 2
+    assert len(given) >= 2  # the one for the field, and at least one in its place
     assert posts == {name: [[given[-1]]]}
     assert refused == {name: False}
 
@@ -335,8 +335,8 @@ def test_code_that_expires_before_the_click_is_not_sent_without_a_new_one():
         "button.onclick = () => { if (code.style.display == '') { return true; }"
         " code.style.display = ''; return false; };</script>"
     )
-    posts, _, _, given = run({name: [page, "<p>Welcome</p>"]}, "2", "2")
-    assert given[-1] is None
+    posts, _, _, given = run({name: [page, "<p>Welcome</p>"]}, "2", "1")
+    assert given[0] and given[-1] is None  # one code, and none in its place
     assert posts == {name: []}
 
 

@@ -652,11 +652,13 @@ def to_str(qval):
 def can_give_code(credentials) -> bool:
     """Whether there is a source for one-time codes, without asking one that
     is an app or a server."""
-    source = getattr(credentials, "totp_source", "local")
-    if source == "none":
-        return False
-    # A saved secret is computed here; nobody is asked.
-    return bool(getattr(credentials, "totp", None)) if source == "local" else True
+    if getattr(credentials, "_totp_provider", None) is not None:
+        return True
+    if getattr(credentials, "totp_source", "local") not in ("local", "none"):
+        return True
+    # A saved secret, also one that a setting has switched off since the
+    # option can switch it on again: the code is computed here, nobody is asked.
+    return bool(getattr(credentials, "totp", None))
 
 
 def code_expires():
