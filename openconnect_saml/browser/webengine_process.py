@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import json
+import logging
 import multiprocessing
 import os
 import signal
@@ -44,8 +45,9 @@ profile = None
 logger = structlog.get_logger("webengine")
 
 
-def configure_webengine_logger():
-    """Configure structlog for the webengine subprocess to use stderr."""
+def configure_webengine_logger(level):
+    """Configure structlog for the webengine subprocess to use stderr, at the
+    level of the program that started it."""
     import logging as _logging
 
     structlog.configure(
@@ -63,7 +65,7 @@ def configure_webengine_logger():
     root_logger = _logging.getLogger()
     root_logger.handlers.clear()
     root_logger.addHandler(handler)
-    root_logger.setLevel(_logging.DEBUG)
+    root_logger.setLevel(level)
 
 
 @attr.s
@@ -103,6 +105,8 @@ class Process(multiprocessing.Process):
 
         self._commands = multiprocessing.Queue()
         self._states = multiprocessing.Queue()
+        # What the program logs, the window logs: read here, in the program.
+        self.log_level = logging.getLogger().getEffectiveLevel()
         self.proxy = proxy
         self.display_mode = display_mode
         self.window_width = window_width
@@ -126,7 +130,7 @@ class Process(multiprocessing.Process):
         global profile
 
         # Redirect all logging to stderr to avoid polluting stdout
-        configure_webengine_logger()
+        configure_webengine_logger(self.log_level)
 
         signal.signal(signal.SIGTERM, on_sigterm)
         signal.signal(signal.SIGINT, signal.SIG_DFL)
