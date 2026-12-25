@@ -443,7 +443,10 @@ class HeadlessAuthenticator:
                     resp.raise_for_status()
                     continue
 
-                raise HeadlessAuthError("No forms found on page and no redirect detected")
+                raise HeadlessAuthError(
+                    f"No forms found on page and no redirect detected, at "
+                    f"{url_for_log(current_url)}. {self._structure(doc)}"
+                )
 
             # Process the first relevant form
             form = forms[0]
@@ -475,6 +478,15 @@ class HeadlessAuthenticator:
             if wanted & sent:
                 raise HeadlessAuthError("The login page asks for a password that is not saved.")
             sent |= wanted
+
+            # A form with nothing to fill in is only sent if it leaves nothing
+            # to choose, like the ones that pass a login on between servers.
+            if not filled and self._asks(form, doc):
+                raise HeadlessAuthError(
+                    f"The login page at {url_for_log(current_url)} has a form that asks "
+                    "for something this program has no answer to. It is not sent. "
+                    f"{self._structure(doc)}"
+                )
 
             if not filled:
                 # Check if this is a SAML response form (auto-submit)
@@ -1048,6 +1060,45 @@ class HeadlessAuthenticator:
                 token_cookie_name
             )
         return None
+
+    @staticmethod
+    def _asks(form, doc) -> bool:
+        """True if the form has more than hidden fields and one element that
+        sends it: something to type, to tick or to choose between."""
+        if doc.xpath("//*[@form]"):  # belongs to a form from outside it: not looked into
+            return True
+        sends = 0
+        for el in form.iter("input", "button", "select", "textarea", "a"):
+            kind = (el.get("type") or "").lower()
+            if el.tag == "input" and kind == "hidden":
+                continue
+            if (el.tag == "input" and kind in ("submit", "image")) or (
+                el.tag == "button" and kind in ("", "submit")
+            ):
+                sends += 1
+                continue
+            return True
+        return sends > 1
+
+    @staticmethod
+    def _structure(doc) -> str:
+        """What is on a page, for the message about a login that stops there:
+        tag, id, name and type. No values and no addresses, and nothing but
+        plain characters, since all of it is the page's own wording."""
+        found = []
+        for el in doc.iter("form", "input", "button", "select", "textarea", "a"):
+            if el.tag == "a" and not el.get("id") and not el.xpath("ancestor::form"):
+                continue
+            attrs = "".join(
+                f' {key}="{re.sub(r"[^A-Za-z0-9_.:-]", "?", el.get(key))[:40]}"'
+                for key in ("id", "name", "type")
+                if el.get(key)
+            )
+            found.append(f"<{el.tag}{attrs}>")
+        if not found:
+            return "On the page: nothing to fill in or to click."
+        more = f" and {len(found) - 40} more" if len(found) > 40 else ""
+        return f"On the page: {' '.join(found[:40])}{more}."
 
     def _fill_form(self, form, form_data, doc):
         """Fill form fields with credentials. Returns True if anything was filled."""

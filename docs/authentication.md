@@ -154,6 +154,15 @@ security key are not; use a [browser](browsers.md) for those. Accounts
 that are redirected to a company's own ADFS server are supported
 experimentally.
 
+## Other login pages without a browser
+
+With other login pages `--headless` fills in the user name, the password
+and the one-time code where it finds fields for them, and follows the
+pages that only pass the login on. From 0.31.0 (not yet released): at a
+page that asks for anything else, such as a choice between two buttons, it
+stops and says what is on the page. Use a [browser](browsers.md) or a
+login script for such a login.
+
 ## Own login script
 
 If `--headless` cannot handle your login page, a script can do the login:

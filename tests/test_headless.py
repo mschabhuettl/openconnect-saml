@@ -518,6 +518,109 @@ class TestOncePerLogin:
         assert post.call_count == 2
 
 
+QUESTIONS = {
+    "two submit inputs": '<input type="submit" id="yes" name="answer" value="yes">'
+    '<input type="submit" id="no" name="answer" value="no">',
+    "two submit inputs, the other way round": '<input type="submit" id="no" name="answer" '
+    'value="no"><input type="submit" id="yes" name="answer" value="yes">',
+    "two buttons": '<button id="yes" name="answer" value="yes">Yes</button>'
+    '<button id="no" name="answer" value="no">No</button>',
+    "button and submit input": '<input type="submit" name="a" value="1"><button>Other</button>',
+    "image and submit input": '<input type="image" name="a"><input type="submit" name="b">',
+    "radio": '<input type="radio" name="answer" value="yes"><input type="submit">',
+    "checkbox": '<input type="checkbox" name="remember"><input type="submit">',
+    "select": '<select name="method"><option>a</option><option>b</option></select>'
+    '<input type="submit">',
+    "text field it has nothing for": '<input type="text" name="captcha"><input type="submit">',
+    "field without a type": '<input name="captcha"><input type="submit">',
+    "textarea": '<textarea name="reason"></textarea><input type="submit">',
+    "link": '<a href="/other">Use another way</a><input type="submit">',
+}
+REDIRECTS = {
+    "hidden fields only": "",
+    "hidden fields and one submit input": '<noscript><input type="submit" value="Continue">'
+    "</noscript>",
+    "hidden fields and one button": "<button>Continue</button>",
+}
+
+
+def _form(inside):
+    return (
+        '<html><body><form id="f" method="POST" action="https://login.example.com/next">'
+        f'<input type="hidden" name="state" value="s3cr3t-state">{inside}</form></body></html>'
+    )
+
+
+class TestFormsThatAsk:
+    """A form that asks something the program has no answer for is not sent."""
+
+    URL = "https://login.example.com/login"
+    DONE = _page("https://vpn.example.com/final", "<html><body>done</body></html>")
+
+    def _login(self, auth, pages):
+        with (
+            patch.object(auth.session, "get", return_value=_page(self.URL, LOGIN_FORM)),
+            patch.object(auth.session, "post", side_effect=pages) as post,
+            patch.object(auth, "_extract_token", return_value="token"),
+        ):
+            try:
+                result = auth._auto_authenticate(self.URL, "https://vpn.example.com/final", "t")
+            except HeadlessAuthError as exc:
+                result = exc
+        return result, post
+
+    @pytest.mark.parametrize("inside", QUESTIONS.values(), ids=QUESTIONS.keys())
+    def test_question_is_not_answered(self, headless_auth, inside):
+        result, post = self._login(headless_auth, [_page(self.URL, _form(inside)), self.DONE])
+        assert isinstance(result, HeadlessAuthError), result
+        assert not isinstance(result, LoginRefusedError)
+        assert post.call_count == 1  # the password, and nothing after it
+        assert "is not sent" in str(result)
+
+    @pytest.mark.parametrize("inside", REDIRECTS.values(), ids=REDIRECTS.keys())
+    def test_form_without_a_choice_goes_on(self, headless_auth, inside):
+        result, post = self._login(headless_auth, [_page(self.URL, _form(inside)), self.DONE])
+        assert result == "token"
+        assert post.call_count == 2
+        assert post.call_args.kwargs["data"]["state"] == "s3cr3t-state"
+
+    def test_message_says_what_is_on_the_page_without_its_values(self, headless_auth):
+        page = _page(
+            "https://login.example.com/ask?session=s3cr3t-query", _form(QUESTIONS["two buttons"])
+        )
+        result, _post = self._login(headless_auth, [page, self.DONE])
+        message = str(result)
+        assert "login.example.com/ask" in message
+        for part in ('<form id="f">', '<input name="state" type="hidden">', '<button id="yes"'):
+            assert part in message, message
+        assert "s3cr3t" not in message
+        assert "/next" not in message
+
+    def test_what_the_page_calls_its_fields_cannot_write_into_the_message(self, headless_auth):
+        inside = (
+            '<button id="a\x1b[31m&#10;b">Yes</button><button id="' + "x" * 200 + '">No</button>'
+        )
+        result, _post = self._login(headless_auth, [_page(self.URL, _form(inside)), self.DONE])
+        message = str(result)
+        assert "\x1b" not in message and "\n" not in message
+        assert "x" * 60 not in message
+
+    def test_long_page_is_cut(self, headless_auth):
+        inside = '<input type="checkbox" name="c">' * 500
+        result, _post = self._login(headless_auth, [_page(self.URL, _form(inside)), self.DONE])
+        assert len(str(result)) < 3000
+        assert "more" in str(result)
+
+    def test_page_without_a_form_is_described_too(self, headless_auth):
+        page = _page(
+            self.URL,
+            '<html><body><p id="msg">Sorry</p><a id="back" href="/x">Back</a></body></html>',
+        )
+        result, _post = self._login(headless_auth, [page])
+        assert "No forms found" in str(result)
+        assert '<a id="back">' in str(result)
+
+
 class TestAsyncAuthenticate:
     """Test the main async authenticate method."""
 
