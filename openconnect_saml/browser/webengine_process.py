@@ -437,13 +437,22 @@ class WebBrowser(QWebEngineView):
 
         if credentials:
             logger.info("Initiating autologin", user=getattr(credentials, "username", "<unknown>"))
-            # Read once, here: the password and the code stay in this process
-            # and are not part of the script that runs in the page.
-            self._code_expires = code_expires()
+            # The password and the code stay in this process and are not part
+            # of the script that runs in the page. The code is asked for when
+            # a page has a field for it: until then only whether there is one.
             fills = {rule.fill for rules in self._auto_fill_rules.values() for rule in rules}
             self._credentials = credentials
+            self._code_asked = False
             self._values = SimpleNamespace(
-                **{kind: getattr(credentials, kind, None) for kind in FILLS if kind in fills}
+                **{
+                    kind: getattr(credentials, kind, None)
+                    for kind in FILLS
+                    if kind in fills and kind != "totp"
+                },
+                totp=None,
+            )
+            available = SimpleNamespace(
+                **{**vars(self._values), "totp": can_give_code(credentials)}
             )
             for url_pattern, rules in self._auto_fill_rules.items():
                 script = QWebEngineScript()
@@ -456,7 +465,7 @@ class WebBrowser(QWebEngineView):
 // ==/UserScript==
 
 function autoFill() {{
-    {get_selectors(rules, self._values)}
+    {get_selectors(rules, available)}
     setTimeout(autoFill, 1000);
 }}
 autoFill();
@@ -584,11 +593,12 @@ autoFill();
         """The password, or a one-time code that is still valid."""
         if kind != "totp":
             return getattr(self._values, kind, None)
-        if self._values.totp and time.time() >= self._code_expires:
+        if not self._code_asked or (self._values.totp and time.time() >= self._code_expires):
+            self._code_asked = True
             expires = code_expires()  # Before the call, which can take seconds.
             self._values.totp = self._credentials.totp
             if not self._values.totp:
-                logger.warning("No new one-time code available, please enter it yourself")
+                logger.warning("No one-time code available, please enter it yourself")
                 return None
             self._code_expires = expires
             if time.time() >= expires:
@@ -637,6 +647,16 @@ class WebPopupWindow(QWidget):
 
 def to_str(qval):
     return bytes(qval).decode()
+
+
+def can_give_code(credentials) -> bool:
+    """Whether there is a source for one-time codes, without asking one that
+    is an app or a server."""
+    source = getattr(credentials, "totp_source", "local")
+    if source == "none":
+        return False
+    # A saved secret is computed here; nobody is asked.
+    return bool(getattr(credentials, "totp", None)) if source == "local" else True
 
 
 def code_expires():

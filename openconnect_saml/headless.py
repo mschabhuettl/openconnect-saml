@@ -179,6 +179,9 @@ class HeadlessAuthenticator:
         self.verify_tls = verify_tls
         self.auth_script = auth_script
         self.trust_device = trust_device
+        # The one-time code of this login, once a page has asked for it
+        self._code_asked = False
+        self._code_value = None
         # The values that went into a request, by kind
         self._given: dict[str, set[str]] = {}
         self.session = self._create_session()
@@ -189,6 +192,14 @@ class HeadlessAuthenticator:
         if value:
             self._given.setdefault(kind, set()).add(value)
         return value
+
+    def _code(self):
+        """The one-time code. Its source, which can be an app or a server, is
+        asked when a page wants the code, and once in a login."""
+        if not self._code_asked:
+            self._code_asked = True
+            self._code_value = self._secret("totp")
+        return self._code_value
 
     def _count(self, request) -> None:
         """Called for every request, each step of a redirect included: the
@@ -606,7 +617,6 @@ class HeadlessAuthenticator:
                 "available before connect (no interactive prompt in "
                 "this path)."
             )
-        totp = self._secret("totp")  # may be None - only required if MFA
 
         # 1. Initial GET - extract $Config{urlPost, sCtx, sFT, canary, ...}
         if resp is None:
@@ -783,13 +793,13 @@ class HeadlessAuthenticator:
             # sequence is BeginAuth → EndAuth → ProcessAuth, but for TOTP
             # the simplest working path is a direct POST to the same
             # urlPost with type=22 + otc=<code>.
-            if totp and (
+            if (
                 "/common/SAS/" in page_text
                 or "OneWaySMS" in page_text
                 or '"sPollingUrl"' in page_text
                 or '"sasPostUrl"' in page_text
                 or "idTxtBx_SAOTCC_OTC" in page_text
-            ):
+            ) and self._code():
                 if code_sent:
                     raise LoginRefusedError(
                         "Microsoft asks for the one-time code again. It is not sent a second time."
@@ -799,7 +809,7 @@ class HeadlessAuthenticator:
                     "type": "22",
                     "request": ctx,
                     "mfaAuthMethod": "PhoneAppOTP",
-                    "otc": str(totp),
+                    "otc": str(self._code()),
                     "login": username,
                     "flowToken": flow_token,
                     "hpgrequestid": cfg.get("sessionId", ""),
@@ -840,7 +850,7 @@ class HeadlessAuthenticator:
 
             # MFA challenge that we can't satisfy from CLI: FIDO2,
             # phone-call, push notification, "More information required".
-            if "BeginAuth" in page_text and not totp:
+            if "BeginAuth" in page_text and not self._code():
                 raise HeadlessAuthError(
                     "Tenant requires MFA but no TOTP secret is "
                     "available. Enrol the account's authenticator app "
@@ -1228,7 +1238,6 @@ class HeadlessAuthenticator:
         filled = False
         username = self.credentials.username
         password = self._secret("password")
-        totp = self._secret("totp")
 
         # Strategy: look at input types and common field names
         for name, _value in list(form_data.items()):
@@ -1255,12 +1264,12 @@ class HeadlessAuthenticator:
 
             # TOTP fields: only one that a user would type the code into
             elif (
-                totp
-                and input_type in ("text", "tel", "number")
+                input_type in ("text", "tel", "number")
                 and not {"disabled", "readonly", "hidden"} & set(el.attrib)
                 and self._is_totp_field(name_lower, el)
+                and self._code()
             ):
-                form_data[name] = totp
+                form_data[name] = self._code()
                 filled = True
                 logger.debug("Filled TOTP field", field=name)
 

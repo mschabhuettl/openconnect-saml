@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   version unchanged now gets the built-in rules of the version you run, so
   that new ones reach you. Rules that you wrote or changed stay exactly as
   they are and replace the built-in ones, as before. Nothing to do.
+- The source of the one-time code (`--totp-source`: a 2FAuth server,
+  Bitwarden, 1Password, pass, KeePassXC, the prompt) is asked when a login
+  page has a field for the code, and once in a login. Before, `--headless`
+  asked it at every form of a login and `--browser qt` at the start of
+  every login, also when no code was needed. `--browser qt` still asks a
+  second time if the code expired before it was sent. Nothing to do.
 - `--browser qt`: while a login page shows a field for the password or
   the one-time code and the program has none to fill in, it clicks
   nothing on that page. Before, it could click the button while you were

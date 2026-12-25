@@ -32,6 +32,10 @@ Choose the source with `--totp-source`, or `totp_source` in a profile:
 | `keepassxc` | A KeePassXC database, with `keepassxc-cli` |
 | `none` | No code. `--no-totp` does the same. |
 
+From 0.31.0 (not yet released): the source is asked when a login page has
+a field for the code, and once in a login. The Qt window asks a second
+time only if the code expired before it was sent.
+
 `local` needs the secret behind the QR code (a base32 text), not a 6-digit
 code.
 

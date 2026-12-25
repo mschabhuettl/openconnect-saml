@@ -112,7 +112,7 @@ def login(site, steps=None, **options):
     returned: a login that is never through would take 30 steps, 3 minutes.
     """
     code = options.pop("code", None)
-    credentials = SimpleNamespace(
+    credentials = options.pop("credentials", None) or SimpleNamespace(
         username="user@example.com",
         password=PASSWORD,
         totp=code,
@@ -314,6 +314,22 @@ class TestKeycloakLikeLogin:
         site = serve(answer)
         assert login(site, steps=8, code="123456") is None
         assert [form["trusted-device"] for form in site.posts if "trusted-device" in form] == ["no"]
+
+    def test_code_source_without_a_code_is_asked_once(self, serve):
+        asked = []
+
+        class Credentials:
+            username, password, totp_source = "user@example.com", PASSWORD, "2fauth"
+
+            @property
+            def totp(self):
+                asked.append(1)
+                return None
+
+        site = serve(keycloak_like("yes", "no", "input", "input"))
+        assert login(site, steps=5, credentials=Credentials()) is None
+        assert len(asked) == 1
+        assert len(site.posts) == 1  # the password; the code page is not sent empty
 
     def test_question_with_other_buttons_is_left_alone(self, serve):
         site = serve(keycloak_like("yes", "no", "input", "input", ids="other-"))

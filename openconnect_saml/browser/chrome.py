@@ -227,6 +227,9 @@ class ChromeBrowser:
         self._resubmitted: set[tuple[str, str]] = set()
         # secrets the page asked for again, logged once
         self._asked_again: set[str] = set()
+        # the one-time code of this login, once a page has a field for it
+        self._code_asked = False
+        self._code_value = None
         # secrets filled in during the current step
         self._filled_now: set[str] = set()
 
@@ -489,8 +492,17 @@ class ChromeBrowser:
         filled_any |= await self._fill(
             "password", _PASSWORD_SELECTORS, lambda: credentials.password
         )
-        filled_any |= await self._fill("one-time code", _TOTP_SELECTORS, lambda: credentials.totp)
+        filled_any |= await self._fill(
+            "one-time code", _TOTP_SELECTORS, lambda: self._code(credentials)
+        )
         return filled_any
+
+    def _code(self, credentials):
+        """The one-time code. Its source is asked once in a login."""
+        if not self._code_asked:
+            self._code_asked = True
+            self._code_value = credentials.totp
+        return self._code_value
 
     async def _fill(self, what, selectors, value_of) -> bool:
         """Fill the first visible, empty field of ``selectors``.
