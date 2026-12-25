@@ -50,10 +50,6 @@ there are only warnings.
 `--log-level DEBUG` shows each step of the login and what was filled in or
 clicked, without the values.
 
-A debug log names the servers of your login, such as the gateway, the
-identity provider and the source of the one-time code, and your user name.
-Take them out before you post it if they are not for others to see.
-
 **"The login page asks for the password again. It is not sent a second time"**
 : The same message exists for the one-time code. The page showed the field
   again after it was filled in once, which mostly means that the saved
@@ -107,6 +103,11 @@ Take them out before you post it if they are not for others to see.
 Once the tunnel has started, the exit code of `openconnect` is returned.
 
 ## Report a problem
+
+Read a log before you post it. It names the gateway and your user name, and
+with `--log-level DEBUG` also the identity provider and the source of the
+one-time code, and it can hold what a login page wrote to the browser's
+console. Take out what is not for others to see.
 
 Open an [issue](https://github.com/mschabhuettl/openconnect-saml/issues)
 with the command, its output with `--log-level DEBUG` and the output of

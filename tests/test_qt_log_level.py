@@ -3,9 +3,10 @@
 import logging
 import subprocess
 import sys
-from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
+import structlog
 
 pytest.importorskip("PyQt6.QtWebEngineWidgets", exc_type=ImportError)
 
@@ -40,10 +41,34 @@ def test_level_reaches_the_window(monkeypatch):
         webengine_process.Process(None, "shown").run()
 
 
-def test_first_lines_of_the_window_leave_out_what_follows_the_question_mark():
-    source = Path(webengine_process.__file__).read_text()
-    assert "startup_info=startup_info" not in source
-    assert 'logger.info("Loading page", url=url_for_log(startup_info.url))' in source
+def test_first_lines_of_the_window_leave_out_what_follows_the_question_mark(monkeypatch):
+    for name in ("configure_webengine_logger", "QApplication", "QWebEngineProfile", "QTimer"):
+        monkeypatch.setattr(webengine_process, name, MagicMock())
+    monkeypatch.setattr(webengine_process, "WebBrowser", MagicMock())
+    monkeypatch.setattr(webengine_process.signal, "signal", MagicMock())
+    monkeypatch.setattr(webengine_process.config, "load", MagicMock())
+    monkeypatch.setattr(webengine_process.sys, "exit", MagicMock())
+    window = webengine_process.Process(None, "shown")
+    window._commands = MagicMock()
+    window._commands.get.return_value = webengine_process.StartupInfo(
+        "https://gw.example/login?SAMLRequest=s3cr3t", None
+    )
+    with structlog.testing.capture_logs() as lines:
+        window.run()
+    assert {
+        "event": "Loading page",
+        "url": "https://gw.example/login",
+        "log_level": "info",
+    } in lines
+    assert "s3cr3t" not in str(lines)
+
+
+def test_console_line_leaves_out_what_follows_the_question_mark():
+    with structlog.testing.capture_logs() as lines:
+        webengine_process.WebBrowser._log_js_console(
+            1, "msg", 3, "https://idp.example/sso?SAMLRequest=s3cr3t"
+        )
+    assert lines[0]["source"] == "https://idp.example/sso"
 
 
 @pytest.mark.parametrize(

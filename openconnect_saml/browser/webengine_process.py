@@ -331,7 +331,7 @@ class WebBrowser(QWebEngineView):
             level=levels.get(level, str(level)),
             message=message,
             line=line,
-            source=source_id,
+            source=url_for_log(source_id),
         )
 
     @staticmethod
