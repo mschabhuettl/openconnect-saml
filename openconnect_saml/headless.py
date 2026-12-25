@@ -1554,12 +1554,13 @@ class HeadlessAuthenticator:
         there and take the token back, also in the answer of that address."""
         token = None
         for hop in [*resp.history, resp]:
-            before = token
+            before, own = token, None
             for name, value in self._cookies_set(hop):
                 if name == token_cookie_name:
                     token = value or None
-            if (token or before) and self._url_matches(hop.url, login_final_url):
-                return token or before
+                    own = value or own
+            if (own or before) and self._url_matches(hop.url, login_final_url):
+                return own or token or before
         return None
 
     def _note(self, resp, **_kwargs) -> None:
@@ -1568,7 +1569,8 @@ class HeadlessAuthenticator:
         try:
             found = self._cookies_set(resp)
             # The cookie that is waited for is always among those named.
-            shown = [one for one in found if one[0] == self._token_name] + found
+            shown = [one for one in found if one[0] == self._token_name]
+            shown += [one for one in found if one[0] != self._token_name]
             marks = []
             for name, value in dict.fromkeys(shown[:10]):
                 name = re.sub(r"[^A-Za-z0-9_.:-]", "?", name)[:40]

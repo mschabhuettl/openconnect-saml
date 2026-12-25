@@ -1370,7 +1370,7 @@ class TestTokenOnTheWayBack:
         message = str(result)
         assert "scripts from other files: 1" in message
         assert "POST /acs 200 (cookies: token taken back, c0, " in message
-        assert "and 5 more)" in message
+        assert "c8, and 4 more)" in message  # 14 cookies, 10 of them named
 
     def test_login_that_ends_another_way_still_says_the_way(self):
         with patch("openconnect_saml.headless.logger") as log:
@@ -1385,6 +1385,29 @@ class TestTokenOnTheWayBack:
         log.warning.assert_called_once_with(
             "The login stopped. The way there: GET /login 200, POST /acs 200 (cookies: other)."
         )
+
+    def test_final_page_that_sets_the_token_and_empties_another_gives_the_new_one(self):
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (302, [("Location", "/final"), ("Set-Cookie", "token=old")], ""),
+                ("GET", "/final"): (
+                    302,
+                    [
+                        ("Location", "/portal"),
+                        ("Set-Cookie", "token=t0k3n; Path=/"),
+                        ("Set-Cookie", "token=; Path=/x; Max-Age=0"),
+                    ],
+                    "",
+                ),
+                ("GET", "/portal"): (
+                    200,
+                    [("Set-Cookie", "token=; Path=/; Max-Age=0")],
+                    "<html><body>Portal</body></html>",
+                ),
+            }
+        )
+        assert result == "t0k3n"
 
     def test_token_set_at_the_final_page_itself_is_read_there(self):
         result = self._login(
