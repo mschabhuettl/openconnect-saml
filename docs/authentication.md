@@ -244,6 +244,12 @@ gateway refused the login before the program had this change and accepted
 it after. That the cookie made the difference is concluded from this; the
 program printed nothing about it.
 
+One corner is left as it is, because no gateway is known to do this: if a
+gateway showed two such pages in one login and had itself set a cookie of
+that name under another path, with the very value the first page made the
+program set, the program would take that cookie for its own and remove it
+before the form of the second page goes out.
+
 ## Session key binding (STRAP)
 
 Some gateways, Cisco Meraki MX among them, accept the login and then refuse
