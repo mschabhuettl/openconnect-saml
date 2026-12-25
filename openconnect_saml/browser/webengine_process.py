@@ -211,8 +211,10 @@ class WebBrowser(QWebEngineView):
         super().__init__()
         self._on_update = on_update
         self._auto_fill_rules = auto_fill_rules
-        # The built-in rules answer "Stay signed in?" with no: said once
-        self._says_answer = answers_stay_signed_in
+        # The built-in rules answer "Stay signed in?" with no: said once,
+        # and a page that got this answer gets no other click on that screen
+        self._answers_no = self._says_answer = answers_stay_signed_in
+        self._said_no = set()
         self._webauthn_request = None
         # What was written into a page in this login, the clicks left for
         # the page that got it, and the pages that get nothing more
@@ -564,6 +566,9 @@ autoFill();
             return self._stop(page, "The login page has rejected the login.")
         if not report["asks"]:
             return None
+        asked = self._answers_no and report.get("question") is not None
+        if asked and page in self._said_no:
+            return None  # also if the page takes its buttons away while it works
         if self._clicks_left.get(page):
             # The page that was given the password or the code: one click for each.
             self._clicks_left[page] -= 1
@@ -575,12 +580,15 @@ autoFill();
             if self._clicks_after >= CLICKS_AFTER:
                 return self._stop(page, "The login does not come to an end.")
             self._clicks_after += 1
-        if self._says_answer and report.get("question") is not None:
-            self._says_answer = False
+        if asked:
             if report["question"]:
-                logger.info("The login page asks whether to stay signed in. Answered: no")
-            else:
-                logger.warning(config.OLD_ANSWER)
+                self._said_no.add(page)
+            if self._says_answer:
+                self._says_answer = False
+                if report["question"]:
+                    logger.info("The login page asks whether to stay signed in. Answered: no")
+                else:
+                    logger.warning(config.OLD_ANSWER)
         return "state.asks = false; state.permit = performance.now() + 2000;"
 
     def _good_until(self):

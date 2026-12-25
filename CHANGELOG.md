@@ -16,8 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   often). Then put `stay_signed_in = true` at the top of the configuration
   file, see [the documentation](docs/configuration.md#stay-signed-in).
   With `--browser qt` and rules of your own nothing changes: your rules
-  decide. If the page has the question but not the known button for no,
-  the answer is yes as before and a warning says so.
+  decide. If the page has the box of that question but not the known
+  button for no, the answer is yes as before and a warning says so.
 
 ### Not verified
 

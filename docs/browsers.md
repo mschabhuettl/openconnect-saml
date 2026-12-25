@@ -79,7 +79,9 @@ openconnect-saml connect work --browser chrome --chrome-user-data-dir ~/.config/
 The directory is created if it is missing, readable only by you. As long
 as the session of the login page is valid, or the page was told to
 remember the second factor ("Don't ask again for … days", which is ticked
-when the page shows it), the next login can skip these steps.
+when the page shows it), the next login can skip these steps. Microsoft's
+"Stay signed in?" is answered with no unless you set
+[`stay_signed_in`](configuration.md#stay-signed-in).
 
 The directory holds the session cookies of the login page. Anyone who can
 read it can log in as you while they are valid. Delete it to start over.

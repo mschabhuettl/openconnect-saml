@@ -55,6 +55,14 @@ PAGES = {
     # As Microsoft asks it: "Don't show this again", No, Yes.
     "stay signed in, as asked": QUESTION,
     "set: stay signed in, as asked": QUESTION,
+    # The page takes its button for no away while it works on the answer.
+    "stay signed in, no goes away": """<input type=checkbox id=KmsiCheckboxField name=DontShowAgain>
+        <input type=button id=idBtn_Back value=No>
+        <input type=submit id=idSIButton9 data-report-event=Signin_Submit value=Yes><script>
+        var [box, no, yes] = document.querySelectorAll("input");
+        no.onclick = () => { log.push("no", box.checked); no.remove(); };
+        yes.onclick = () => { log.push("yes", box.checked); return false; };
+        </script>""",
     # The id of No is that of "Back" on other screens of that login.
     "back on another screen": f"""<input type=email><input type=button id=idBtn_Back value=Back>
         {BUTTON}<script>
@@ -87,11 +95,10 @@ from PyQt6.QtCore import QTimer
 from PyQt6.QtWebEngineCore import QWebEngineProfile
 from PyQt6.QtWidgets import QApplication
 from openconnect_saml.browser import webengine_process
-from openconnect_saml.config import AutoFillRule, get_default_auto_fill_rules
+from openconnect_saml.config import Config
 
-rules = [AutoFillRule(**rule) for rule in get_default_auto_fill_rules()["https://*"]]
-yes = get_default_auto_fill_rules(stay_signed_in=True)["https://*"]
-yes = [AutoFillRule(**rule) for rule in yes]
+# As the program takes them from the configuration.
+without, set_to_yes = Config(), Config(stay_signed_in=True)
 webengine_process.code_expires = lambda: time.time() + 60
 user = SimpleNamespace(username="user", password="secret", totp="123456")
 pages, expected = json.loads(sys.stdin.read())
@@ -112,15 +119,16 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 app = QApplication(sys.argv)
 views, profiles, result = [], [], {}
 give_up = time.monotonic() + 45
+EXTRA = 8000  # ms: longer than the pause between two clicks on a page
 for number, name in enumerate(pages):
     # Each page in a window of the program, which fills it in and clicks.
     profiles.append(QWebEngineProfile())
-    set_to_yes = name.startswith("set: ")
+    cfg = set_to_yes if name.startswith("set: ") else without
     view = webengine_process.WebBrowser(
-        {"http://127.0.0.1*": yes if set_to_yes else rules},
+        {"http://127.0.0.1*": cfg.fill_rules()["https://*"]},
         lambda update: None,
         profiles[-1],
-        not set_to_yes,
+        cfg.answers_stay_signed_in,
     )
     views.append(view)
     view.resize(400, 300)
@@ -142,8 +150,17 @@ def done(name, log):
     if waiting and time.monotonic() < give_up:
         QTimer.singleShot(500, collect)
     else:
-        print(json.dumps(result), flush=True)
-        app.quit()
+        QTimer.singleShot(EXTRA, lambda: (collect_last(), None))
+
+def collect_last():
+    # Once more after a while: what a page got that should have got nothing more.
+    global done
+    def done(name, log):
+        result[name] = json.loads(log)
+        if len(result) == len(pages):
+            print(json.dumps(result), flush=True)
+            app.quit()
+    collect()
 
 QTimer.singleShot(3000, collect)
 app.exec()
@@ -157,6 +174,7 @@ def test_clicks_on_login_pages():
         "stay signed in": [True],
         "stay signed in, as asked": ["no", False],
         "set: stay signed in, as asked": ["yes", False],
+        "stay signed in, no goes away": ["no", False],
         "back on another screen": ["user"],
         "one-time code": ["123456"],
         "button drawn again after input": ["123456"],
@@ -175,5 +193,5 @@ def test_clicks_on_login_pages():
     assert json.loads(result.stdout.splitlines()[-1]) == expected
     # How "Stay signed in?" was answered is said once for each page that asks.
     said = result.stdout + result.stderr
-    assert said.count("stay signed in. Answered: no") == 1
+    assert said.count("stay signed in. Answered: no") == 2
     assert said.count("its button for no was not found") == 1

@@ -137,6 +137,7 @@ class TestAuthenticatorAsyncPaths:
     def test_authenticate_in_browser_chrome_mode(self, mode, hidden):
         """_authenticate_in_browser dispatches to ChromeBrowser in chrome mode."""
         auth = self._make_auth()
+        auth.stay_signed_in = hidden  # once the one, once the other
         auth_req = MagicMock()
         auth_req.login_url = "https://login.example.com/sso"
         auth_req.login_final_url = "https://login.example.com/final"
@@ -157,6 +158,7 @@ class TestAuthenticatorAsyncPaths:
 
         assert result == "chrome-token"
         assert mock_browser_cls.call_args.kwargs["headless"] is hidden
+        assert mock_browser_cls.call_args.kwargs["stay_signed_in"] is hidden
 
     def test_authenticate_in_browser_chrome_missing_cookie(self):
         """_authenticate_in_browser raises AuthenticationError when SSO cookie missing."""

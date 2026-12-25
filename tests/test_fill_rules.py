@@ -66,6 +66,46 @@ def test_stay_signed_in_set_gives_the_rules_of_earlier_versions(cfg_file):
     assert "auto_fill_rules" not in toml.load(cfg_file)
 
 
+@pytest.mark.parametrize("set_to_yes", [False, True])
+def test_setting_reaches_the_login(set_to_yes):
+    """From the configuration to what logs in."""
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
+
+    from openconnect_saml import app
+
+    args = SimpleNamespace(
+        reset_credentials=False,
+        user=None,
+        profile_name=None,
+        server="vpn.example.com",
+        usergroup="",
+        authgroup="",
+        use_profile_selector=False,
+        profile_path=None,
+        browser="chrome",
+        proxy=None,
+        ac_version="4.7.00136",
+        on_connect="",
+        on_disconnect="",
+    )
+    with (
+        patch.object(app, "Authenticator") as authenticator,
+        patch.object(app, "authenticate_to", wraps=app.authenticate_to) as authenticate_to,
+    ):
+        authenticator.return_value.authenticate = MagicMock(side_effect=RuntimeError("far enough"))
+        with pytest.raises(RuntimeError, match="far enough"):
+            asyncio.run(app._run(args, Config(stay_signed_in=set_to_yes)))
+    assert authenticate_to.call_args.kwargs["stay_signed_in"] is set_to_yes
+    assert authenticator.call_args.kwargs["stay_signed_in"] is set_to_yes
+    from openconnect_saml.authenticator import Authenticator
+
+    with patch("openconnect_saml.authenticator.create_http_session"):
+        made = Authenticator(host=MagicMock(), stay_signed_in=set_to_yes)
+    assert made.stay_signed_in is set_to_yes
+
+
 @pytest.mark.parametrize("value", ['"no"', '"true"', "1", '"yes"'])
 def test_only_a_plain_true_means_stay_signed_in(cfg_file, value):
     cfg_file.write_text(f"schema_version = 2\nstay_signed_in = {value}\n")

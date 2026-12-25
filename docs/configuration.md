@@ -120,9 +120,11 @@ browser keeps its data between logins; with `--headless` it never does.
 
 New in 0.32.0. Microsoft's login asks at the end "Stay signed in?". The
 program answers no, in all three ways to log in. Up to 0.31.0,
-`--browser chrome` and `--browser qt` answered yes and so left a session
-in the browser's data that later logins could use without the password;
-`--headless` always answered no. To have the answer yes again in the two
+`--browser chrome` and `--browser qt` answered yes; `--headless` always
+answered no. A yes matters where the browser keeps its data between
+logins: `--browser qt` does, `--browser chrome` only with
+[`--chrome-user-data-dir`](browsers.md#keeping-the-login-between-connects).
+The session it leaves there lets later logins pass without the password. To have the answer yes again in the two
 browsers, put this at the top of the file, before the first section:
 
 ```toml
@@ -136,11 +138,13 @@ setting and runs without the whole file if it finds it.
 the setting has no effect when you use rules of your own: a rule of yours
 that clicks `input[id=idSIButton9]` or `input[type=submit]` answers yes.
 
-The program finds the question by the box "Don't show this again" and
-answers with the button that other programs for this page use for no
-(`input[id=idBtn_Back]`). This was tried at stand-in pages only, not at
-Microsoft's. If the page has the question but not that button, the answer
-is yes as before, and one warning says so.
+The program knows the question by the box "Don't show this again"
+(`input[id=KmsiCheckboxField]`) together with the button that other
+programs for this page use for no (`input[id=idBtn_Back]`), and clicks
+that button, once, and nothing else on that screen. This was tried at
+stand-in pages only, not at Microsoft's. If a page has the box but not
+that button, the answer is yes as before, and one warning says so. A page
+without the box is handled as before.
 
 ## Old files
 

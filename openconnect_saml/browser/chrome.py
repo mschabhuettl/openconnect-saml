@@ -449,9 +449,16 @@ class ChromeBrowser:
                         answer = _TRUST_SELECTORS[0 if self.trust_device else 1]
                         await self._try_click_selectors([answer], clicked_selectors)
                 elif not await self._holds_sent():
-                    if await self._answers_no(clicked_selectors):
-                        # Its own button, once, and no other click on that page.
-                        await self._try_click_selectors([STAY_SIGNED_IN_NO], clicked_selectors)
+                    if await self._answers_no():
+                        # Its own button, once, and no other click on that screen.
+                        if not await self._said_no():
+                            await self._said_no(True)
+                            if await self._try_click_selectors([STAY_SIGNED_IN_NO], set()):
+                                logger.info(
+                                    "The login page asks whether to stay signed in. Answered: no"
+                                )
+                            else:
+                                await self._said_no(False)
                     else:
                         await self._try_click_selectors(helper_selectors, clicked_selectors)
                         if await self._submit_wanted(filled_any):
@@ -722,18 +729,32 @@ class ChromeBrowser:
                 continue
         return False
 
-    async def _answers_no(self, said: set[str]) -> bool:
-        """Whether this is Microsoft's "Stay signed in?" with its button for
-        no, to be answered with it. Where the page has the question but not
-        that button, it gets the answer of earlier versions, and that is said."""
-        if self.stay_signed_in or not await self._is_kmsi_page():
+    async def _said_no(self, mark: bool | None = None) -> bool:
+        """Whether the document shown now got the answer no. Kept in the
+        document, so that the same question in a new one is answered again."""
+        script = "window.saidNoToStaySignedIn" + ("" if mark is None else f" = {json.dumps(mark)}")
+        try:
+            return await self._page.evaluate(script) is True
+        except Exception:  # nosec - the page is on its way to another one
             return False
-        if await self._visible([STAY_SIGNED_IN_BOX]) and await self._visible([STAY_SIGNED_IN_NO]):
-            if STAY_SIGNED_IN_NO not in said:
-                logger.info("The login page asks whether to stay signed in. Answered: no")
+
+    async def _answers_no(self) -> bool:
+        """Whether this is Microsoft's "Stay signed in?" with its button for
+        no, to be answered with it and with nothing else: the screen has the
+        box "Don't show this again" and that button. It stays that screen
+        after the answer for as long as the box is there, also if the page
+        takes its buttons away while it works.
+
+        Where the page has the box but not the button, it gets the answer of
+        earlier versions, and that is said once."""
+        if self.stay_signed_in:
+            return False
+        if not await self._visible([STAY_SIGNED_IN_BOX]):
+            return False
+        if await self._said_no() or await self._visible([STAY_SIGNED_IN_NO]):
             return True
-        if OLD_ANSWER not in said:
-            said.add(OLD_ANSWER)
+        if "stay" not in self._asked_again and await self._is_kmsi_page():
+            self._asked_again.add("stay")
             logger.warning(OLD_ANSWER)
         return False
 
