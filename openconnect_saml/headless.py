@@ -203,6 +203,7 @@ class HeadlessAuthenticator:
         # The cookie by which the gateway says no, and whether it was set
         self._error_name = ""
         self._refused = False
+        self._final_url = ""
         # The question whether to trust this device has had its answer
         self._answered = False
         # The one-time code of this login, once a page has asked for it
@@ -1613,8 +1614,11 @@ class HeadlessAuthenticator:
             # The cookie that is waited for is always among those named.
             shown = [one for one in found if one[0] == self._token_name]
             shown += [one for one in found if one[0] != self._token_name]
-            if any(name == self._error_name and value for name, value in found):
-                self._refused = True
+            # The gateway's last word counts: it empties this cookie at the start.
+            if self._error_name and urlparse(resp.url)[:2] == urlparse(self._final_url)[:2]:
+                for name, value in found:
+                    if name == self._error_name:
+                        self._refused = bool(value)
             marks = []
             for name, value in dict.fromkeys(shown[:10]):
                 name = re.sub(r"[^A-Za-z0-9_.:-]", "?", name)[:40]
@@ -1633,26 +1637,40 @@ class HeadlessAuthenticator:
     @staticmethod
     def _cookies_written(doc) -> list[tuple[str, str | None, bool, bool]]:
         """The cookies that the scripts of a page write, as far as that can
-        be read: name, value if it is written out in full, whether the rest
-        of the statement names the form's ``csrf_token``, whether a path is
-        given."""
+        be read: name, value if it is written out in full (empty for a cookie
+        that is taken back), whether the statement names the form's
+        ``csrf_token``, whether a path is given."""
         scripts = " ".join(el.text or "" for el in doc.iter("script"))
         found = []
         for match in re.finditer(
-            r"""document\s*\.\s*cookie\s*=(?!=)\s*(["'`])\s*([A-Za-z0-9_.-]{1,40})=([^"'`;\n]*)""",
-            scripts,
+            r"""document\s*\.\s*cookie\s*=(?!=)\s*(["'`])\s*([A-Za-z0-9_.-]{1,40})=""", scripts
         ):
-            quote, name, value = match.groups()
-            rest = scripts[match.end() :].partition("\n")[0][:300]
-            # written out in full: the text ends here or goes on with attributes
-            whole = bool(value) and bool(re.match(r"\s*(;[^+]*)?" + quote + r"\s*(;|$)", rest))
+            quote, name = match.groups()
+            # The statement: up to a semicolon, a closing brace or the end of
+            # the line outside its texts, or the next write of a cookie.
+            text, inside, first = "", quote, None
+            for char in scripts[match.end() : match.end() + 400]:
+                if inside:
+                    if char == inside:
+                        inside = ""
+                        first = text if first is None else first
+                elif char in "\"'`":
+                    inside = char
+                elif char in ";}\n":
+                    break
+                text += char
+            if first is None or "\\" in first:
+                continue
+            value, complete, _ = first.partition(";")
+            rest = text[len(first) + 1 :]
+            if "${" in value:
+                literal = None
+            elif complete or not rest.lstrip().startswith("+"):
+                literal = value.strip()
+            else:
+                literal = None
             found.append(
-                (
-                    name,
-                    value if whole else None,
-                    "csrf_token" in rest,
-                    bool(re.search(r"path\s*=", rest, re.I)),
-                )
+                (name, literal, "csrf_token" in text, bool(re.search(r"path\s*=", text, re.I)))
             )
         return found
 
@@ -1663,46 +1681,80 @@ class HeadlessAuthenticator:
         one cookie is set here, for the gateway only. No script is run."""
         page, target = urlparse(current_url), urlparse(action)
         value = form_data.get("csrf_token")
-        written = self._cookies_written(doc)
         if (
             page[:2] != urlparse(self._final_url)[:2]
             or target[:2] != page[:2]
             or form.get("id") != "samlform"
             or not value
-            or not written
         ):
             return
+        scripts = " ".join(
+            [el.text or "" for el in doc.iter("script")]
+            + [
+                handler
+                for el in doc.iter()
+                if isinstance(el.tag, str)
+                for key, handler in el.attrib.items()
+                if key.lower().startswith("on")
+            ]
+        )
+        if "cookie" not in scripts:
+            return
+        written = self._cookies_written(doc)
+
+        def shown(name):
+            return "*" if len(name) > 24 or len(re.findall(r"\d", name)) > 2 else name
+
         told = ", ".join(
-            f"{name} ("
-            + ("written out" if literal is not None else "put together")
+            f"{shown(name)} ("
+            + ("put together" if literal is None else "written out" if literal else "taken back")
             + f"; names the field: {'yes' if field else 'no'}"
             + f"; path given: {'yes' if path else 'no'})"
             for name, literal, field, path in written[:5]
+        ) or ("in a way that is not read here; the usual name occurs: ") + (
+            "yes" if "CSRFtoken" in scripts else "no"
         )
-        # The cookie that holds the field's value: by what the script says,
-        # or the one by the gateway's usual name.
-        by_script = [name for name, literal, field, _ in written if literal == value or field]
-        usual = [name for name, literal, _, _ in written if name == "CSRFtoken" and literal is None]
-        names = by_script or usual
-        name = names[0] if names else None
-        if name is None:
+        # The cookie that holds the field's value: by what the script says.
+        # Where the script does not say where its value comes from, the
+        # cookie of the gateway's usual name.
+        by_script = [
+            name
+            for name, literal, field, _ in written
+            if literal == value or literal is None and field
+        ]
+        usual = [name for name, literal, _, _ in written if literal is None] or (
+            ["CSRFtoken"] if not written else []
+        )
+        names = by_script or [name for name in usual if name == "CSRFtoken" and name in scripts]
+        name = "CSRFtoken" if "CSRFtoken" in names else names[0] if names else None
+        if name is None or name in (self._token_name, self._error_name):
             self._hops.append(f"the page's script writes: {told}; none of them set here")
-        elif not re.fullmatch(r"[A-Za-z0-9_.~+/=%-]{1,512}", str(value)):
+            return
+        if not re.fullmatch(r"[A-Za-z0-9_.~+/=%-]{1,512}", str(value)):
             self._hops.append(
-                f"the page's script writes: {told}; {name} not set here, "
+                f"the page's script writes: {told}; {shown(name)} not set here, "
                 "the field's value is not one for a cookie"
             )
-        else:
-            for cookie in list(self.session.cookies):
-                if cookie.name == name and cookie.domain.lstrip(".") == page.hostname:
-                    self.session.cookies.clear(cookie.domain, cookie.path, cookie.name)
-            self.session.cookies.set(
-                name, value, domain=page.hostname, path="/", secure=page.scheme == "https"
-            )
-            how = "as its script says" if by_script else "the script's source of it not read"
-            self._hops.append(
-                f"the page's script writes: {told}; set {name} from the field csrf_token, {how}"
-            )
+            return
+        host = page.hostname or ""
+        # as the cookie jar spells a host without a dot
+        domain = host if "." in host or ":" in host else f"{host}.local"
+        for cookie in list(self.session.cookies):
+            if cookie.name == name and cookie.domain.lstrip(".") in (host, domain):
+                self.session.cookies.clear(cookie.domain, cookie.path, cookie.name)
+        self.session.cookies.set(
+            name, value, domain=domain, path="/", secure=page.scheme == "https"
+        )
+        sent = requests.cookies.get_cookie_header(
+            self.session.cookies, requests.Request("POST", action).prepare()
+        )
+        pairs = [one for one in (sent or "").split("; ") if one.partition("=")[0] == name]
+        how = "as its script says" if by_script else "the script's source of it not read"
+        if pairs != [f"{name}={value}"]:
+            how += ", but it does not go out with the form as set"
+        self._hops.append(
+            f"the page's script writes: {told}; set {shown(name)} from the field csrf_token, {how}"
+        )
 
     def _way(self) -> str:
         """The requests of this login, for the message about a login that

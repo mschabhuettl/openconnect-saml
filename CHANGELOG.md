@@ -74,8 +74,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on (the form `samlform` with the field `csrf_token`) writes that value
   into a cookie by script, and the gateway refuses the form without it.
   That one cookie is now set, for the gateway only and only from this
-  form; no script is run. A login that the gateway refuses says so in
-  plain words, if the gateway names the cookie by which it says no.
+  form; no script is run. A login that ends at a page without a form
+  after the gateway refused it says so in plain words, if the gateway
+  names the cookie by which it says no.
 - `--browser qt`: a one-time code that expires in the moment before its
   click is not sent any more. A new one is written first.
 
