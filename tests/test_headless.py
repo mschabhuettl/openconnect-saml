@@ -1149,7 +1149,10 @@ class _Gateway(http.server.BaseHTTPRequestHandler):
     pages: dict = {}
 
     def answer(self):
-        status, headers, body = self.pages[self.command, self.path]
+        page = self.pages[self.command, self.path]
+        if callable(page):
+            page = page(sorted("; ".join(self.headers.get_all("Cookie") or []).split("; ")))
+        status, headers, body = page
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
         self.send_response(status)
         for name, value in headers:
@@ -1171,13 +1174,14 @@ class TestTokenOnTheWayBack:
         '<input type="hidden" name="SAMLResponse" value="r"></form></body></html>'
     )
 
-    def _login(self, pages, start="/login", error=HeadlessAuthError):
+    def _login(self, pages, start="/login", error=HeadlessAuthError, error_name=""):
         handler = type("Handler", (_Gateway,), {"pages": pages})
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         at = f"http://127.0.0.1:{server.server_port}"
         credentials = MagicMock(username="user", password="testpass123", totp="123456")
         auth = HeadlessAuthenticator(credentials=credentials, timeout=5)
+        auth._error_name = error_name
         try:
             return auth._auto_authenticate(f"{at}{start}", f"{at}/final", "token")
         except error as exc:
@@ -1392,7 +1396,7 @@ class TestTokenOnTheWayBack:
         message = str(result)
         assert "sent the fields: *, csrf (empty), s3cr3t?, tgroup, POST /index 200" in message
         assert (
-            "reads cookies: yes; sends a form: yes; "
+            "reads cookies: yes; sends a form: yes; clicks: no; sets a field's value: yes; "
             "scripts from other files: 3 (/+x+/go.js /+x+/*/a.js)" in message
         )
         assert "t0k3n" not in message
@@ -1481,7 +1485,7 @@ class TestTokenOnTheWayBack:
             "A script on the page names the address where the login ends: no; "
             "the last part of that address: no; the cookie that is waited for: no; "
             "goes to another address: yes; writes a cookie: yes; reads cookies: no; "
-            "sends a form: yes; "
+            "sends a form: yes; clicks: no; sets a field's value: no; "
             "scripts from other files: 0; paths it names: /+x+/next.html /+x+/*/page /+x+/*."
         ) in message
         assert "s3cr3t" not in message and "v4lue" not in message
@@ -1638,6 +1642,125 @@ class TestTokenOnTheWayBack:
             "[/portal: On the page: nothing to fill in or to click. The page has no script.]."
         ) in message
         assert "s3cr3t" not in message and "127.0.0.1" not in message
+
+
+class TestGatewayPageThatWritesACookie(TestTokenOnTheWayBack):
+    """The gateway's page after the login puts a value of its form into a
+    cookie by script, and refuses the form without that cookie."""
+
+    WRITES = {
+        "put together": 'document.cookie = "CSRFtoken=" + f.csrf_token.value + "; path=/; secure";',
+        "written out": 'document.cookie = "CSRFtoken=c5rf-v4lue; path=/";',
+        "from elsewhere": "var t = v(); document.cookie = 'CSRFtoken=' + t;",
+    }
+
+    def _pages(self, script, value="c5rf-v4lue", form_id="samlform", seen=None):
+        acs = (
+            f'<html><body><form id="{form_id}" method="post" action="/index">'
+            '<input type="submit" name="Login" value="Login">'
+            f'<input type="hidden" name="csrf_token" value="{value}">'
+            '<input type="hidden" name="SAMLResponse" value="r"></form>'
+            f"<script>{script}</script></body></html>"
+        )
+
+        def index(cookies):
+            if seen is not None:
+                seen.extend(cookies)
+            if [one for one in cookies if one.startswith("CSRFtoken=")] == ["CSRFtoken=c5rf-v4lue"]:
+                return (302, [("Location", "/final"), ("Set-Cookie", "token=t0k3n; Path=/")], "")
+            return (
+                200,
+                [("Set-Cookie", "acError=1; Path=/")],
+                "<html><body><script>location.href = '/logon.html';</script></body></html>",
+            )
+
+        return {
+            ("GET", "/login"): (
+                200,
+                [("Set-Cookie", "CSRFtoken=; Path=/"), ("Set-Cookie", "acError=; Path=/")],
+                self.PASS_ON,
+            ),
+            ("POST", "/acs"): (200, [], acs),
+            ("POST", "/index"): index,
+            ("GET", "/final"): (200, [], "<html><body>Done</body></html>"),
+        }
+
+    @pytest.mark.parametrize("spelling", WRITES)
+    def test_form_is_sent_with_the_cookie_that_the_page_writes(self, spelling):
+        seen = []
+        result = self._login(self._pages(self.WRITES[spelling], seen=seen), error_name="acError")
+        assert result == "t0k3n"
+        assert seen == ["CSRFtoken=c5rf-v4lue", "acError="]
+
+    @pytest.mark.parametrize(
+        "pages, told",
+        [
+            ({"script": "var a = 1;"}, "sets a field's value: no"),
+            ({"script": WRITES["put together"], "form_id": "other"}, "[/acs: "),
+            ({"script": "document.cookie = 'other=' + t;"}, "other (put together; "),
+            ({"script": "document.cookie = 'CSRFtoken=0th3r';"}, "none of them set here"),
+            (
+                {"script": WRITES["put together"], "value": "a b;c"},
+                "CSRFtoken not set here, the field's value is not one for a cookie",
+            ),
+        ],
+        ids=[
+            "no cookie written",
+            "another form",
+            "another cookie",
+            "another value written out",
+            "a value that is none for a cookie",
+        ],
+    )
+    def test_nothing_is_set_for_any_other_page_and_the_message_says_what_was_seen(
+        self, pages, told
+    ):
+        seen = []
+        result = self._login(self._pages(seen=seen, **pages), error_name="acError")
+        message = str(result)
+        assert seen == ["CSRFtoken=", "acError="]
+        assert message.startswith(
+            "The gateway refused the login: it set the cookie by which it says so. No forms found"
+        )
+        assert told in message
+        assert "c5rf" not in message
+        assert "0th3r" not in message
+
+    def test_way_says_what_the_script_writes_and_what_was_set(self):
+        seen = []
+        pages = self._pages(self.WRITES["put together"], seen=seen)
+        pages["POST", "/index"] = (200, [], "<html><body>No</body></html>")
+        message = str(self._login(pages, error_name="acError"))
+        assert (
+            "the page's script writes: CSRFtoken (put together; names the field: yes; "
+            "path given: yes); set CSRFtoken from the field csrf_token, as its script says, "
+            "sent the fields: Login, SAMLResponse, csrf_token, POST /index 200"
+        ) in message
+        assert not message.startswith("The gateway refused")
+        assert "c5rf" not in message
+
+    def test_cookie_is_not_set_for_a_form_that_goes_to_another_server(self, headless_auth):
+        acs = (
+            '<html><body><form id="samlform" method="post" action="https://other.example/x">'
+            '<input type="hidden" name="csrf_token" value="c5rf-v4lue"></form>'
+            f"<script>{self.WRITES['put together']}</script></body></html>"
+        )
+        headless_auth.allowed_hosts = None
+        with (
+            patch.object(
+                headless_auth.session, "get", return_value=_page("https://vpn.example.com/a", acs)
+            ),
+            patch.object(
+                headless_auth.session,
+                "post",
+                return_value=_page("https://other.example/x", "<html><body>x</body></html>"),
+            ),
+            pytest.raises(HeadlessAuthError),
+        ):
+            headless_auth._auto_authenticate(
+                "https://vpn.example.com/a", "https://vpn.example.com/final", "t"
+            )
+        assert not [c for c in headless_auth.session.cookies if c.name == "CSRFtoken"]
 
 
 class TestAsyncAuthenticate:
