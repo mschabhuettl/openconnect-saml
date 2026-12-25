@@ -98,12 +98,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         form = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
         name = names[int(self.path.strip("/"))]
-        posts[name].append(sorted(form.get("passwd", []) + form.get("otc", []) + form.get("kmsi", [])))
+        posts[name].append(sorted(
+            value for field in FIELDS for value in form.get(field, [])
+        ))
         self.answer()
 
     def log_message(self, *args):
         pass
 
+FIELDS = ("passwd", "otc", "kmsi", "password", "otp", "trusted-device")
 given = []
 
 class User:
@@ -122,7 +125,8 @@ good_for = float(sys.argv.pop()) if timed else 600
 webengine_process.code_expires = lambda: time.time() + good_for
 webengine_process.HIDDEN_WAIT = float(os.environ.get("HIDDEN_WAIT", webengine_process.HIDDEN_WAIT))
 app = QApplication(sys.argv)
-rules = [AutoFillRule(**rule) for rule in get_default_auto_fill_rules()["https://*"]]
+built_in = get_default_auto_fill_rules(trust_device=bool(os.environ.get("TRUST_DEVICE")))
+rules = [AutoFillRule(**rule) for rule in built_in["https://*"]]
 windows = []
 for number, name in enumerate(names):
     server = HTTPServer(("127.0.0.1", 0), Handler)
@@ -172,6 +176,51 @@ def run(logins, *options, **env):
     )
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout.splitlines()[-1])
+
+
+def keycloak_like(first, second, tag, login_tag, ids="kc-trusted-device-"):
+    """Password, one-time code and "Trust this device?" as Keycloak asks them."""
+
+    def element(answer):
+        attrs = f"type=submit id={ids}{answer} name=trusted-device value={answer}"
+        return f"<input {attrs}>" if tag == "input" else f"<button {attrs}>{answer}</button>"
+
+    if login_tag == "input":
+        go = '<input type=submit id=kc-login name=login value="Sign In">'
+    else:
+        go = "<button type=submit id=kc-login name=login>Sign In</button>"
+    return [
+        f"<input id=username name=username><input id=password name=password type=password>{go}",
+        f"<input id=otp name=otp autocomplete=one-time-code>{go}",
+        f"<p>Trust this device?</p>{element(first)}{element(second)}",
+        "<p>Welcome</p>",
+    ]
+
+
+KEYCLOAK_LOGINS = {
+    "yes first, inputs": keycloak_like("yes", "no", "input", "input"),
+    "no first, buttons": keycloak_like("no", "yes", "button", "button"),
+    "yes first, buttons": keycloak_like("yes", "no", "button", "input"),
+    "no first, inputs": keycloak_like("no", "yes", "input", "button"),
+}
+
+
+@pytest.mark.parametrize("trust", [False, True])
+def test_keycloak_like_login_goes_through_with_the_answer_asked_for(trust):
+    env = {"TRUST_DEVICE": "1"} if trust else {}
+    posts, refused, _, given = run(KEYCLOAK_LOGINS, **env)
+    for name in KEYCLOAK_LOGINS:
+        password, code, answer = posts[name]
+        assert password == ["pw-123"], name
+        assert len(code) == 1 and code[0] in given, name
+        assert answer == ["yes" if trust else "no"], name
+    assert not any(refused.values())
+
+
+def test_question_with_other_buttons_is_left_alone():
+    name = "other ids"
+    posts, _, _, _ = run({name: keycloak_like("yes", "no", "input", "input", ids="other-")})
+    assert len(posts[name]) == 2  # the password and the code, no answer
 
 
 def test_password_and_code_go_to_a_host_once():

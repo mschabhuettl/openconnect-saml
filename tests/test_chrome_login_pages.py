@@ -111,8 +111,12 @@ def login(site, steps=None, **options):
     With ``steps`` the login is stopped after that many steps and None is
     returned: a login that is never through would take 30 steps, 3 minutes.
     """
+    code = options.pop("code", None)
     credentials = SimpleNamespace(
-        username="user@example.com", password=PASSWORD, totp=None, totp_source="none"
+        username="user@example.com",
+        password=PASSWORD,
+        totp=code,
+        totp_source="2fauth" if code else "none",
     )
 
     async def run():
@@ -233,6 +237,76 @@ class TestMicrosoftLikeLogin:
     def test_stay_signed_in_page_with_an_empty_password_field(self, serve):
         site = serve(microsoft_like(OFF_SCREEN_PASSWORD))
         assert login(site, steps=8) == "abc"
+
+
+def keycloak_like(first, second, tag, login_tag, ids="kc-trusted-device-"):
+    """The three pages of a Keycloak login with a one-time code and the
+    question whether to trust this device, each at an address of its own."""
+
+    def element(answer):
+        attrs = f"type=submit id={ids}{answer} name=trusted-device value={answer}"
+        return f"<input {attrs}>" if tag == "input" else f"<button {attrs}>{answer}</button>"
+
+    if login_tag == "input":
+        go = '<input type=submit id=kc-login name=login value="Sign In">'
+    else:
+        go = "<button type=submit id=kc-login name=login>Sign In</button>"
+
+    def answer(method, path, form):
+        if "trusted-device" in form:
+            return "", {"Location": "/final", "Set-Cookie": "token=abc; Path=/"}
+        if "otp" in form:
+            return (
+                "<html><body><form id=kc-trusted-device-form method=post action=/required-action>"
+                f"<p>Trust this device?</p>{element(first)}{element(second)}</form></body></html>"
+            )
+        if "password" in form:
+            return (
+                "<html><body><form id=kc-otp-login-form method=post action=/authenticate>"
+                f"<input id=otp name=otp type=text autocomplete=one-time-code>{go}"
+                "</form></body></html>"
+            )
+        if path == "/final":
+            return "done"
+        return (
+            "<html><body><form id=kc-form-login method=post action=/login-actions>"
+            "<input id=username name=username type=text>"
+            f"<input id=password name=password type=password>{go}</form></body></html>"
+        )
+
+    return answer
+
+
+class TestKeycloakLikeLogin:
+    """Password, one-time code, then "Trust this device?": answered with its
+    own button, whichever comes first and whatever kind of element it is."""
+
+    @pytest.mark.parametrize(
+        "first, second, tag, login_tag, trust",
+        [
+            ("yes", "no", "input", "input", False),
+            ("no", "yes", "button", "button", False),
+            ("yes", "no", "button", "input", True),
+            ("no", "yes", "input", "button", True),
+        ],
+    )
+    def test_login_goes_through_with_the_answer_asked_for(
+        self, serve, first, second, tag, login_tag, trust
+    ):
+        site = serve(keycloak_like(first, second, tag, login_tag))
+        assert login(site, code="123456", trust_device=trust) == "abc"
+        sent = [{k: v for k, v in form.items() if k != "login"} for form in site.posts]
+        assert sent == [
+            {"username": "user@example.com", "password": PASSWORD},
+            {"otp": "123456"},
+            {"trusted-device": "yes" if trust else "no"},
+        ]
+
+    def test_question_with_other_buttons_is_left_alone(self, serve):
+        site = serve(keycloak_like("yes", "no", "input", "input", ids="other-"))
+        assert login(site, steps=8, code="123456") is None
+        assert [sorted(form)[0] for form in site.posts] == ["login", "login"]
+        assert "trusted-device" not in site.posts[-1]
 
 
 class TestKeptProfile:
