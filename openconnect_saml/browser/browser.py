@@ -55,7 +55,7 @@ class Browser:
                     logger.info("Browser exited")
                 await self._urls.put(None)
                 return
-            logger.debug("Message received from browser", message=state)
+            logger.debug("Message received from browser", message=type(state).__name__)
 
             if isinstance(state, web.Url):
                 await self._urls.put(state.url)

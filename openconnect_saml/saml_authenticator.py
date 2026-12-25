@@ -1,6 +1,7 @@
 import structlog
 
 from openconnect_saml.browser import Browser
+from openconnect_saml.redact import url_for_log
 
 log = structlog.get_logger()
 
@@ -21,6 +22,6 @@ async def authenticate_in_browser(
 
         while browser.url != auth_info.login_final_url:
             await browser.page_loaded()
-            log.debug("Browser loaded page", url=browser.url)
+            log.debug("Browser loaded page", url=url_for_log(browser.url))
 
     return browser.cookies[auth_info.token_cookie_name]
