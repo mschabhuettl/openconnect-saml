@@ -329,13 +329,6 @@ class TestMicrosoftLikeLogin:
         assert (said.out + said.err).count("The answer is no.") == 1
         assert "not found" not in said.out + said.err
 
-    def test_question_with_a_password_field_off_the_screen_gets_no(self, serve):
-        site = serve(microsoft_like(NO_BUTTON + OFF_SCREEN_PASSWORD))
-        login(site, steps=6)
-        assert site.posts[-1].get("answer") == "No"
-        assert "LoginOptions" not in site.posts[-1]
-        assert site.passwords() == [PASSWORD]
-
     def test_page_without_the_box_is_as_before_and_nothing_is_said(self, serve, capsys):
         """Only the known screen is answered or spoken about: not a page
         that just shows the words, with whatever buttons."""

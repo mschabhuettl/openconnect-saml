@@ -449,7 +449,10 @@ class ChromeBrowser:
                         answer = _TRUST_SELECTORS[0 if self.trust_device else 1]
                         await self._try_click_selectors([answer], clicked_selectors)
                 elif not await self._holds_sent():
-                    if await self._answers_no():
+                    answers_no = await self._answers_no()
+                    if answers_no is None:
+                        pass
+                    elif answers_no:
                         # Its own button, once, and no other click on that screen.
                         if not await self._said_no():
                             await self._said_no(True)
@@ -738,43 +741,40 @@ class ChromeBrowser:
         except Exception:  # nosec - the page is on its way to another one
             return False
 
-    async def _field_on_screen(self) -> bool:
-        """The page shows a field for the user name, the password or the
-        code. Not one that the page keeps off its left or upper edge, without
-        a size or unseen; one that is only scrolled away counts as shown."""
-        fields = ", ".join(_USERNAME_SELECTORS + _PASSWORD_SELECTORS + _TOTP_SELECTORS)
-        try:
-            return await self._page.evaluate(
-                """(fields) => Array.from(document.querySelectorAll(fields)).some((e) => {
-                    const box = e.getBoundingClientRect();
-                    return box.width > 0 && box.height > 0
-                        && box.right + scrollX > 0 && box.bottom + scrollY > 0
-                        && e.checkVisibility({checkOpacity: true, checkVisibilityCSS: true,
-                                              opacityProperty: true, visibilityProperty: true});
-                })""",
-                fields,
-            )
-        except Exception:  # nosec - the page is on its way to another one
-            return False  # nothing is clicked in this step: no button is seen either
-
-    async def _answers_no(self) -> bool:
+    async def _answers_no(self) -> bool | None:
         """Whether this is Microsoft's "Stay signed in?" with its button for
         no, to be answered with it and with nothing else: the screen has the
         box "Don't show this again" and that button. It stays that screen
         after the answer for as long as the box is there, also if the page
         takes its buttons away while it works.
 
-        Not a page that shows a field of the login: a form with that box
-        and a button to go back is handled as before.
+        Not a page with a field for the user name, the password or the
+        code that this program would fill in: a form with that box and a
+        button to go back is handled as before.
 
         Where the page has the box but not the button, it gets the answer of
-        earlier versions, and that is said once."""
-        if self.stay_signed_in or not await self._visible([STAY_SIGNED_IN_BOX]):
+        earlier versions, and that is said once.
+
+        None if the page is on its way to another one: what was seen may
+        belong to either, so nothing is clicked in this step."""
+        if self.stay_signed_in:
             return False
-        if await self._field_on_screen():
-            return False
-        if await self._said_no() or await self._visible([STAY_SIGNED_IN_NO]):
-            return True
+
+        async def seen(selector):
+            return await self._page.locator(selector).first.is_visible()
+
+        try:
+            if not await seen(STAY_SIGNED_IN_BOX):
+                return False
+            for selector in _USERNAME_SELECTORS + _PASSWORD_SELECTORS + _TOTP_SELECTORS:
+                if await seen(selector):
+                    return False
+            if await self._page.evaluate("window.saidNoToStaySignedIn") is True:
+                return True
+            if await seen(STAY_SIGNED_IN_NO):
+                return True
+        except Exception:  # nosec
+            return None
         if "stay" not in self._asked_again and await self._is_kmsi_page():
             self._asked_again.add("stay")
             logger.warning(OLD_ANSWER)
