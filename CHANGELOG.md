@@ -67,8 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and a page of the gateway whose script goes on to that address is
   followed there, once. The message about a page that stops a login also
   says which requests led there (method, path, status and the names of
-  the cookies set, no values) and whether a script on the page names that
-  address or the cookie.
+  the cookies set, no values) and what a script on the page does: whether
+  it names that address or the cookie, goes to another address, writes
+  a cookie or sends a form, and which paths it names.
 - `--browser qt`: a one-time code that expires in the moment before its
   click is not sent any more. A new one is written first.
 
