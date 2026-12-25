@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs
 
 import pytest
+import structlog
 
 from openconnect_saml.browser.chrome import ChromeBrowser
 from tests.keycloak_frames import in_keycloak_frame, question_as_asked
@@ -228,6 +229,13 @@ def microsoft_like(last_page_extra=""):
 
 
 # A button, not a submit: its script sends the form.
+@pytest.fixture
+def said():
+    """What the program logged, however logging is set up by then."""
+    with structlog.testing.capture_logs() as lines:
+        yield lambda: "\n".join(line["event"] for line in lines)
+
+
 NO_BUTTON = (
     "<input type=hidden name=answer value=''><input type=button id=idBtn_Back value=No "
     "onclick=\"this.form.answer.value='No'; this.form.submit()\">"
@@ -241,29 +249,26 @@ class TestMicrosoftLikeLogin:
         assert site.passwords() == [PASSWORD]
         assert site.posts[-1].get("LoginOptions") == "on"  # the checkbox was ticked
 
-    def test_stay_signed_in_is_answered_with_no(self, serve, capsys):
+    def test_stay_signed_in_is_answered_with_no(self, serve, said):
         site = serve(microsoft_like(NO_BUTTON))
         assert login(site) == "abc"
         assert site.posts[-1].get("answer") == "No"
         assert "LoginOptions" not in site.posts[-1]  # the box is left as it is
-        said = capsys.readouterr()
-        assert "The answer is no." in said.out + said.err
-        assert "not found" not in said.out + said.err
+        assert "The answer is no." in said()
+        assert "not found" not in said()
 
-    def test_stay_signed_in_is_answered_with_yes_if_set(self, serve, capsys):
+    def test_stay_signed_in_is_answered_with_yes_if_set(self, serve, said):
         site = serve(microsoft_like(NO_BUTTON))
         assert login(site, stay_signed_in=True) == "abc"
         assert "answer" not in site.posts[-1]
         assert site.posts[-1].get("LoginOptions") == "on"
-        said = capsys.readouterr()
-        assert "stay signed in" not in said.out + said.err
+        assert "stay signed in" not in said()
 
-    def test_without_a_button_for_no_the_answer_is_as_before_and_said(self, serve, capsys):
+    def test_without_a_button_for_no_the_answer_is_as_before_and_said(self, serve, said):
         site = serve(microsoft_like())
         assert login(site) == "abc"
         assert site.posts[-1].get("LoginOptions") == "on"
-        said = capsys.readouterr()
-        assert (said.out + said.err).count("its button for no was not found") == 1
+        assert said().count("its button for no was not found") == 1
 
     def test_button_of_that_id_on_another_page_is_not_clicked(self, serve):
         """It is "Back" on other screens of that login."""
@@ -307,7 +312,7 @@ class TestMicrosoftLikeLogin:
             ("<style>input[name] { opacity: 0 }</style>%s", True),
         ],
     )
-    def test_form_in_other_shapes_is_handled_as_before(self, serve, page, saved, capsys):
+    def test_form_in_other_shapes_is_handled_as_before(self, serve, page, saved, said):
         box = "<input type=checkbox id=KmsiCheckboxField name=LoginOptions>"
         form = rejecting_form("<div style='height:1500px'></div>" + box + NO_BUTTON)
 
@@ -322,12 +327,9 @@ class TestMicrosoftLikeLogin:
         assert login(site, steps=4, credentials=None if saved else nothing) is None
         sent = {"loginfmt": "user@example.com", "passwd": PASSWORD, "LoginOptions": "on"}
         assert site.posts == ([sent] if saved else [])
-        said = capsys.readouterr()
-        assert (said.out + said.err).count("and also a field of the login") == 1
+        assert said().count("and also a field of the login") == 1
 
-    def test_question_with_a_password_field_off_the_screen_is_as_before_and_said(
-        self, serve, capsys
-    ):
+    def test_question_with_a_password_field_off_the_screen_is_as_before_and_said(self, serve, said):
         """Nobody knows whether the question ever comes with such a field.
         If it does: as in earlier versions, and one warning."""
         site = serve(microsoft_like(NO_BUTTON + OFF_SCREEN_PASSWORD))
@@ -335,9 +337,8 @@ class TestMicrosoftLikeLogin:
         assert login(site, steps=6) is None
         assert len(site.posts) == 1
         assert site.passwords() == [PASSWORD]
-        said = capsys.readouterr()
-        assert (said.out + said.err).count("and also a field of the login") == 1
-        assert "The answer is no" not in said.out + said.err
+        assert said().count("and also a field of the login") == 1
+        assert "The answer is no" not in said()
 
     def test_form_whose_first_field_is_not_seen_is_left_alone(self, serve):
         """The user types into the second one. Nothing goes back meanwhile."""
@@ -378,17 +379,16 @@ class TestMicrosoftLikeLogin:
         assert login(site, steps=10) == "abc"
         assert [form.get("answer") for form in site.posts][1:] == ["No", "No"]
 
-    def test_no_is_not_followed_by_yes_while_the_page_works(self, serve, capsys):
+    def test_no_is_not_followed_by_yes_while_the_page_works(self, serve, said):
         """The page takes its button for no away and does not go on."""
         gone = NO_BUTTON.replace("this.form.submit()", "this.remove()")
         site = serve(microsoft_like(gone))
         assert login(site, steps=6) is None
         assert len(site.posts) == 1  # the password, and nothing after it
-        said = capsys.readouterr()
-        assert (said.out + said.err).count("The answer is no.") == 1
-        assert "not found" not in said.out + said.err
+        assert said().count("The answer is no.") == 1
+        assert "not found" not in said()
 
-    def test_page_without_the_box_is_as_before_and_nothing_is_said(self, serve, capsys):
+    def test_page_without_the_box_is_as_before_and_nothing_is_said(self, serve, said):
         """Only the known screen is answered or spoken about: not a page
         that just shows the words, with whatever buttons."""
 
@@ -403,8 +403,7 @@ class TestMicrosoftLikeLogin:
         site = serve(answer)
         assert login(site) == "abc"
         assert "answer" not in site.posts[-1]  # the main button, not the one for no
-        said = capsys.readouterr()
-        assert "stay signed in" not in said.out + said.err
+        assert "stay signed in" not in said()
 
     @pytest.mark.xfail(strict=True, reason="stops with a warning, see the changelog of 0.29.0")
     def test_stay_signed_in_page_with_an_empty_password_field(self, serve):
