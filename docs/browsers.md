@@ -17,9 +17,8 @@ Opens a window with the login page and fills in user name, password and
 one-time code. See [auto-fill rules](configuration.md#auto-fill-rules) to
 adapt that to a login page.
 
-The built-in rules know the login pages of Microsoft and, from 0.31.0
-(not yet released), of Keycloak: user name, password, one-time code and
-its question whether to
+The built-in rules know the login pages of Microsoft and, from 0.31.0,
+of Keycloak: user name, password, one-time code and its question whether to
 [trust this device](configuration.md#trust-this-device). The same holds
 for `--browser chrome`. The Keycloak pages were
 [tried at one real gateway](authentication.md#tried-at-a-real-gateway);
@@ -35,7 +34,7 @@ it: nothing is filled in or clicked there any more. Go on yourself, or
 close the window and check the saved password. A hidden window ends the
 login instead.
 
-From 0.31.0 (not yet released): a hidden window also ends the login when
+From 0.31.0: a hidden window also ends the login when
 it is not finished 3 minutes after its start, for example because the page shows a message or waits
 for your phone. Run it without `--browser-display-mode hidden` to see
 what the page says. If the password had gone out by then, the login

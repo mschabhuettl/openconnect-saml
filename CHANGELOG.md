@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.0] – 2026-12-25
+
+The login pages of Keycloak are known in all three ways to log in, and a
+safety fix for `--headless`: it no longer sends a form that leaves you a
+choice and that it has nothing to fill into. **This changes what
+`--headless` does at such a page, and when `--reconnect` and a hidden Qt
+window give up: read "Security" and "Changed".** This version's code was
+tried at one real gateway before the release; see "Not verified" for
+what that covers.
+
+### Security
+
+- `--headless`, at login pages other than Microsoft's: a form that it
+  had filled nothing into was sent, also if it asks you something. Its
+  fields went out as they stood, a box that was not ticked as an empty
+  value. Of its buttons, every `<input type="submit">` was sent, but only
+  the first of those that share a name; a `<button>` was not sent. A page
+  that asks for a decision, such as whether to trust this device, was
+  thereby sent on without your answer, and what was sent could mean yes.
+  Now a form that it has nothing to fill into and that leaves you a
+  choice is not sent, and the login stops there with a message.
+  Keycloak's question whether to trust this device is known and answered
+  with no, unless you set `trust_device = true`. What a real login page
+  made of what was sent before was not tested. Affected: every
+  version with `--headless` up to 0.30.1. If you used `--headless` at a
+  login that asks such a question, look at the trusted devices and
+  sessions of your account.
+
 ### Added
 
 - The login pages of Keycloak are known in all three ways to log in
