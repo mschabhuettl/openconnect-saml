@@ -791,9 +791,11 @@ def get_selectors(rules, credentials):
             elif not getattr(credentials, rule.fill, None):
                 logger.warning("Credential info not available", type=rule.fill)
                 if rule.fill != "username":
-                    # The user types it: nothing is clicked while the field is there.
+                    # The user types it: nothing is clicked while the field is
+                    # there, or while one that nobody sees holds a value.
                     statements.append(
-                        f"if (Array.from(document.querySelectorAll({selector})).some(shown))"
+                        f"if (Array.from(document.querySelectorAll({selector}))"
+                        '.some((el) => shown(el) || el.value !== ""))'
                         " { waiting = true; }"
                     )
             elif rule.fill == "username":

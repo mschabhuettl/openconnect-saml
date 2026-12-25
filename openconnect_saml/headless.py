@@ -60,6 +60,7 @@ _KEYCLOAK_FRAME = (
     "kc-attempted-username",
     "reset-login",
     "kc-select-try-another-way-form",
+    "kc-switch-organization-form",
 )
 _ROLES = {
     "button",
@@ -1160,22 +1161,31 @@ class HeadlessAuthenticator:
         """What Keycloak's templates put around every page of a login: the
         language menu, the user name with the way back to the start, and
         the form for another way to log in. Each by its own id, outside any
-        other form, and with nothing in it that a form sends but hidden
-        fields."""
+        other form, and with nothing that a form sends but hidden fields:
+        no name, no field of its own inside, none that belongs to a form
+        elsewhere."""
         frame = []
         for name in _KEYCLOAK_FRAME:
             found = doc.xpath("//*[@id=$id]", id=name)
             if len(found) != 1 or any(a.tag == "form" for a in found[0].iterancestors()):
                 continue
-            inside = [el for el in found[0].iterdescendants() if isinstance(el.tag, str)]
+            part = [el for el in found[0].iter() if isinstance(el.tag, str)]
+
+            def hidden(el):
+                return el.tag == "input" and (el.get("type") or "").strip().lower() == "hidden"
+
             if not any(
-                el.tag in ("form", "select", "textarea", "iframe", "object", "embed")
-                or (el.tag == "input" and (el.get("type") or "").strip().lower() != "hidden")
+                el.tag in ("textarea", "iframe", "object", "embed")
                 or el.get("form") is not None
                 or el.get("formaction") is not None
-                for el in inside
+                or (el.get("name") is not None and not hidden(el))
+                or (
+                    el is not found[0]
+                    and (el.tag in ("form", "select") or (el.tag == "input" and not hidden(el)))
+                )
+                for el in part
             ):
-                frame += [found[0], *inside]
+                frame += part
         return frame
 
     @staticmethod

@@ -263,6 +263,14 @@ def test_field_nobody_sees_does_not_hold_up_a_login_without_a_password():
     assert refused == {name: False}
 
 
+def test_field_nobody_sees_that_holds_a_value_gets_no_click_without_a_password():
+    """What the user typed is carried on by the next page: it is not sent again."""
+    name = "password carried on"
+    page = f"<p>Stay signed in?</p><input type=password name=passwd value=typed style='{OFF_SCREEN}'>{BUTTON}"
+    posts, refused, _, _ = run({name: [page, "<p>Welcome</p>"]}, NO_PASSWORD="1")
+    assert posts == {name: []}
+
+
 def test_login_without_a_code_page_does_not_ask_for_a_code():
     name = "one page for all steps"
     posts, _, _, given = run({name: GOOD_LOGINS[name]})
