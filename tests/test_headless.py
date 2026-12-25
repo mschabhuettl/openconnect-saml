@@ -1364,6 +1364,22 @@ class TestTokenOnTheWayBack:
         )
         assert str(result).count("GET /final 200") == 1
 
+    def test_pages_of_another_server_are_not_described_on_the_way(self):
+        credentials = MagicMock(username="user", password="testpass123", totp="123456")
+        auth = HeadlessAuthenticator(credentials=credentials, timeout=5)
+        with (
+            patch.object(
+                auth.session,
+                "get",
+                return_value=_page("https://idp.example.com/x", "<html><body>x</body></html>"),
+            ),
+            pytest.raises(HeadlessAuthError, match="No forms found") as stopped,
+        ):
+            auth._auto_authenticate(
+                "https://idp.example.com/x", "https://vpn.example.com/final", "t"
+            )
+        assert "[" not in str(stopped.value)
+
     def test_message_says_what_a_script_does_and_nothing_of_its_values(self):
         script = (
             "var s3cr3t = 'v4lue'; document.cookie = 'other=' + s3cr3t;"
@@ -1381,7 +1397,8 @@ class TestTokenOnTheWayBack:
         assert (
             "A script on the page names the address where the login ends: no; "
             "the last part of that address: no; the cookie that is waited for: no; "
-            "goes to another address: yes; writes a cookie: yes; sends a form: yes; "
+            "goes to another address: yes; writes a cookie: yes; reads cookies: no; "
+            "sends a form: yes; "
             "scripts from other files: 0; paths it names: /+x+/next.html /+x+/*/page /+x+/*."
         ) in message
         assert "s3cr3t" not in message and "v4lue" not in message
@@ -1450,7 +1467,9 @@ class TestTokenOnTheWayBack:
             )
         assert not isinstance(result, HeadlessAuthError)
         log.warning.assert_called_once_with(
-            "The login stopped. The way there: GET /login 200, POST /acs 200 (cookies: other)."
+            "The login stopped. The way there: GET /login 200, "
+            '[/login: On the page: <form> <input name="SAMLResponse" type="hidden">. '
+            "The page has no script.], POST /acs 200 (cookies: other)."
         )
 
     def test_final_page_that_sets_the_token_and_empties_another_gives_the_new_one(self):
@@ -1530,7 +1549,10 @@ class TestTokenOnTheWayBack:
         message = str(result)
         assert (
             "The page has no script. The way there: GET /login 200, "
-            "POST /acs 302 (cookies: other), GET /final 302, GET /portal 200."
+            '[/login: On the page: <form> <input name="SAMLResponse" type="hidden">. '
+            "The page has no script.], "
+            "POST /acs 302 (cookies: other), GET /final 302, GET /portal 200, "
+            "[/portal: On the page: nothing to fill in or to click. The page has no script.]."
         ) in message
         assert "s3cr3t" not in message and "127.0.0.1" not in message
 

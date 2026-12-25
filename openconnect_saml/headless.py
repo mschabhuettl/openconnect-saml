@@ -506,6 +506,13 @@ class HeadlessAuthenticator:
                 raise HeadlessAuthError(f"Unexpected content type: {content_type}")
 
             doc = lxml_html.fromstring(resp.content, base_url=current_url)
+            # What the gateway's own pages are, for the message about a login
+            # that stops at one of them or after one
+            if urlparse(current_url)[:2] == urlparse(login_final_url)[:2]:
+                self._hops.append(
+                    f"[{path_for_log(current_url)}: {self._structure(doc)} "
+                    f"{self._scripts(doc, login_final_url, token_cookie_name)}]"
+                )
 
             # Find forms
             forms = doc.forms
@@ -1634,6 +1641,7 @@ class HeadlessAuthenticator:
                 )
             ),
             "writes a cookie": bool(re.search(r"document\s*\.\s*cookie\s*=(?!=)", scripts)),
+            "reads cookies": bool(re.search(r"document\s*\.\s*cookie(?!\s*=(?!=))", scripts)),
             "sends a form": bool(re.search(r"\.\s*(requestSubmit|submit)\s*\(", scripts)),
         }
         # Paths as a Cisco gateway has them (/+CSCOE+/..., /+webvpn+/...), cut
