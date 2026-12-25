@@ -99,7 +99,7 @@ stay as they are.
 
 ## Trust this device?
 
-From 0.31.0. Some login pages ask after the one-time
+New in 0.31.0. Some login pages ask after the one-time
 code whether to trust this device, so that the code is not asked for a
 while. The program knows this page of Keycloak and answers no; a name for
 the device and a box to tick on that page stay as the page has them. To answer
