@@ -7,7 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The login pages of Keycloak are known in all three ways to log in
+  (`--headless`, `--browser chrome`, `--browser qt`): user name and
+  password, the one-time code, and the question whether to trust this
+  device. That question is answered with its own "no" button. To answer
+  yes, set `trust_device = true` at the top of the configuration file.
+
 ### Changed
+
+- The built-in rules of `--browser qt` are no longer written into the
+  configuration file. A file that holds the built-in rules of an earlier
+  version unchanged now gets the built-in rules of the version you run, so
+  that new ones reach you. Rules that you wrote or changed stay exactly as
+  they are and replace the built-in ones, as before. Nothing to do.
 
 - `--reconnect` ends when the login works but openconnect ends within 30
   seconds, three times in a row. Before, it logged in again without end,

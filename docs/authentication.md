@@ -158,7 +158,9 @@ experimentally.
 
 With other login pages `--headless` fills in the user name, the password
 and the one-time code where it finds fields for them, and follows the
-pages that only pass the login on. From 0.31.0 (not yet released): at a
+pages that only pass the login on. From 0.31.0 (not yet released): the
+login pages of Keycloak are known, with its question whether to
+[trust this device](configuration.md#trust-this-device). At a
 page that asks for anything else, such as a choice between two buttons, it
 stops and says what is on the page. At a terminal it then offers the
 login in your own browser. Use a [browser](browsers.md) or a login script
