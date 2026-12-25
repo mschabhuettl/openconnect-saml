@@ -225,7 +225,7 @@ def test_keycloak_pages_that_are_not_the_login_get_no_click():
         "<p>Grant access?</p><input type=submit id=kc-login name=accept value=Yes>"
         "<input type=submit id=kc-cancel name=cancel value=No>"
     )
-    posts, _, _, given = run(
+    posts, refused, _, given = run(
         {
             "consent": [login_page, consent, welcome],
             "no code saved": [login_page, code_page, welcome],
@@ -234,6 +234,7 @@ def test_keycloak_pages_that_are_not_the_login_get_no_click():
         "0",
     )
     assert set(given) <= {None}
+    assert not any(refused.values())
     assert posts == {"consent": [["pw-123"]], "no code saved": [["pw-123"]]}
 
 

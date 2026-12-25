@@ -771,7 +771,7 @@ def get_selectors(rules, credentials):
                 if rule.fill != "username":
                     # The user types it: nothing is clicked while the field is there.
                     statements.append(
-                        f"if (document.querySelector({selector})?.getClientRects().length)"
+                        f"if (Array.from(document.querySelectorAll({selector})).some(shown))"
                         " { waiting = true; }"
                     )
             elif rule.fill == "username":

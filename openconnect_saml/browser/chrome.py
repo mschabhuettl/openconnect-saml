@@ -433,8 +433,10 @@ class ChromeBrowser:
                 # A click there could send it a second time.
                 if await self._visible(_TRUST_SELECTORS):
                     # Keycloak's "Trust this device?": its own button for the
-                    # answer, once, and no other click on that page.
-                    if not await self._visible([s for _what, sels in _SECRETS for s in sels]):
+                    # answer, once, and no other click on that page. Not on a
+                    # page that also has to do with the password or the code.
+                    secrets = [sel for _what, selectors in _SECRETS for sel in selectors]
+                    if not await self._holds_sent() and not await self._visible(secrets):
                         answer = _TRUST_SELECTORS[0 if self.trust_device else 1]
                         await self._try_click_selectors([answer], clicked_selectors)
                 elif not await self._holds_sent():

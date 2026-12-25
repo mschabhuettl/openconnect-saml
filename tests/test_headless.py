@@ -833,7 +833,7 @@ class TestTrustThisDevice:
             "</form>", '<input type="text" name="otc"></form>'
         )
         result, post = self._login(headless_auth, question)
-        assert "is not sent" in str(result)
+        assert "in the form for the password or the code" in str(result)
         assert post.call_count == 1
 
     def test_default_is_no(self, headless_auth):
