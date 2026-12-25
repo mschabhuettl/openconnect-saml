@@ -14,6 +14,15 @@ pytest.importorskip("PyQt6.QtWebEngineWidgets", exc_type=ImportError)
 BUTTON = '<input type=submit id=idSIButton9 data-report-event=Signin_Submit value="Next">'
 
 # Each page collects what was submitted in "log".
+QUESTION = """<input type=checkbox id=KmsiCheckboxField name=DontShowAgain>
+        <input type=button id=idBtn_Back value=No>
+        <input type=submit id=idSIButton9 data-report-event=Signin_Submit value=Yes><script>
+        var [box, no, yes] = document.querySelectorAll("input");
+        no.onclick = () => { log.push("no", box.checked); no.remove(); yes.remove(); };
+        yes.onclick = () => { log.push("yes", box.checked); no.remove(); yes.remove();
+            return false; };
+        </script>"""
+
 PAGES = {
     # Entra draws the button again while it works on the first click.
     "button drawn again": f"""<input type=email><span id=b></span><script>
@@ -43,6 +52,16 @@ PAGES = {
         var [box, button] = document.querySelectorAll("input");
         button.onclick = () => { log.push(box.checked); button.remove(); return false; };
         </script>""",
+    # As Microsoft asks it: "Don't show this again", No, Yes.
+    "stay signed in, as asked": QUESTION,
+    "set: stay signed in, as asked": QUESTION,
+    # The id of No is that of "Back" on other screens of that login.
+    "back on another screen": f"""<input type=email><input type=button id=idBtn_Back value=Back>
+        {BUTTON}<script>
+        var [email, back, button] = document.querySelectorAll("input");
+        back.onclick = () => {{ log.push("back"); }};
+        button.onclick = () => {{ log.push(email.value); button.remove(); return false; }};
+        </script>""",
     "one-time code": f"""<input id=idTxtBx_SAOTCC_OTC>{BUTTON}<script>
         var [code, button] = document.querySelectorAll("input");
         button.onclick = () => {{ log.push(code.value); button.remove(); return false; }};
@@ -71,6 +90,8 @@ from openconnect_saml.browser import webengine_process
 from openconnect_saml.config import AutoFillRule, get_default_auto_fill_rules
 
 rules = [AutoFillRule(**rule) for rule in get_default_auto_fill_rules()["https://*"]]
+yes = get_default_auto_fill_rules(stay_signed_in=True)["https://*"]
+yes = [AutoFillRule(**rule) for rule in yes]
 webengine_process.code_expires = lambda: time.time() + 60
 user = SimpleNamespace(username="user", password="secret", totp="123456")
 pages, expected = json.loads(sys.stdin.read())
@@ -91,11 +112,15 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 app = QApplication(sys.argv)
 views, profiles, result = [], [], {}
 give_up = time.monotonic() + 45
-for number in range(len(pages)):
+for number, name in enumerate(pages):
     # Each page in a window of the program, which fills it in and clicks.
     profiles.append(QWebEngineProfile())
+    set_to_yes = name.startswith("set: ")
     view = webengine_process.WebBrowser(
-        {"http://127.0.0.1*": rules}, lambda update: None, profiles[-1]
+        {"http://127.0.0.1*": yes if set_to_yes else rules},
+        lambda update: None,
+        profiles[-1],
+        not set_to_yes,
     )
     views.append(view)
     view.resize(400, 300)
@@ -130,6 +155,9 @@ def test_clicks_on_login_pages():
         "button drawn again": ["click", "click"],
         "one button for two steps": ["user", "secret"],
         "stay signed in": [True],
+        "stay signed in, as asked": ["no", False],
+        "set: stay signed in, as asked": ["yes", False],
+        "back on another screen": ["user"],
         "one-time code": ["123456"],
         "button drawn again after input": ["123456"],
         "wrong password": [],
@@ -145,3 +173,7 @@ def test_clicks_on_login_pages():
     )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout.splitlines()[-1]) == expected
+    # How "Stay signed in?" was answered is said once for each page that asks.
+    said = result.stdout + result.stderr
+    assert said.count("stay signed in. Answered: no") == 1
+    assert said.count("its button for no was not found") == 1

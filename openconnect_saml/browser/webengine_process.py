@@ -166,7 +166,7 @@ class Process(multiprocessing.Process):
             pass
 
         force_python_execution.timeout.connect(ignore)
-        web = WebBrowser(cfg.fill_rules(), self._states.put, profile)
+        web = WebBrowser(cfg.fill_rules(), self._states.put, profile, cfg.answers_stay_signed_in)
         web.resize(self.window_width, self.window_height)
 
         startup_info = self._commands.get()
@@ -207,10 +207,12 @@ def on_sigterm(signum, frame):
 
 
 class WebBrowser(QWebEngineView):
-    def __init__(self, auto_fill_rules, on_update, profile):
+    def __init__(self, auto_fill_rules, on_update, profile, answers_stay_signed_in=False):
         super().__init__()
         self._on_update = on_update
         self._auto_fill_rules = auto_fill_rules
+        # The built-in rules answer "Stay signed in?" with no: said once
+        self._says_answer = answers_stay_signed_in
         self._webauthn_request = None
         # What was written into a page in this login, the clicks left for
         # the page that got it, and the pages that get nothing more
@@ -573,6 +575,12 @@ autoFill();
             if self._clicks_after >= CLICKS_AFTER:
                 return self._stop(page, "The login does not come to an end.")
             self._clicks_after += 1
+        if self._says_answer and report.get("question") is not None:
+            self._says_answer = False
+            if report["question"]:
+                logger.info("The login page asks whether to stay signed in. Answered: no")
+            else:
+                logger.warning(config.OLD_ANSWER)
         return "state.asks = false; state.permit = performance.now() + 2000;"
 
     def _good_until(self):
@@ -684,10 +692,13 @@ REPORT = """(() => {
     return state ? JSON.stringify({
         id: state.id, wants: state.wants ?? {}, asks: !!state.asks, stop: !!state.stop,
         late: !!state.late,
+        question: document.querySelector(BOX) ? !!document.querySelector(NO) : null,
         values: Array.from(document.querySelectorAll("input, textarea"), e => e.value)
             .filter(Boolean),
     }) : null;
-})()"""
+})()""".replace("BOX", json.dumps(config.STAY_SIGNED_IN_BOX)).replace(
+    "NO", json.dumps(config.STAY_SIGNED_IN_NO)
+)
 
 # Runs once a second. A click ends the round, and the next one has to wait: a
 # second click while the page still works on the first breaks logins at Entra.

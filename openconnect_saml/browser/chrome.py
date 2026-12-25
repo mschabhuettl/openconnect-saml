@@ -19,7 +19,12 @@ from urllib.parse import quote, quote_plus, urlparse
 import structlog
 
 from openconnect_saml import once
-from openconnect_saml.config import KEYCLOAK_FORM
+from openconnect_saml.config import (
+    KEYCLOAK_FORM,
+    OLD_ANSWER,
+    STAY_SIGNED_IN_BOX,
+    STAY_SIGNED_IN_NO,
+)
 from openconnect_saml.redact import url_for_log
 
 if TYPE_CHECKING:
@@ -201,9 +206,11 @@ class ChromeBrowser:
         executable_path: str | None = None,
         user_data_dir: str | None = None,
         trust_device: bool = False,
+        stay_signed_in: bool = False,
     ):
         self.headless = headless
         self.trust_device = trust_device
+        self.stay_signed_in = stay_signed_in
         self.proxy = proxy
         self.timeout = timeout
         self.channel = channel
@@ -442,9 +449,13 @@ class ChromeBrowser:
                         answer = _TRUST_SELECTORS[0 if self.trust_device else 1]
                         await self._try_click_selectors([answer], clicked_selectors)
                 elif not await self._holds_sent():
-                    await self._try_click_selectors(helper_selectors, clicked_selectors)
-                    if await self._submit_wanted(filled_any):
-                        await self._try_click_selectors(_SUBMIT_SELECTORS, set())
+                    if await self._answers_no(clicked_selectors):
+                        # Its own button, once, and no other click on that page.
+                        await self._try_click_selectors([STAY_SIGNED_IN_NO], clicked_selectors)
+                    else:
+                        await self._try_click_selectors(helper_selectors, clicked_selectors)
+                        if await self._submit_wanted(filled_any):
+                            await self._try_click_selectors(_SUBMIT_SELECTORS, set())
                 with contextlib.suppress(Exception):
                     await self._page.wait_for_url(
                         lambda u: u != current_url,  # noqa: B023
@@ -709,6 +720,21 @@ class ChromeBrowser:
                     return True
             except Exception:  # nosec
                 continue
+        return False
+
+    async def _answers_no(self, said: set[str]) -> bool:
+        """Whether this is Microsoft's "Stay signed in?" with its button for
+        no, to be answered with it. Where the page has the question but not
+        that button, it gets the answer of earlier versions, and that is said."""
+        if self.stay_signed_in or not await self._is_kmsi_page():
+            return False
+        if await self._visible([STAY_SIGNED_IN_BOX]) and await self._visible([STAY_SIGNED_IN_NO]):
+            if STAY_SIGNED_IN_NO not in said:
+                logger.info("The login page asks whether to stay signed in. Answered: no")
+            return True
+        if OLD_ANSWER not in said:
+            said.add(OLD_ANSWER)
+            logger.warning(OLD_ANSWER)
         return False
 
     async def _try_click_selectors(self, selectors: list[str], clicked: set[str] | None = None):

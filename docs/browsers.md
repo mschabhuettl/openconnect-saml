@@ -20,7 +20,9 @@ adapt that to a login page.
 The built-in rules know the login pages of Microsoft and, from 0.31.0,
 of Keycloak: user name, password, one-time code and its question whether to
 [trust this device](configuration.md#trust-this-device). The same holds
-for `--browser chrome`. The Keycloak pages were
+for `--browser chrome`. Microsoft's question whether to
+[stay signed in](configuration.md#stay-signed-in) is answered with no
+from 0.32.0. The Keycloak pages were
 [tried at one real gateway](authentication.md#tried-at-a-real-gateway);
 a real Microsoft login was not tried with this version.
 

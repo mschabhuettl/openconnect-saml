@@ -227,12 +227,52 @@ def microsoft_like(last_page_extra=""):
     return answer
 
 
+NO_BUTTON = "<input type=submit id=idBtn_Back name=answer value=No>"
+
+
 class TestMicrosoftLikeLogin:
     def test_login_goes_through(self, serve):
         site = serve(microsoft_like())
-        assert login(site) == "abc"
+        assert login(site, stay_signed_in=True) == "abc"
         assert site.passwords() == [PASSWORD]
         assert site.posts[-1].get("LoginOptions") == "on"  # the checkbox was ticked
+
+    def test_stay_signed_in_is_answered_with_no(self, serve, capsys):
+        site = serve(microsoft_like(NO_BUTTON))
+        assert login(site) == "abc"
+        assert site.posts[-1].get("answer") == "No"
+        assert "LoginOptions" not in site.posts[-1]  # the box is left as it is
+        said = capsys.readouterr()
+        assert "Answered: no" in said.out + said.err
+        assert "not found" not in said.out + said.err
+
+    def test_stay_signed_in_is_answered_with_yes_if_set(self, serve, capsys):
+        site = serve(microsoft_like(NO_BUTTON))
+        assert login(site, stay_signed_in=True) == "abc"
+        assert "answer" not in site.posts[-1]
+        assert site.posts[-1].get("LoginOptions") == "on"
+        said = capsys.readouterr()
+        assert "stay signed in" not in said.out + said.err
+
+    def test_without_a_button_for_no_the_answer_is_as_before_and_said(self, serve, capsys):
+        site = serve(microsoft_like())
+        assert login(site) == "abc"
+        assert site.posts[-1].get("LoginOptions") == "on"
+        said = capsys.readouterr()
+        assert (said.out + said.err).count("its button for no was not found") == 1
+
+    def test_button_of_that_id_on_another_page_is_not_clicked(self, serve):
+        """It is "Back" on other screens of that login."""
+
+        def answer(method, path, form):
+            page = microsoft_like(NO_BUTTON)(method, path, form)
+            if page is EMAIL_AND_PASSWORD:
+                page = page.replace("<input type=submit", NO_BUTTON + "<input type=submit", 1)
+            return page
+
+        site = serve(answer)
+        assert login(site) == "abc"
+        assert [form.get("answer") for form in site.posts] == [None, "No"]
 
     @pytest.mark.xfail(strict=True, reason="stops with a warning, see the changelog of 0.29.0")
     def test_stay_signed_in_page_with_an_empty_password_field(self, serve):

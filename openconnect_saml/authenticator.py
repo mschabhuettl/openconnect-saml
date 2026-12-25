@@ -107,6 +107,7 @@ class Authenticator:
         strap=False,
         group_selector=None,
         trust_device=False,
+        stay_signed_in=False,
     ):
         self.host = host
         # Optional callback ``(groups, selected, requested) -> str | None``
@@ -121,6 +122,7 @@ class Authenticator:
         self.chrome_executable = chrome_executable
         self.chrome_user_data_dir = chrome_user_data_dir
         self.trust_device = trust_device
+        self.stay_signed_in = stay_signed_in
         self.credentials = credentials
         self.version = version
         # Resolve once: the User-Agent and both config-auth bodies must
@@ -335,6 +337,7 @@ class Authenticator:
                 executable_path=self.chrome_executable,
                 user_data_dir=self.chrome_user_data_dir,
                 trust_device=self.trust_device,
+                stay_signed_in=self.stay_signed_in,
             ) as browser:
                 cookies = await browser.authenticate_at(
                     url=str(auth_request_response.login_url),

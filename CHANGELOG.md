@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `--browser chrome` and `--browser qt` answer Microsoft's "Stay signed
+  in?" with no, as `--headless` always did. Before, they answered yes.
+  What to do: nothing, unless you relied on the browser staying signed in
+  between logins (for example to be asked for the one-time code less
+  often). Then put `stay_signed_in = true` at the top of the configuration
+  file, see [the documentation](docs/configuration.md#stay-signed-in).
+  With `--browser qt` and rules of your own nothing changes: your rules
+  decide. If the page has the question but not the known button for no,
+  the answer is yes as before and a warning says so.
+
+### Not verified
+
+- The answer no to "Stay signed in?" was tried at stand-in pages only,
+  never at a login page of Microsoft. The button for no is the one that
+  Microsoft's own tests and other programs for this page use.
+
 ## [0.31.0] – 2026-12-25
 
 The login pages of Keycloak are known in all three ways to log in, and a
