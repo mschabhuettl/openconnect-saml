@@ -34,7 +34,9 @@ Choose the source with `--totp-source`, or `totp_source` in a profile:
 
 From 0.31.0 (not yet released): the source is asked when a login page has
 a field for the code, and once in a login. The Qt window asks a second
-time only if the code expired before it was sent.
+time only if the code expired before it was sent; Chrome asks again if a
+field could not be filled, or if a second host shows a field for a code
+that was not seen going out.
 
 `local` needs the secret behind the QR code (a base32 text), not a 6-digit
 code.

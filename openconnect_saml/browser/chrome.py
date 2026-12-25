@@ -498,8 +498,9 @@ class ChromeBrowser:
 
     def _code(self, credentials):
         """The one-time code, for a field that is about to be filled. A
-        field is filled once, so a source that gives a code is asked once;
-        one that gives none is not asked again in this login."""
+        field is filled once at a host, so a source that gives a code is
+        asked once there; one that gives none is not asked again in this
+        login."""
         if self._no_code:
             return None
         code = credentials.totp

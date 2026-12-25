@@ -6,8 +6,36 @@ import pytest
 
 pytest.importorskip("PyQt6.QtWebEngineWidgets", exc_type=ImportError)
 
-from openconnect_saml.browser.webengine_process import get_selectors  # noqa: E402
-from openconnect_saml.config import AutoFillRule  # noqa: E402
+from openconnect_saml.browser.webengine_process import can_give_code, get_selectors  # noqa: E402
+from openconnect_saml.config import AutoFillRule, Credentials  # noqa: E402
+
+SECRET = "JBSWY3DPEHPK3PXP"
+
+
+class _Provider:
+    asked = 0
+
+    def get_totp(self):
+        self.asked += 1
+        return "123456"
+
+
+@pytest.mark.parametrize("source", ["local", "none"])
+@pytest.mark.parametrize("saved", [SECRET, None])
+def test_saved_secret_counts_whatever_the_saved_setting_says(source, saved, monkeypatch):
+    monkeypatch.setattr("keyring.get_password", lambda *args: saved)
+    credentials = Credentials("user")
+    credentials.totp_source = source
+    assert can_give_code(credentials) is bool(saved)
+
+
+def test_source_that_is_an_app_or_a_server_is_not_asked_whether_it_has_a_code():
+    credentials = Credentials("user")
+    credentials.totp_source = "2fauth"
+    provider = _Provider()
+    credentials.set_totp_provider(provider)
+    assert can_give_code(credentials)
+    assert provider.asked == 0
 
 
 def _script(totp):

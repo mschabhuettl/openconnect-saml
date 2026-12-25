@@ -27,7 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   page has a field for the code, and once in a login. Before, `--headless`
   asked it at every form of a login and `--browser qt` at the start of
   every login, also when no code was needed. `--browser qt` still asks a
-  second time if the code expired before it was sent. Nothing to do.
+  second time if the code expired before it was sent, and `--browser
+  chrome` if a field could not be filled or a second host asks for a code
+  that was not seen going out. Nothing to do.
 - `--browser qt`: while a login page shows a field for the password or
   the one-time code and the program has none to fill in, it clicks
   nothing on that page. Before, it could click the button while you were
