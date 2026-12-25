@@ -13,9 +13,9 @@ The login pages of Keycloak are known in all three ways to log in, and a
 safety fix for `--headless`: it no longer sends a form that leaves you a
 choice and that it has nothing to fill into. **This changes what
 `--headless` does at such a page, and when `--reconnect` and a hidden Qt
-window give up: read "Security" and "Changed".** The code was tried at
-one real gateway before the release; see "Not verified" for what that
-covers.
+window give up: read "Security" and "Changed".** This version's code was
+tried at one real gateway before the release; see "Not verified" for
+what that covers.
 
 ### Security
 
@@ -25,11 +25,12 @@ covers.
   value. Of its buttons, every `<input type="submit">` was sent, but only
   the first of those that share a name; a `<button>` was not sent. A page
   that asks for a decision, such as whether to trust this device, was
-  thereby answered without you, and the answer could be yes. Now a form
-  that leaves you a choice is not sent, and the login stops there with a
-  message. Keycloak's question whether to trust this device is known and
-  answered with no, unless you set `trust_device = true`. What a real
-  login page made of the old answer was not tested. Affected: every
+  thereby sent on without your answer, and what was sent could mean yes.
+  Now a form that it has nothing to fill into and that leaves you a
+  choice is not sent, and the login stops there with a message.
+  Keycloak's question whether to trust this device is known and answered
+  with no, unless you set `trust_device = true`. What a real login page
+  made of what was sent before was not tested. Affected: every
   version with `--headless` up to 0.30.1. If you used `--headless` at a
   login that asks such a question, look at the trusted devices and
   sessions of your account.

@@ -41,8 +41,10 @@ that was not seen going out.
 `local` needs the secret behind the QR code (a base32 text), not a 6-digit
 code.
 
-The Qt browser gets a new code if the page asks for it after the first
-has expired. A password manager can then ask you to unlock it again.
+If the code expires before the Qt browser has sent it, it gets a new one.
+A password manager can then ask you to unlock it again. If the page asks
+for a code again after one was sent, the program fills in nothing more: go
+on yourself.
 
 With the Qt and Chromium browsers you can also use `none` and type the code
 into the login page.
