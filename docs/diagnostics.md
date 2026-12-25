@@ -105,9 +105,9 @@ Once the tunnel has started, the exit code of `openconnect` is returned.
 ## Report a problem
 
 Read a log before you post it. It names the gateway and your user name, and
-with `--log-level DEBUG` also the identity provider and the source of the
-one-time code, and it can hold what a login page wrote to the browser's
-console. Take out what is not for others to see.
+can name the identity provider and the source of the one-time code. With
+`--log-level DEBUG` it names more of them, and it can hold what a login
+page wrote to the browser's console. Take out what is not for others to see.
 
 Open an [issue](https://github.com/mschabhuettl/openconnect-saml/issues)
 with the command, its output with `--log-level DEBUG` and the output of
