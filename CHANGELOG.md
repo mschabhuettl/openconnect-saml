@@ -19,8 +19,8 @@ what that covers.
 
 ### Security
 
-- `--headless`, at login pages other than Microsoft's: a form that it
-  had filled nothing into was sent, also if it asks you something. Its
+- `--headless`: a form that it had filled nothing into was sent, also
+  if it asks you something. Its
   fields went out as they stood, a box that was not ticked as an empty
   value. Of its buttons, every `<input type="submit">` was sent, but only
   the first of those that share a name; a `<button>` was not sent. A page
@@ -31,8 +31,12 @@ what that covers.
   Keycloak's question whether to trust this device is known and answered
   with no, unless you set `trust_device = true`. What a real login page
   made of what was sent before was not tested. Affected: every
-  version with `--headless` up to 0.30.1. If you used `--headless` at a
-  login that asks such a question, look at the trusted devices and
+  version with `--headless`, from 0.2.0 up to 0.30.1, if a user name was
+  set. This includes logins at Microsoft, except where the separate way
+  for Microsoft's pages applies: since 0.22.4 if the login address that
+  the gateway names is Microsoft's, and since 0.26.2 also at a Microsoft
+  login page reached on the way, if a password is saved or was entered.
+  If you used `--headless` at a login that asks such a question, look at the trusted devices and
   sessions of your account.
 
 ### Added
