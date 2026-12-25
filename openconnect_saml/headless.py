@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+from email.utils import parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, quote_plus, urljoin, urlparse
@@ -196,6 +197,9 @@ class HeadlessAuthenticator:
         self.verify_tls = verify_tls
         self.auth_script = auth_script
         self.trust_device = trust_device
+        # The answers of this login, for the message about one that stops
+        self._hops: list[str] = []
+        self._token_name = None
         # The question whether to trust this device has had its answer
         self._answered = False
         # The one-time code of this login, once a page has asked for it
@@ -245,6 +249,7 @@ class HeadlessAuthenticator:
             return send(request, **kwargs)
 
         session.send = send_once  # type: ignore[method-assign]
+        session.hooks["response"].append(self._note)
         if self.proxy:
             session.proxies = {"http": self.proxy, "https": self.proxy}
         session.headers.update(
@@ -419,6 +424,16 @@ class HeadlessAuthenticator:
 
     def _auto_authenticate(self, login_url, login_final_url, token_cookie_name):
         """Automatic form-based authentication using requests + lxml."""
+        self._token_name = token_cookie_name
+        try:
+            return self._follow_login(login_url, login_final_url, token_cookie_name)
+        except Exception as exc:
+            # However a login ends: which requests led there is said once.
+            if self._hops and "The way there" not in str(exc):
+                logger.warning(f"The login stopped. {self._way()}")
+            raise
+
+    def _follow_login(self, login_url, login_final_url, token_cookie_name):
         from lxml import html as lxml_html
 
         # Auto-extend the whitelist (if any) with the obvious endpoints
@@ -440,6 +455,7 @@ class HeadlessAuthenticator:
         # What went out in this login: "password", "code", or "nothing"
         # for a form that wants a password when none is saved
         sent: set[str] = set()
+        went_on = False
         max_steps = 20
         for step in range(max_steps):
             current_url = resp.url
@@ -472,6 +488,11 @@ class HeadlessAuthenticator:
                 if token:
                     logger.info("Headless authentication successful")
                     return token
+            # Not for the first request: a gateway can set a placeholder there.
+            token = step and self._token_on_the_way(resp, login_final_url, token_cookie_name)
+            if token:
+                logger.info("Headless authentication successful (on the way)")
+                return token
 
             # Check for token in cookies
             token = self._check_cookies_for_token(token_cookie_name)
@@ -508,9 +529,28 @@ class HeadlessAuthenticator:
                     resp.raise_for_status()
                     continue
 
+                # A script that sends the browser on to the address where the
+                # login ends, on the server of that address: asked for once.
+                final = urlparse(login_final_url)
+                scripts = self._scripts(doc, login_final_url, token_cookie_name)
+                if (
+                    not went_on
+                    and self._url_matches(urljoin(current_url, final.path), login_final_url)
+                    and "where the login ends: yes" in scripts
+                    and not self._asks(None, doc)
+                ):
+                    went_on = True
+                    logger.info("The page goes on by script to where the login ends. Following.")
+                    self._hops.append(f"at {path_for_log(current_url)}: {scripts} Followed")
+                    resp = self.session.get(
+                        login_final_url, timeout=self.timeout, allow_redirects=True
+                    )
+                    resp.raise_for_status()
+                    continue
+
                 raise HeadlessAuthError(
                     f"No forms found on page and no redirect detected, at "
-                    f"{path_for_log(current_url)}. {self._structure(doc)}"
+                    f"{path_for_log(current_url)}. {self._structure(doc)} {scripts} {self._way()}"
                 )
 
             # Process the first relevant form
@@ -571,7 +611,7 @@ class HeadlessAuthenticator:
                 raise HeadlessAuthError(
                     f"The login page at {path_for_log(current_url)} has a form that asks "
                     "for something this program has no answer to. It is not sent. "
-                    f"{self._structure(doc)}"
+                    f"{self._structure(doc)} {self._way()}"
                 )
 
             if not filled:
@@ -1476,9 +1516,108 @@ class HeadlessAuthenticator:
     def _extract_token(self, resp, token_cookie_name):
         """Try to extract the SSO token from response cookies or session cookies."""
         # Check response cookies
-        if token_cookie_name in resp.cookies:
-            return resp.cookies[token_cookie_name]
+        try:
+            if token_cookie_name in resp.cookies:
+                return resp.cookies[token_cookie_name]
+        except requests.cookies.CookieConflictError:
+            # One name under several paths: the first with a value.
+            for cookie in resp.cookies:
+                if cookie.name == token_cookie_name and cookie.value:
+                    return cookie.value
         return self._check_cookies_for_token(token_cookie_name)
+
+    @staticmethod
+    def _cookies_set(resp) -> list:
+        """What an answer does to cookies, in its own order: (name, value),
+        with None for one that it takes back."""
+        headers = getattr(resp.raw, "headers", None)
+        if headers is None:  # an answer that did not come over the wire
+            return [(cookie.name, cookie.value) for cookie in resp.cookies]
+        found = []
+        for line in headers.getlist("Set-Cookie"):
+            first, _, attrs = line.partition(";")
+            name, _, value = first.partition("=")
+            gone = bool(re.search(r"(?i);\s*max-age\s*=\s*(-|0+\s*(;|$))", ";" + attrs))
+            expires = re.search(r"(?i);\s*expires\s*=\s*([^;]+)", ";" + attrs)
+            if expires and not gone:
+                try:
+                    when = parsedate_to_datetime(expires.group(1).strip()).timestamp()
+                except (TypeError, ValueError, OverflowError):
+                    when = None
+                gone = when is not None and when <= time.time()
+            found.append((name.strip(), None if gone else value.strip().strip('"')))
+        return found
+
+    def _token_on_the_way(self, resp, login_final_url, token_cookie_name):
+        """The token as it is when a request reaches the final address. A
+        browser client stops there; a gateway can send a browser on from
+        there and take the token back, also in the answer of that address."""
+        token = None
+        for hop in [*resp.history, resp]:
+            before, own = token, None
+            for name, value in self._cookies_set(hop):
+                if name == token_cookie_name:
+                    token = value or None
+                    own = value or own
+            if (own or before) and self._url_matches(hop.url, login_final_url):
+                return own or token or before
+        return None
+
+    def _note(self, resp, **_kwargs) -> None:
+        """Called for every answer of this login, for ``_way``. Whatever an
+        answer looks like, this does not end a login."""
+        try:
+            found = self._cookies_set(resp)
+            # The cookie that is waited for is always among those named.
+            shown = [one for one in found if one[0] == self._token_name]
+            shown += [one for one in found if one[0] != self._token_name]
+            marks = []
+            for name, value in dict.fromkeys(shown[:10]):
+                name = re.sub(r"[^A-Za-z0-9_.:-]", "?", name)[:40]
+                marks.append(
+                    name if value else f"{name} emptied" if value == "" else f"{name} taken back"
+                )
+            if len(shown) > 10:
+                marks.append(f"and {len(shown) - 10} more")
+            cookies = f" (cookies: {', '.join(marks)})" if marks else ""
+            self._hops.append(
+                f"{resp.request.method} {path_for_log(resp.url)} {resp.status_code}{cookies}"
+            )
+        except Exception:  # nosec B110
+            self._hops.append("an answer that could not be read")
+
+    def _way(self) -> str:
+        """The requests of this login, for the message about a login that
+        stops at a page: method, path, status and the names of the cookies
+        each answer set. No values, no servers."""
+        if not self._hops:
+            return ""
+        earlier = f"{len(self._hops) - 15} earlier, then " if len(self._hops) > 15 else ""
+        return f"The way there: {earlier}{', '.join(self._hops[-15:])}."
+
+    @staticmethod
+    def _scripts(doc, login_final_url, token_cookie_name) -> str:
+        """Whether the scripts of a page name the address where the login
+        ends, and the cookie that is waited for. Yes or no, nothing of them."""
+        inline = [el.text or "" for el in doc.iter("script")]
+        handlers = [
+            value
+            for el in doc.iter()
+            if isinstance(el.tag, str)
+            for key, value in el.attrib.items()
+            if key.lower().startswith("on")
+        ]
+        files = len(doc.xpath("//script[@src]"))
+        scripts = " ".join(inline + handlers)
+        if not scripts.strip() and not files:
+            return "The page has no script."
+        final = urlparse(login_final_url).path
+        return (
+            "A script on the page names the address where the login ends: "
+            f"{'yes' if len(final) > 1 and final in scripts else 'no'}; "
+            f"the cookie that is waited for: {'yes' if token_cookie_name in scripts else 'no'}; "
+            f"scripts from other files: {files}."
+        )
 
     def _check_cookies_for_token(self, token_cookie_name):
         """Check session cookies for the SSO token."""

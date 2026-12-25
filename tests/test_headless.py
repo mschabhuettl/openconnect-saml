@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import http.server
 import re
 import socket
 import threading
@@ -1139,6 +1140,332 @@ class TestCodeIsAskedForOnce:
         ):
             auth._auto_authenticate(self.URL, "https://vpn.example.com/final", "t")
         assert credentials.asked == 1
+
+
+class _Gateway(http.server.BaseHTTPRequestHandler):
+    """A login that ends at the gateway, which sends the browser on from the
+    page the client waits for to a page of its own, and takes the token back."""
+
+    pages: dict = {}
+
+    def answer(self):
+        status, headers, body = self.pages[self.command, self.path]
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.send_response(status)
+        for name, value in headers:
+            self.send_header(name, value)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body.encode())
+
+    do_GET = do_POST = answer
+
+    def log_message(self, *args):
+        pass
+
+
+class TestTokenOnTheWayBack:
+    PASS_ON = (
+        '<html><body><form method="post" action="/acs">'
+        '<input type="hidden" name="SAMLResponse" value="r"></form></body></html>'
+    )
+
+    def _login(self, pages, start="/login", error=HeadlessAuthError):
+        handler = type("Handler", (_Gateway,), {"pages": pages})
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        at = f"http://127.0.0.1:{server.server_port}"
+        credentials = MagicMock(username="user", password="testpass123", totp="123456")
+        auth = HeadlessAuthenticator(credentials=credentials, timeout=5)
+        try:
+            return auth._auto_authenticate(f"{at}{start}", f"{at}/final", "token")
+        except error as exc:
+            return exc
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_token_that_the_next_page_takes_back_is_read_at_the_final_page(self):
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (
+                    302,
+                    [("Location", "/final"), ("Set-Cookie", "token=t0k3n; Path=/")],
+                    "",
+                ),
+                ("GET", "/final"): (302, [("Location", "/portal")], ""),
+                ("GET", "/portal"): (
+                    200,
+                    [("Set-Cookie", "token=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT")],
+                    "<html><body>Portal</body></html>",
+                ),
+            }
+        )
+        assert result == "t0k3n"
+
+    @pytest.mark.parametrize(
+        "taken_back", ["token=; Path=/; Max-Age=0", "token=; Path=/", "token=x; Max-Age=0"]
+    )
+    def test_token_that_is_taken_back_before_the_final_page_is_not_taken(self, taken_back):
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (
+                    302,
+                    [("Location", "/between"), ("Set-Cookie", "token=t0k3n; Path=/")],
+                    "",
+                ),
+                ("GET", "/between"): (
+                    302,
+                    [("Location", "/final"), ("Set-Cookie", taken_back)],
+                    "",
+                ),
+                ("GET", "/final"): (302, [("Location", "/portal")], ""),
+                ("GET", "/portal"): (
+                    200,
+                    [("Set-Cookie", "token=; Path=/; Max-Age=0")],
+                    "<html><body>Portal</body></html>",
+                ),
+            }
+        )
+        assert isinstance(result, HeadlessAuthError)
+
+    def test_token_under_two_paths_in_one_answer_is_read(self):
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (
+                    302,
+                    [
+                        ("Location", "/final"),
+                        ("Set-Cookie", "token=; Path=/acs"),
+                        ("Set-Cookie", "token=t0k3n; Path=/"),
+                    ],
+                    "",
+                ),
+                ("GET", "/final"): (302, [("Location", "/portal")], ""),
+                ("GET", "/portal"): (
+                    200,
+                    [("Set-Cookie", "token=; Path=/; Max-Age=0")],
+                    "<html><body>Portal</body></html>",
+                ),
+            }
+        )
+        assert result == "t0k3n"
+
+    def test_placeholder_of_the_first_request_is_not_the_token(self):
+        """Without a final address of its own the gateway's login address
+        stands in for it, and the first answer can set the cookie empty-handed."""
+        handler_pages = {
+            ("GET", "/final"): (
+                302,
+                [("Location", "/idp"), ("Set-Cookie", "token=placeholder; Path=/")],
+                "",
+            ),
+            ("GET", "/idp"): (
+                200,
+                [("Set-Cookie", "token=; Path=/; Max-Age=0")],
+                self.PASS_ON,
+            ),
+            ("POST", "/acs"): (
+                302,
+                [("Location", "/final2"), ("Set-Cookie", "token=t0k3n; Path=/")],
+                "",
+            ),
+            ("GET", "/final2"): (200, [], "<html><body>done</body></html>"),
+        }
+        assert self._login(handler_pages, start="/final") == "t0k3n"
+
+    def test_script_that_goes_on_to_the_final_page_is_followed_once(self):
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (
+                    200,
+                    [],
+                    "<html><body><script>document.location.replace('/final');</script></body></html>",
+                ),
+                ("GET", "/final"): (
+                    200,
+                    [("Set-Cookie", "token=t0k3n; Path=/")],
+                    "<html><body>done</body></html>",
+                ),
+            }
+        )
+        assert result == "t0k3n"
+
+    def test_script_that_goes_on_in_circles_ends_with_a_message(self):
+        page = "<html><body><script>document.location.replace('/final');</script></body></html>"
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (200, [], page),
+                ("GET", "/final"): (
+                    200,
+                    [],
+                    page.replace("</script>", "var c = 'token';</script>"),
+                ),
+            }
+        )
+        message = str(result)
+        assert (
+            "names the address where the login ends: yes; the cookie that is waited for: yes"
+            in message
+        )
+        assert message.count("GET /final 200") == 1
+        assert (
+            "at /acs: A script on the page names the address where the login ends: yes" in message
+        )
+
+    def test_handler_that_goes_on_to_the_final_page_is_followed(self):
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (
+                    200,
+                    [],
+                    "<html><body onload=\"document.location.replace('/final')\"></body></html>",
+                ),
+                ("GET", "/final"): (
+                    200,
+                    [
+                        ("Set-Cookie", "token=t0k3n; Path=/"),
+                        ("Set-Cookie", "token=t0k3n; Path=/final"),
+                    ],
+                    "<html><body>done</body></html>",
+                ),
+            }
+        )
+        assert result == "t0k3n"
+
+    def test_script_of_another_server_is_not_followed(self):
+        page = "<html><body><script>document.location.replace('/final');</script></body></html>"
+        credentials = MagicMock(username="user", password="testpass123", totp="123456")
+        auth = HeadlessAuthenticator(credentials=credentials, timeout=5)
+        with (
+            patch.object(
+                auth.session, "get", return_value=_page("https://idp.example.com/x", page)
+            ) as get,
+            pytest.raises(HeadlessAuthError, match="No forms found"),
+        ):
+            auth._auto_authenticate(
+                "https://idp.example.com/x", "https://vpn.example.com/final", "t"
+            )
+        assert get.call_count == 1
+
+    def test_page_with_a_script_in_another_file_is_said_to_have_one(self):
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (
+                    200,
+                    [("Set-Cookie", f"c{n}=1") for n in range(12)]
+                    + [("Set-Cookie", "token=; Max-Age=0"), ("Set-Cookie", "e=; Path=/")],
+                    '<html><head><script src="/go.js"></script></head><body></body></html>',
+                ),
+            }
+        )
+        message = str(result)
+        assert "scripts from other files: 1" in message
+        assert "POST /acs 200 (cookies: token taken back, c0, " in message
+        assert "c8, and 4 more)" in message  # 14 cookies, 10 of them named
+
+    def test_login_that_ends_another_way_still_says_the_way(self):
+        with patch("openconnect_saml.headless.logger") as log:
+            result = self._login(
+                {
+                    ("GET", "/login"): (200, [], self.PASS_ON),
+                    ("POST", "/acs"): (200, [("Set-Cookie", "other=1")], ""),
+                },
+                error=Exception,
+            )
+        assert not isinstance(result, HeadlessAuthError)
+        log.warning.assert_called_once_with(
+            "The login stopped. The way there: GET /login 200, POST /acs 200 (cookies: other)."
+        )
+
+    def test_final_page_that_sets_the_token_and_empties_another_gives_the_new_one(self):
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (302, [("Location", "/final"), ("Set-Cookie", "token=old")], ""),
+                ("GET", "/final"): (
+                    302,
+                    [
+                        ("Location", "/portal"),
+                        ("Set-Cookie", "token=t0k3n; Path=/"),
+                        ("Set-Cookie", "token=; Path=/x; Max-Age=0"),
+                    ],
+                    "",
+                ),
+                ("GET", "/portal"): (
+                    200,
+                    [("Set-Cookie", "token=; Path=/; Max-Age=0")],
+                    "<html><body>Portal</body></html>",
+                ),
+            }
+        )
+        assert result == "t0k3n"
+
+    def test_token_set_at_the_final_page_itself_is_read_there(self):
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (302, [("Location", "/final")], ""),
+                ("GET", "/final"): (
+                    302,
+                    [("Location", "/portal"), ("Set-Cookie", "token=t0k3n; Path=/final")],
+                    "",
+                ),
+                ("GET", "/portal"): (
+                    200,
+                    [("Set-Cookie", "token=; Path=/final; Max-Age=0")],
+                    "<html><body>Portal</body></html>",
+                ),
+            }
+        )
+        assert result == "t0k3n"
+
+    def test_token_of_a_way_that_never_reached_the_final_page_is_not_taken(self):
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (
+                    302,
+                    [("Location", "/elsewhere"), ("Set-Cookie", "token=t0k3n; Path=/")],
+                    "",
+                ),
+                ("GET", "/elsewhere"): (
+                    302,
+                    [("Location", "/portal"), ("Set-Cookie", "token=; Path=/; Max-Age=0")],
+                    "",
+                ),
+                ("GET", "/portal"): (200, [], "<html><body>Portal</body></html>"),
+            }
+        )
+        assert isinstance(result, HeadlessAuthError)
+
+    def test_message_names_the_way_to_the_page_without_any_value(self):
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (
+                    302,
+                    [("Location", "/final?code=s3cr3t"), ("Set-Cookie", "other=s3cr3t; Path=/")],
+                    "",
+                ),
+                ("GET", "/final?code=s3cr3t"): (302, [("Location", "/portal")], ""),
+                ("GET", "/portal"): (200, [], "<html><body>Portal</body></html>"),
+            }
+        )
+        message = str(result)
+        assert (
+            "The page has no script. The way there: GET /login 200, "
+            "POST /acs 302 (cookies: other), GET /final 302, GET /portal 200."
+        ) in message
+        assert "s3cr3t" not in message and "127.0.0.1" not in message
 
 
 class TestAsyncAuthenticate:
