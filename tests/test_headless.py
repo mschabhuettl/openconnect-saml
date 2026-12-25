@@ -865,6 +865,11 @@ class TestTrustThisDevice:
             '<input id="kc-switch-organization-form" type="checkbox" form="kc-trusted-device-form">',
             '<input id="kc-switch-organization-form" type="submit" formaction="/other">',
             '<iframe id="kc-switch-organization-form"></iframe>',
+            '<form id="kc-switch-organization-form" action="/x" method="post"><button>Accept</button></form>',
+            '<input id="kc-switch-organization-form" type="checkbox">',
+            '<div id="kc-switch-organization-form"><form action="/other"><a href="#">x</a></form></div>',
+            '<div id="kc-switch-organization-form"><input type="checkbox"></div>',
+            '<div id="kc-switch-organization-form"><p contenteditable>x</p></div>',
         ],
         ids=[
             "a button",
@@ -876,6 +881,11 @@ class TestTrustThisDevice:
             "a field for the form of the question with a known id",
             "a button that sends elsewhere with a known id",
             "another page with a known id",
+            "a form with a button under a known id",
+            "a box to tick with a known id",
+            "a form inside a known id",
+            "a box to tick inside a known id",
+            "text to edit inside a known id",
         ],
     )
     def test_anything_else_beside_the_question_still_stops(self, headless_auth, theme, more):
@@ -911,6 +921,8 @@ class TestTrustThisDevice:
         )
         result, post = self._login(headless_auth, question)
         assert result == "token"
+        assert post.call_args.args[0] == "https://login.example.com/required-action"
+        assert post.call_args.kwargs["data"] == {"state": "s1", "trusted-device": "no"}
 
     def test_default_is_no(self, headless_auth):
         result, post = self._login(headless_auth, _trust_page("yes", "no", "input"))

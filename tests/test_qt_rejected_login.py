@@ -267,8 +267,12 @@ def test_field_nobody_sees_that_holds_a_value_gets_no_click_without_a_password()
     """What the user typed is carried on by the next page: it is not sent again."""
     name = "password carried on"
     page = f"<p>Stay signed in?</p><input type=password name=passwd value=typed style='{OFF_SCREEN}'>{BUTTON}"
-    posts, refused, _, _ = run({name: [page, "<p>Welcome</p>"]}, NO_PASSWORD="1")
-    assert posts == {name: []}
+    empty = page.replace(" value=typed", "")
+    posts, refused, _, _ = run(
+        {name: [page, "<p>Welcome</p>"], "empty": [empty, "<p>Welcome</p>"]}, NO_PASSWORD="1"
+    )
+    assert posts == {name: [], "empty": [[]]}  # one click on the page whose field is empty
+    assert not any(refused.values())
 
 
 def test_login_without_a_code_page_does_not_ask_for_a_code():

@@ -1179,10 +1179,14 @@ class HeadlessAuthenticator:
                 or el.get("form") is not None
                 or el.get("formaction") is not None
                 or (el.get("name") is not None and not hidden(el))
+                or el.get("contenteditable", "false").strip().lower() != "false"
                 or (
                     el is not found[0]
                     and (el.tag in ("form", "select") or (el.tag == "input" and not hidden(el)))
                 )
+                # A form of the frame is sent by a link, and its one field shows the name.
+                or (el.tag == "button" and found[0].tag == "form" and el.get("type") != "button")
+                or (el.tag == "input" and not hidden(el) and el.get("readonly") is None)
                 for el in part
             ):
                 frame += part
