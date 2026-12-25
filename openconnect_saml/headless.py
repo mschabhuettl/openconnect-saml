@@ -562,6 +562,10 @@ class HeadlessAuthenticator:
                         "to trust this device. It is not answered a second time."
                     )
                 self._answered = True
+                logger.info(
+                    "The login page asks whether to trust this device. Answered: "
+                    + ("yes" if self.trust_device else "no")
+                )
                 form_data = answer
             elif not filled and self._asks(form, doc):
                 raise HeadlessAuthError(
@@ -1176,15 +1180,11 @@ class HeadlessAuthenticator:
         kind = (chosen[0].get("type") or "").strip().lower()
         if (
             (chosen[0].tag, kind) not in (("input", "submit"), ("button", ""), ("button", "submit"))
-            or chosen[0].get("formaction") is not None
+            or any(chosen[0].get(key) is not None for key in ("formaction", "formmethod", "form"))
             or not name
             or self._disabled(chosen[0])
         ):
             return None
-        logger.info(
-            "The login page asks whether to trust this device. Answered: "
-            + ("yes" if self.trust_device else "no")
-        )
         hidden = form.xpath(".//input[@name][translate(@type, 'HIDEN', 'hiden')='hidden']")
         ticked = [el for el in beside["kcTrustedDeviceConfirmationCheck"] if "checked" in el.attrib]
         # As a browser sends them: nothing that is switched off, nothing without a name.

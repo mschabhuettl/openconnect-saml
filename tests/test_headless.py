@@ -946,6 +946,14 @@ class TestTrustThisDevice:
                 question_as_asked() + '<a href="#" onclick="help()">What is this?</a>',
                 {"trusted-device-name": ""},
             ),
+            (
+                question_as_asked() + '<form action="/x"><a href="/y">Elsewhere</a></form>',
+                {"trusted-device-name": ""},
+            ),
+            (
+                question_as_asked(more='<input type="hidden" name="h" value="1" disabled>'),
+                {"trusted-device-name": ""},
+            ),
         ],
         ids=[
             "as it comes",
@@ -954,6 +962,8 @@ class TestTrustThisDevice:
             "with a box that has a value of its own",
             "with the name and the box switched off",
             "with a link that runs a script beside the form",
+            "with a link in a form of its own",
+            "with a hidden field that is switched off",
         ],
     )
     def test_question_as_it_is_asked_gets_only_its_answer(
@@ -983,6 +993,13 @@ class TestTrustThisDevice:
             question_as_asked() + '<button id="other">Other</button>',
             question_as_asked() + '<a href="#" id="accept" onclick="go()">Other</a>',
             question_as_asked() + '<a href="#" role="button">Other</a>',
+            question_as_asked(more='<a href="#" name="other">Other</a>'),
+            question_as_asked().replace(
+                'id="kc-trusted-device-no"', 'id="kc-trusted-device-no" formmethod="get"'
+            ),
+            question_as_asked().replace(
+                'id="kc-trusted-device-no"', 'id="kc-trusted-device-no" form="other"'
+            ),
             question_as_asked() + '<input id="trusted-device-name" name="n" type="text">',
             question_as_asked().replace(">Passkey<", '><input type="checkbox" name="c">Passkey<'),
             question_as_asked(more='<a href="/x"><input type="checkbox" name="c"></a>'),
@@ -1007,6 +1024,9 @@ class TestTrustThisDevice:
             "a button beside the form",
             "a link with an id beside the form",
             "a link that stands for a button beside the form",
+            "a link with a name in the form",
+            "the answer sent another way",
+            "the answer for another form",
             "a known field beside the form",
             "a box inside a known button",
             "a box inside a link",
@@ -1018,6 +1038,19 @@ class TestTrustThisDevice:
         result, post = self._login(headless_auth, f"<html><body>{page}</body></html>")
         assert "is not sent" in str(result)
         assert post.call_count == 1
+
+    @pytest.mark.parametrize("trust", [False, True])
+    def test_yes_that_is_switched_off_is_not_sent_and_no_still_is(self, mock_credentials, trust):
+        page = question_as_asked().replace(
+            'id="kc-trusted-device-yes"', 'id="kc-trusted-device-yes" disabled'
+        )
+        auth = HeadlessAuthenticator(credentials=mock_credentials, timeout=5, trust_device=trust)
+        result, post = self._login(auth, f"<html><body>{page}</body></html>")
+        if trust:
+            assert "is not sent" in str(result) and post.call_count == 1
+        else:
+            assert result == "token"
+            assert post.call_args.kwargs["data"]["trusted-device"] == "n0"
 
     def test_question_that_comes_back_is_not_answered_twice(self, headless_auth):
         page = _page(self.URL, f"<html><body>{question_as_asked()}</body></html>")
