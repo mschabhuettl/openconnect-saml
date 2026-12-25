@@ -535,12 +535,26 @@ QUESTIONS = {
     "field without a type": '<input name="captcha"><input type="submit">',
     "textarea": '<textarea name="reason"></textarea><input type="submit">',
     "link": '<a href="/other">Use another way</a><input type="submit">',
+    "button that is no submit": '<button type="button">Other</button><input type="submit">',
+    "reset button": '<button type="reset">Other</button><input type="submit">',
+    "button with an address of its own": '<button formaction="/other">Go</button>',
+    "element that acts as a button": '<div role="button">No</div><input type="submit">',
+    "frame": '<iframe src="/prompt"></iframe><input type="submit">',
+    "two forms with a button each": "<button>Yes</button></form>"
+    '<form action="/no"><button>No</button>',
+    "second form with a checkbox": '</form><form action="/q"><input type="checkbox" name="a">'
+    "<button>OK</button>",
     "button outside that belongs to it": '<input type="submit"></form>'
     '<button form="f" name="answer" value="no">No</button><form>',
     "field outside that belongs to it": '</form><input name="captcha" form="f"><form>',
 }
 REDIRECTS = {
     "hidden fields only": "",
+    "types in capitals": '<input TYPE="HIDDEN" name="h" value="1"><input TYPE="SUBMIT">',
+    "one image to click": '<input type="image" src="/go.png">',
+    "button that names its own form": '<button form="f">Continue</button>',
+    "second form with hidden fields only": '</form><form action="/x">'
+    '<input type="hidden" name="y" value="1">',
     "field of another form on the page": '</form><input name="q" form="search"><form>',
     "hidden fields and one submit input": '<noscript><input type="submit" value="Continue">'
     "</noscript>",
@@ -606,6 +620,7 @@ class TestFormsThatAsk:
         )
         result, _post = self._login(headless_auth, [_page(self.URL, _form(inside)), self.DONE])
         message = str(result)
+        assert "is not sent" in message
         assert "\x1b" not in message and "\n" not in message
         assert "x" * 60 not in message
 
@@ -614,6 +629,35 @@ class TestFormsThatAsk:
         result, _post = self._login(headless_auth, [_page(self.URL, _form(inside)), self.DONE])
         assert len(str(result)) < 3000
         assert "more" in str(result)
+
+    def test_form_that_passes_a_login_on_goes_beside_another_form(self, headless_auth):
+        page = (
+            _form("")
+            .replace('name="state"', 'name="SAMLResponse"')
+            .replace(
+                "</body>",
+                '<form action="/search"><input name="q"><button>Find</button></form></body>',
+            )
+        )
+        result, post = self._login(headless_auth, [_page(self.URL, page), self.DONE])
+        assert result == "token"
+        assert post.call_count == 2
+
+    def test_password_page_without_a_saved_password_says_so(self, headless_auth):
+        headless_auth.credentials.password = None
+        page = '<html><body><form action="/p"><input type="password" name="p"></form></body></html>'
+        result, post = self._login(headless_auth, [_page(self.URL, page), self.DONE])
+        assert "not saved" in str(result)
+        assert post.call_count == 1
+
+    def test_form_in_a_comment_is_no_form(self, headless_auth):
+        page = (
+            '<html><body><!-- <form action="/x"><input type="checkbox" name="agree" value="1">'
+            "</form> --><script>f.submit()</script></body></html>"
+        )
+        result, post = self._login(headless_auth, [_page(self.URL, page), self.DONE])
+        assert "No forms found" in str(result)
+        assert post.call_count == 1
 
     def test_page_without_a_form_is_described_too(self, headless_auth):
         page = _page(

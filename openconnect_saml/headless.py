@@ -481,6 +481,8 @@ class HeadlessAuthenticator:
 
             # A form with nothing to fill in is only sent if it leaves nothing
             # to choose, like the ones that pass a login on between servers.
+            if not filled and "nothing" in wanted:
+                raise HeadlessAuthError("The login page asks for a password that is not saved.")
             if not filled and self._asks(form, doc):
                 raise HeadlessAuthError(
                     f"The login page at {url_for_log(current_url)} has a form that asks "
@@ -1063,28 +1065,37 @@ class HeadlessAuthenticator:
 
     @staticmethod
     def _asks(form, doc) -> bool:
-        """True if the form has more than hidden fields and one element that
-        sends it: something to type, to tick or to choose between."""
-        # With the fields that name this form as theirs from outside it.
-        outside = doc.xpath("//*[@form=$id]", id=form.get("id")) if form.get("id") else []
+        """True if the page has more than hidden fields and one element that
+        sends its form: something to type, to tick or to choose between. The
+        other forms of the page count too, unless this one passes a login on."""
+        forms = [form] if {"SAMLRequest", "SAMLResponse"} & set(form.fields) else doc.forms
         sends = 0
-        for el in [*form.iter("input", "button", "select", "textarea", "a"), *outside]:
-            kind = (el.get("type") or "").lower()
-            if el.tag == "input" and kind == "hidden":
-                continue
-            if (el.tag == "input" and kind in ("submit", "image")) or (
-                el.tag == "button" and kind in ("", "submit")
+        for one in forms:
+            if one.xpath(
+                ".//area | .//iframe | .//object"
+                " | .//*[@role or @onclick or @contenteditable or @formaction]"
             ):
-                sends += 1
-                continue
-            return True
+                return True
+            # With the fields that name this form as theirs from outside it.
+            named = doc.xpath("//*[@form=$id]", id=one.get("id")) if one.get("id") else []
+            outside = [el for el in named if one not in el.iterancestors()]
+            for el in [*one.iter("input", "button", "select", "textarea", "a"), *outside]:
+                kind = (el.get("type") or "").lower()
+                if el.tag == "input" and kind == "hidden":
+                    continue
+                if (el.tag == "input" and kind in ("submit", "image")) or (
+                    el.tag == "button" and kind in ("", "submit")
+                ):
+                    sends += 1
+                    continue
+                return True
         return sends > 1
 
     @staticmethod
     def _structure(doc) -> str:
         """What is on a page, for the message about a login that stops there:
-        tag, id, name and type. No values and no addresses, and nothing but
-        plain characters, since all of it is the page's own wording."""
+        tag, id, name and type, cut short and in plain characters, since
+        all of it is the page's own wording. No values and no addresses."""
         found = []
         for el in doc.iter("form", "input", "button", "select", "textarea", "a"):
             if el.tag == "a" and not el.get("id") and not el.xpath("ancestor::form"):
@@ -1208,6 +1219,12 @@ class HeadlessAuthenticator:
             return None
 
         if "submit()" not in html_text.lower():
+            return None
+
+        from lxml import html as lxml_html
+
+        found = lxml_html.fromstring(form_match.group(0))
+        if HeadlessAuthenticator._asks(found, found):
             return None
 
         action = html.unescape(form_match.group(1))
