@@ -86,6 +86,20 @@ Each line is one object:
 | `reconnecting` | The connection is lost and `--reconnect` is trying again. The ports stay the same. |
 | `disconnected` | The end, with `exit_code`. |
 
+To stop it from a script, send the program SIGTERM (`kill PID`) once it has
+reported `connected`: it ends the VPN as Ctrl-C does, reports
+`disconnected` and exits with 0. During the login or the pause before a
+reconnect, SIGTERM just ends the program, without that line. With
+`--detach`, end the VPN later with `openconnect-saml disconnect`; no
+`disconnected` is reported then.
+
+Do not use SIGINT for this in a shell script. A command that a script
+starts with `&` normally ignores SIGINT: sent to the program alone, the
+signal does nothing, and sent to its whole process group, it ends only
+`openconnect`. The program then returns that program's exit code, which
+was 0 at a test gateway and 1 at a real one; if it is not 0, `--reconnect`
+logs in again.
+
 If the output ends without `disconnected`, the program was killed, and the VPN
 has ended too. With `--detach` the command prints only the first line and exits
 when the VPN is up, or fails after 60 seconds (`--wait` sets another limit).

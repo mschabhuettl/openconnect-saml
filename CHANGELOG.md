@@ -81,8 +81,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a cookie or sends a form, and which paths it names.
 - `--headless`: the page by which a Cisco gateway passes a finished login
   on (the form `samlform` with the field `csrf_token`) is taken to put
-  that value into the cookie `CSRFtoken` by script, since the gateway
-  refuses the form without it. That one cookie is now set, for the
+  that value into the cookie `CSRFtoken` by script, and the gateway to
+  refuse the form without it. That one cookie is now set, for the
   gateway only, only from this form, and only if the page's scripts
   write a cookie and name it and the gateway has not set it itself; no
   script is run. A login that ends at a page without a form
@@ -95,11 +95,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - No login page of Microsoft was tried with this version, in any of the
   three ways to log in.
-- The pages of Keycloak were tried only as stand-in pages built like the
-  real ones.
+- The pages of Keycloak and the end of a login at a Cisco gateway were
+  tried at one real gateway, before the release and not with the released
+  package: see "Tried at a real gateway" in `docs/authentication.md` for
+  what was tried and what was not. Apart from that, only stand-in pages
+  built like the real ones were used.
 - The page by which a gateway passes a login on, and its script, were
   not seen: the stand-in is built from the names of its fields and
-  cookies.
+  cookies. One real gateway refused the login before `--headless` had
+  this change and accepted it after; that the cookie made the difference
+  is concluded from this.
 
 ## [0.30.1] – 2026-12-23
 
