@@ -657,6 +657,7 @@ def parse_auth_request_response(xml, response_url=None):
             login_url=login_url,
             login_final_url=login_final_url,
             token_cookie_name=token_cookie_name,
+            error_cookie_name=_auth_field(xml.auth, "sso-v2-error-cookie-name") or "",
         )
     except AttributeError as exc:
         raise AuthResponseError(
@@ -686,6 +687,8 @@ class AuthRequestResponse:
     login_final_url = attr.ib(converter=str)
     token_cookie_name = attr.ib(converter=str)
     opaque = attr.ib()
+    # The cookie by which the gateway says that it refused the login
+    error_cookie_name = attr.ib(converter=str, default="")
 
 
 @attr.s

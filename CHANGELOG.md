@@ -79,6 +79,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the cookies set, no values) and what a script on the page does: whether
   it names that address or the cookie, goes to another address, writes
   a cookie or sends a form, and which paths it names.
+- `--headless`: the page by which a Cisco gateway passes a finished login
+  on (the form `samlform` with the field `csrf_token`) is taken to put
+  that value into the cookie `CSRFtoken` by script, since the gateway
+  refuses the form without it. That one cookie is now set, for the
+  gateway only, only from this form, and only if the page's scripts
+  write a cookie and name it and the gateway has not set it itself; no
+  script is run. A login that ends at a page without a form
+  after the gateway refused it says so in plain words, if the gateway
+  names the cookie by which it says no.
 - `--browser qt`: a one-time code that expires in the moment before its
   click is not sent any more. A new one is written first.
 
@@ -88,6 +97,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   three ways to log in.
 - The pages of Keycloak were tried only as stand-in pages built like the
   real ones.
+- The page by which a gateway passes a login on, and its script, were
+  not seen: the stand-in is built from the names of its fields and
+  cookies.
 
 ## [0.30.1] – 2026-12-23
 

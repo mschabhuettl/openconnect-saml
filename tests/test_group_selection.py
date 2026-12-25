@@ -109,6 +109,14 @@ def test_sso_response_still_parsed():
     assert isinstance(parse_response(_resp(SSO_XML)), AuthRequestResponse)
 
 
+def test_name_of_the_cookie_for_a_refused_login_is_read_if_the_gateway_gives_one():
+    assert parse_response(_resp(SSO_XML)).error_cookie_name == ""
+    named = SSO_XML.replace(
+        b"</auth>", b"<sso-v2-error-cookie-name>acSamlv2Error</sso-v2-error-cookie-name></auth>"
+    )
+    assert parse_response(_resp(named)).error_cookie_name == "acSamlv2Error"
+
+
 def test_option_value_attribute_preferred():
     xml = GROUP_LIST_XML.replace(
         b"<option>3 Engineering</option>", b'<option value="eng">3 Engineering</option>'

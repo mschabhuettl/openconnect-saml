@@ -200,6 +200,11 @@ class HeadlessAuthenticator:
         # The answers of this login, for the message about one that stops
         self._hops: list[str] = []
         self._token_name = None
+        # The cookie by which the gateway says no, and whether it was set
+        self._error_name = ""
+        self._refused = False
+        self._final_url = ""
+        self._cookie_set_here = ""
         # The question whether to trust this device has had its answer
         self._answered = False
         # The one-time code of this login, once a page has asked for it
@@ -324,6 +329,7 @@ class HeadlessAuthenticator:
         login_url = str(auth_request_response.login_url)
         login_final_url = str(auth_request_response.login_final_url)
         token_cookie_name = str(auth_request_response.token_cookie_name)
+        self._error_name = str(getattr(auth_request_response, "error_cookie_name", "") or "")
 
         is_entra = _is_ms_entra_idp(login_url)
         failure = ""
@@ -434,6 +440,7 @@ class HeadlessAuthenticator:
             raise
 
     def _follow_login(self, login_url, login_final_url, token_cookie_name):
+        self._final_url = login_final_url
         from lxml import html as lxml_html
 
         # Auto-extend the whitelist (if any) with the obvious endpoints
@@ -562,8 +569,13 @@ class HeadlessAuthenticator:
                     resp.raise_for_status()
                     continue
 
+                refused = (
+                    "The gateway refused the login: it set the cookie by which it says so. "
+                    if self._refused
+                    else ""
+                )
                 raise HeadlessAuthError(
-                    f"No forms found on page and no redirect detected, at "
+                    f"{refused}No forms found on page and no redirect detected, at "
                     f"{path_for_log(current_url)}. {self._structure(doc)} {scripts} {self._way()}"
                 )
 
@@ -641,6 +653,8 @@ class HeadlessAuthenticator:
                 method=method,
                 fields=list(form_data.keys()),
             )
+
+            self._cookie_of_the_gateway_page(form, doc, form_data, current_url, action)
 
             # What went out to the gateway, by name, for the message about a
             # login that stops after it: a browser may send other fields.
@@ -1601,6 +1615,11 @@ class HeadlessAuthenticator:
             # The cookie that is waited for is always among those named.
             shown = [one for one in found if one[0] == self._token_name]
             shown += [one for one in found if one[0] != self._token_name]
+            # The gateway's last word counts: it empties this cookie at the start.
+            if self._error_name and urlparse(resp.url)[:2] == urlparse(self._final_url)[:2]:
+                for name, value in found:
+                    if name == self._error_name:
+                        self._refused = bool(value)
             marks = []
             for name, value in dict.fromkeys(shown[:10]):
                 name = re.sub(r"[^A-Za-z0-9_.:-]", "?", name)[:40]
@@ -1615,6 +1634,88 @@ class HeadlessAuthenticator:
             )
         except Exception:  # nosec B110
             self._hops.append("an answer that could not be read")
+
+    def _cookie_of_the_gateway_page(self, form, doc, form_data, current_url, action) -> None:
+        """The gateway's page that passes a finished login on (form
+        ``samlform`` with the field ``csrf_token``) is taken to put that value
+        into the cookie ``CSRFtoken`` by script, since the gateway refuses the
+        form without it. That one cookie is set here, for the gateway only, if
+        the page's scripts write a cookie and name it, and the gateway has
+        not set it itself. No script is run and none is read further."""
+        name = "CSRFtoken"
+        page, target = urlparse(current_url), urlparse(action)
+        value = form_data.get("csrf_token")
+        if (
+            page[:2] != urlparse(self._final_url)[:2]
+            or target[:2] != page[:2]
+            or form.get("id") != "samlform"
+            or not value
+            or name in (self._token_name, self._error_name)
+        ):
+            return
+        scripts = " ".join(
+            [el.text or "" for el in doc.iter("script")]
+            + [
+                handler
+                for el in doc.iter()
+                if isinstance(el.tag, str)
+                for key, handler in el.attrib.items()
+                if key.lower().startswith("on")
+            ]
+        )
+        if not re.search(r"""cookie\s*(["']\s*\])?\s*=(?!=)""", scripts):
+            return
+        # The names it gives its cookies where they stand right at the write,
+        # for the message only
+        names = dict.fromkeys(
+            "*" if len(one) > 24 or len(re.findall(r"\d", one)) > 2 else one
+            for one in re.findall(
+                r"""\.\s*cookie\s*=(?!=)\s*["'`]\s*([A-Za-z0-9_.-]{1,40})=""", scripts
+            )
+        )
+        told = (
+            f"the page's script writes cookies ({', '.join(list(names)[:5]) or 'names not read'}; "
+            f"names the field csrf_token: {'yes' if 'csrf_token' in scripts else 'no'})"
+        )
+        request = requests.Request("POST", action).prepare()
+
+        def going_out():
+            sent = requests.cookies.get_cookie_header(self.session.cookies, request) or ""
+            return [
+                one.partition("=")[2].strip('"')
+                for one in sent.split("; ")
+                if one.partition("=")[0] == name
+            ]
+
+        # empty, or what an earlier page of this kind made this program set
+        ours = ("", self._cookie_set_here)
+
+        if name not in scripts:
+            self._hops.append(f"{told}; none of the name {name}, nothing set here")
+        elif any(one not in ours for one in going_out()):
+            self._hops.append(f"{told}; the gateway has set {name} itself, it is left as it is")
+        elif not re.fullmatch(r"[A-Za-z0-9_.~+/=%-]{1,512}", str(value)):
+            self._hops.append(
+                f"{told}; {name} not set here, the field's value is not one for a cookie"
+            )
+        else:
+            # as the cookie jar spells a host: without the port, and one
+            # without a dot with ".local"
+            host = re.sub(r":\d+$", "", page.netloc.rpartition("@")[2]).lower()
+            domain = host if "." in host else f"{host}.local"
+            for cookie in list(self.session.cookies):
+                if (
+                    cookie.name == name
+                    and cookie.domain.lstrip(".") in (host, domain)
+                    and (cookie.value or "").strip('"') in ours
+                ):
+                    self.session.cookies.clear(cookie.domain, cookie.path, cookie.name)
+            self.session.cookies.set(
+                name, value, domain=domain, path="/", secure=page.scheme == "https"
+            )
+            self._cookie_set_here = value
+            alone = "" if going_out() == [value] else ", but it does not go out alone"
+            self._hops.append(f"{told}; set {name} from the field csrf_token{alone}")
 
     def _way(self) -> str:
         """The requests of this login, for the message about a login that
@@ -1660,6 +1761,8 @@ class HeadlessAuthenticator:
             "writes a cookie": bool(re.search(r"document\s*\.\s*cookie\s*=(?!=)", scripts)),
             "reads cookies": bool(re.search(r"document\s*\.\s*cookie\b(?!\s*=(?!=))", scripts)),
             "sends a form": bool(re.search(r"\.\s*(requestSubmit|submit)\s*\(", scripts)),
+            "clicks": bool(re.search(r"\.\s*click\s*\(", scripts)),
+            "sets a field's value": bool(re.search(r"\.\s*value\s*=(?!=)", scripts)),
         }
 
         # Paths as a Cisco gateway has them (/+CSCOE+/..., /+webvpn+/...), cut
