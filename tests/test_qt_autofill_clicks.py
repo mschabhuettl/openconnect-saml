@@ -63,6 +63,24 @@ PAGES = {
         no.onclick = () => { log.push("no", box.checked); no.remove(); };
         yes.onclick = () => { log.push("yes", box.checked); return false; };
         </script>""",
+    # The page is busy for longer than a permit to click lasts.
+    "stay signed in, busy page": """<input type=checkbox id=KmsiCheckboxField name=DontShowAgain>
+        <input type=button id=idBtn_Back value=No>
+        <input type=submit id=idSIButton9 data-report-event=Signin_Submit value=Yes><script>
+        var [box, no, yes] = document.querySelectorAll("input");
+        no.onclick = () => { log.push("no", box.checked); no.remove(); yes.remove(); };
+        yes.onclick = () => { log.push("yes", box.checked); no.remove(); yes.remove();
+            return false; };
+        setTimeout(() => { var end = Date.now() + 2500; while (Date.now() < end) {} }, 600);
+        </script>""",
+    # A login form with that box and a button to go back is sent as before.
+    "form with the box and back": f"""<input type=password name=passwd>
+        <input type=checkbox id=KmsiCheckboxField><input type=button id=idBtn_Back value=Back>
+        {BUTTON}<script>
+        var [password, box, back, button] = document.querySelectorAll("input");
+        back.onclick = () => {{ log.push("back"); }};
+        button.onclick = () => {{ log.push(password.value); button.remove(); return false; }};
+        </script>""",
     # The id of No is that of "Back" on other screens of that login.
     "back on another screen": f"""<input type=email><input type=button id=idBtn_Back value=Back>
         {BUTTON}<script>
@@ -175,6 +193,8 @@ def test_clicks_on_login_pages():
         "stay signed in, as asked": ["no", False],
         "set: stay signed in, as asked": ["yes", False],
         "stay signed in, no goes away": ["no", False],
+        "stay signed in, busy page": ["no", False],
+        "form with the box and back": ["secret"],
         "back on another screen": ["user"],
         "one-time code": ["123456"],
         "button drawn again after input": ["123456"],
@@ -193,5 +213,5 @@ def test_clicks_on_login_pages():
     assert json.loads(result.stdout.splitlines()[-1]) == expected
     # How "Stay signed in?" was answered is said once for each page that asks.
     said = result.stdout + result.stderr
-    assert said.count("stay signed in. Answered: no") == 2
+    assert said.count("stay signed in. Answered: no") == 3
     assert said.count("its button for no was not found") == 1

@@ -175,7 +175,10 @@ class AutoFillRule(ConfigNode):
 # in December 2026; never tried at Microsoft's page by this project.
 STAY_SIGNED_IN_BOX = "input[id=KmsiCheckboxField]"
 STAY_SIGNED_IN_NO = "input[id=idBtn_Back]"
-_QUESTION = f":root:has({STAY_SIGNED_IN_BOX}):has({STAY_SIGNED_IN_NO})"
+# Not a page with a field of the login: a form with that box and a button
+# to go back is sent as before.
+_FIELDS = "input[type=email], input[type=password], input[id=idTxtBx_SAOTCC_OTC]"
+_QUESTION = f":root:has({STAY_SIGNED_IN_BOX}):has({STAY_SIGNED_IN_NO}):not(:has({_FIELDS}))"
 OLD_ANSWER = (
     "The login page asks whether to stay signed in, and its button for no was not "
     "found. Answered with yes, as before. To choose yes yourself, set "

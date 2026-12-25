@@ -449,7 +449,7 @@ class ChromeBrowser:
                         answer = _TRUST_SELECTORS[0 if self.trust_device else 1]
                         await self._try_click_selectors([answer], clicked_selectors)
                 elif not await self._holds_sent():
-                    if await self._answers_no():
+                    if await self._answers_no(filled_any):
                         # Its own button, once, and no other click on that screen.
                         if not await self._said_no():
                             await self._said_no(True)
@@ -738,16 +738,19 @@ class ChromeBrowser:
         except Exception:  # nosec - the page is on its way to another one
             return False
 
-    async def _answers_no(self) -> bool:
+    async def _answers_no(self, filled_any: bool) -> bool:
         """Whether this is Microsoft's "Stay signed in?" with its button for
         no, to be answered with it and with nothing else: the screen has the
         box "Don't show this again" and that button. It stays that screen
         after the answer for as long as the box is there, also if the page
         takes its buttons away while it works.
 
+        Not a page where something was filled in that is still to be sent:
+        a form with that box and a button to go back is sent as before.
+
         Where the page has the box but not the button, it gets the answer of
         earlier versions, and that is said once."""
-        if self.stay_signed_in:
+        if self.stay_signed_in or filled_any or await self._pending_secret():
             return False
         if not await self._visible([STAY_SIGNED_IN_BOX]):
             return False

@@ -278,6 +278,13 @@ class TestMicrosoftLikeLogin:
         assert login(site) == "abc"
         assert [form.get("answer") for form in site.posts] == [None, "No"]
 
+    def test_form_with_the_box_and_a_button_to_go_back_is_sent_as_before(self, serve):
+        box = "<input type=checkbox id=KmsiCheckboxField name=LoginOptions>"
+        site = serve(rejecting_form(box + NO_BUTTON, keep_password=False))
+        assert login(site, steps=4) is None
+        assert site.passwords() == [PASSWORD]
+        assert "answer" not in site.posts[0]
+
     def test_question_asked_twice_is_answered_twice(self, serve):
         asked = []
 

@@ -213,8 +213,8 @@ class WebBrowser(QWebEngineView):
         self._auto_fill_rules = auto_fill_rules
         # The built-in rules answer "Stay signed in?" with no: said once,
         # and a page that got this answer gets no other click on that screen
-        self._answers_no = self._says_answer = answers_stay_signed_in
-        self._said_no = set()
+        self._answers_no = answers_stay_signed_in
+        self._says_no = self._says_old_answer = answers_stay_signed_in
         self._webauthn_request = None
         # What was written into a page in this login, the clicks left for
         # the page that got it, and the pages that get nothing more
@@ -567,7 +567,10 @@ autoFill();
         if not report["asks"]:
             return None
         asked = self._answers_no and report.get("question") is not None
-        if asked and page in self._said_no:
+        if asked and report["saidNo"]:
+            if self._says_no:
+                self._says_no = False
+                logger.info("The login page asks whether to stay signed in. Answered: no")
             return None  # also if the page takes its buttons away while it works
         if self._clicks_left.get(page):
             # The page that was given the password or the code: one click for each.
@@ -580,15 +583,9 @@ autoFill();
             if self._clicks_after >= CLICKS_AFTER:
                 return self._stop(page, "The login does not come to an end.")
             self._clicks_after += 1
-        if asked:
-            if report["question"]:
-                self._said_no.add(page)
-            if self._says_answer:
-                self._says_answer = False
-                if report["question"]:
-                    logger.info("The login page asks whether to stay signed in. Answered: no")
-                else:
-                    logger.warning(config.OLD_ANSWER)
+        if asked and not report["question"] and self._says_old_answer:
+            self._says_old_answer = False
+            logger.warning(config.OLD_ANSWER)
         return "state.asks = false; state.permit = performance.now() + 2000;"
 
     def _good_until(self):
@@ -701,6 +698,7 @@ REPORT = """(() => {
         id: state.id, wants: state.wants ?? {}, asks: !!state.asks, stop: !!state.stop,
         late: !!state.late,
         question: document.querySelector(BOX) ? !!document.querySelector(NO) : null,
+        saidNo: !!state.saidNo,
         values: Array.from(document.querySelectorAll("input, textarea"), e => e.value)
             .filter(Boolean),
     }) : null;
@@ -792,10 +790,15 @@ function clickOne() {
     state.until = Infinity;  // this click sends it
     state.last = now;
     state.clicked.set(elem, [now, (state.clicked.get(elem)?.[1] ?? 0) + 1]);
+    // "Stay signed in?" got its no: known from the click itself, not from
+    // the permit, which the page may not have used in time.
+    if (elem.matches(NO) && document.querySelector(BOX)) { state.saidNo = true; }
     elem.dispatchEvent(new Event("focus"));
     elem.click();
 }
-"""
+""".replace("BOX", json.dumps(config.STAY_SIGNED_IN_BOX)).replace(
+    "NO", json.dumps(config.STAY_SIGNED_IN_NO)
+)
 
 
 def get_selectors(rules, credentials):

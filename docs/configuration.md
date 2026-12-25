@@ -143,8 +143,9 @@ The program knows the question by the box "Don't show this again"
 programs for this page use for no (`input[id=idBtn_Back]`), and clicks
 that button, once, and nothing else on that screen. This was tried at
 stand-in pages only, not at Microsoft's. If a page has the box but not
-that button, the answer is yes as before, and one warning says so. A page
-without the box is handled as before.
+that button, the answer in the two browsers is yes as before, and one
+warning says so. A page without the box is handled as before, and so is a
+login form that has both next to its fields.
 
 ## Old files
 
