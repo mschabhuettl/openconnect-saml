@@ -204,6 +204,7 @@ class HeadlessAuthenticator:
         self._error_name = ""
         self._refused = False
         self._final_url = ""
+        self._cookie_set_here = ""
         # The question whether to trust this device has had its answer
         self._answered = False
         # The one-time code of this login, once a page has asked for it
@@ -1636,9 +1637,9 @@ class HeadlessAuthenticator:
 
     def _cookie_of_the_gateway_page(self, form, doc, form_data, current_url, action) -> None:
         """The gateway's page that passes a finished login on (form
-        ``samlform`` with the field ``csrf_token``) puts that value into the
-        cookie ``CSRFtoken`` by script, and the gateway refuses the form
-        without it. That one cookie is set here, for the gateway only, if
+        ``samlform`` with the field ``csrf_token``) is taken to put that value
+        into the cookie ``CSRFtoken`` by script, since the gateway refuses the
+        form without it. That one cookie is set here, for the gateway only, if
         the page's scripts write a cookie and name it, and the gateway has
         not set it itself. No script is run and none is read further."""
         name = "CSRFtoken"
@@ -1668,7 +1669,9 @@ class HeadlessAuthenticator:
         # for the message only
         names = dict.fromkeys(
             "*" if len(one) > 24 or len(re.findall(r"\d", one)) > 2 else one
-            for one in re.findall(r"""cookie\s*=(?!=)\s*["'`]\s*([A-Za-z0-9_.-]{1,40})=""", scripts)
+            for one in re.findall(
+                r"""\.\s*cookie\s*=(?!=)\s*["'`]\s*([A-Za-z0-9_.-]{1,40})=""", scripts
+            )
         )
         told = (
             f"the page's script writes cookies ({', '.join(list(names)[:5]) or 'names not read'}; "
@@ -1678,11 +1681,18 @@ class HeadlessAuthenticator:
 
         def going_out():
             sent = requests.cookies.get_cookie_header(self.session.cookies, request) or ""
-            return [one for one in sent.split("; ") if one.partition("=")[0] == name]
+            return [
+                one.partition("=")[2].strip('"')
+                for one in sent.split("; ")
+                if one.partition("=")[0] == name
+            ]
+
+        # empty, or what an earlier page of this kind made this program set
+        ours = ("", self._cookie_set_here)
 
         if name not in scripts:
             self._hops.append(f"{told}; none of the name {name}, nothing set here")
-        elif any(one != f"{name}=" for one in going_out()):
+        elif any(one not in ours for one in going_out()):
             self._hops.append(f"{told}; the gateway has set {name} itself, it is left as it is")
         elif not re.fullmatch(r"[A-Za-z0-9_.~+/=%-]{1,512}", str(value)):
             self._hops.append(
@@ -1694,12 +1704,17 @@ class HeadlessAuthenticator:
             host = re.sub(r":\d+$", "", page.netloc.rpartition("@")[2]).lower()
             domain = host if "." in host else f"{host}.local"
             for cookie in list(self.session.cookies):
-                if cookie.name == name and cookie.domain.lstrip(".") in (host, domain):
+                if (
+                    cookie.name == name
+                    and cookie.domain.lstrip(".") in (host, domain)
+                    and (cookie.value or "").strip('"') in ours
+                ):
                     self.session.cookies.clear(cookie.domain, cookie.path, cookie.name)
             self.session.cookies.set(
                 name, value, domain=domain, path="/", secure=page.scheme == "https"
             )
-            alone = "" if going_out() == [f"{name}={value}"] else ", but it does not go out alone"
+            self._cookie_set_here = value
+            alone = "" if going_out() == [value] else ", but it does not go out alone"
             self._hops.append(f"{told}; set {name} from the field csrf_token{alone}")
 
     def _way(self) -> str:

@@ -1796,6 +1796,38 @@ class TestGatewayPageThatWritesACookie:
         assert self._login(pages) == "t0k3n"
         assert seen == ["CSRFtoken=c5rf-v4lue"]
 
+    def test_cookie_of_the_gateway_under_another_path_is_not_taken_away(self):
+        seen = []
+        pages = self._pages(self.WRITES["put together"])
+        pages["GET", "/login"] = (200, [("Set-Cookie", "CSRFtoken=0wn; Path=/w")], self.PASS_ON)
+        pages["POST", "/index"] = (302, [("Location", "/w/x")], "")
+        pages["GET", "/w/x"] = lambda cookies: (seen.extend(cookies), (200, [], "<html/>"))[1]
+        self._login(pages)
+        assert "CSRFtoken=0wn" in seen
+
+    def test_second_page_of_the_kind_gets_its_own_value(self):
+        seen = []
+        pages = self._pages(self.WRITES["put together"], value="f1rst")
+        second = self._pages(self.WRITES["put together"], seen=seen)
+        pages["POST", "/index"] = (200, [], second["POST", "/acs"][2].replace("/index", "/two"))
+        pages["POST", "/two"] = second["POST", "/index"]
+        assert self._login(pages) == "t0k3n"
+        assert seen == ["CSRFtoken=c5rf-v4lue", "acError="]
+
+    @pytest.mark.parametrize("emptied", ['CSRFtoken=""; Path=/', "CSRFtoken; Path=/"])
+    def test_cookie_that_the_gateway_emptied_in_another_spelling_counts_as_empty(self, emptied):
+        pages = self._pages(self.WRITES["put together"])
+        pages["GET", "/login"] = (200, [("Set-Cookie", emptied)], self.PASS_ON)
+        assert self._login(pages) == "t0k3n"
+
+    def test_variable_named_cookie_is_not_named_in_the_way(self):
+        script = "var cookie = 'c2VjcmV0=1';" + self.WRITES["put together"]
+        pages = self._pages(script)
+        pages["POST", "/index"] = (200, [], "<html><body>No</body></html>")
+        message = str(self._login(pages))
+        assert "the page's script writes cookies (CSRFtoken; " in message
+        assert "c2Vj" not in message
+
     def test_way_says_what_the_script_writes_and_what_was_set(self):
         seen = []
         script = "document.cookie = 's9f86d081884c7d65=0th3r';" + self.WRITES["put together"]
