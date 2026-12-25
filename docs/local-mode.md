@@ -87,11 +87,13 @@ Each line is one object:
 | `disconnected` | The end, with `exit_code`. |
 
 To stop it from a script, send it SIGINT as Ctrl-C does: it then ends the
-VPN and exits. A shell script that starts it with `&` cannot do
-that, because such a shell makes its background jobs ignore SIGINT; the
-signal then reaches only `openconnect`, and the program passes on that
-program's exit code. Start it with `timeout -s INT`, or from a program
-that starts it as a process of its own.
+VPN and exits. Mind one thing in a shell script: a command that the script
+starts with `&` ignores SIGINT. Sent to the program alone, the signal then
+does nothing; sent to its whole process group, it ends only `openconnect`,
+and the program returns that program's exit code. Run the program in the
+foreground of the script instead. Tried this way: with `timeout -s INT 75`
+of GNU coreutils in front of the command, which sends the signal after 75
+seconds and then reports 124 itself.
 
 If the output ends without `disconnected`, the program was killed, and the VPN
 has ended too. With `--detach` the command prints only the first line and exits
