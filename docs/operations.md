@@ -12,6 +12,9 @@ openconnect-saml disconnect --all
 
 `--wait` waits up to that many seconds until the tunnel is up.
 
+`--detach` cannot be combined with `--reconnect`: nothing watches a VPN in
+the background. For a VPN that is kept up, use a [unit](#systemd).
+
 If `sudo` or `doas` needs a password, you are asked for it first, and
 `connect` returns once the VPN is up. The VPN then belongs to root, so
 `disconnect` cannot stop it and prints the `sudo kill` command to use
