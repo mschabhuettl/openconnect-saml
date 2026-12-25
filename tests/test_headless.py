@@ -18,6 +18,7 @@ from openconnect_saml.headless import (
     HeadlessAuthError,
     LoginRefusedError,
 )
+from tests.keycloak_frames import in_keycloak_frame
 
 
 @pytest.fixture
@@ -834,6 +835,37 @@ class TestTrustThisDevice:
         )
         result, post = self._login(headless_auth, question)
         assert "in the form for the password or the code" in str(result)
+        assert post.call_count == 1
+
+    @pytest.mark.parametrize("theme", ["base", "v2"])
+    @pytest.mark.parametrize("trust", [False, True])
+    def test_question_inside_what_keycloak_puts_around_every_page(
+        self, mock_credentials, theme, trust
+    ):
+        auth = HeadlessAuthenticator(credentials=mock_credentials, timeout=5, trust_device=trust)
+        result, post = self._login(
+            auth, in_keycloak_frame(_trust_page("yes", "no", "input"), theme)
+        )
+        assert result == "token"
+        assert post.call_args.kwargs["data"] == {
+            "state": "s1",
+            "trusted-device": "yes" if trust else "no",
+        }
+
+    @pytest.mark.parametrize("theme", ["base", "v2"])
+    @pytest.mark.parametrize(
+        "more",
+        [
+            '<button id="something-else">Other</button>',
+            '<form action="/other" method="post"><input type="submit" value="Other"></form>',
+            '<div id="kc-locale"><form action="/other" method="post"><input type="submit"></form></div>',
+        ],
+        ids=["a button", "a form", "a form in the language menu"],
+    )
+    def test_anything_else_beside_the_question_still_stops(self, headless_auth, theme, more):
+        question = in_keycloak_frame(_trust_page("yes", "no", "input"), theme)
+        result, post = self._login(headless_auth, question.replace("</body>", f"{more}</body>"))
+        assert "is not sent" in str(result)
         assert post.call_count == 1
 
     def test_default_is_no(self, headless_auth):

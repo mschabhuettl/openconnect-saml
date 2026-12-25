@@ -16,6 +16,7 @@ from urllib.parse import parse_qs
 import pytest
 
 from openconnect_saml.browser.chrome import ChromeBrowser
+from tests.keycloak_frames import in_keycloak_frame
 
 PASSWORD = "pw-123"
 # Seconds after which a login that hangs fails its test. A step takes about 6.
@@ -239,9 +240,10 @@ class TestMicrosoftLikeLogin:
         assert login(site, steps=8) == "abc"
 
 
-def keycloak_like(first, second, tag, login_tag, ids="kc-trusted-device-"):
+def keycloak_like(first, second, tag, login_tag, ids="kc-trusted-device-", theme=None):
     """The three pages of a Keycloak login with a one-time code and the
-    question whether to trust this device, each at an address of its own."""
+    question whether to trust this device, each at an address of its own.
+    With ``theme`` inside what Keycloak's templates put around every page."""
 
     def element(answer):
         attrs = f"type=submit id={ids}{answer} name=trusted-device value={answer}"
@@ -253,6 +255,10 @@ def keycloak_like(first, second, tag, login_tag, ids="kc-trusted-device-"):
         go = "<button type=submit id=kc-login name=login>Sign In</button>"
 
     def answer(method, path, form):
+        page = pages(method, path, form)
+        return in_keycloak_frame(page, theme) if theme and isinstance(page, str) else page
+
+    def pages(method, path, form):
         if "trusted-device" in form:
             return "", {"Location": "/final", "Set-Cookie": "token=abc; Path=/"}
         if "otp" in form:
@@ -300,6 +306,33 @@ class TestKeycloakLikeLogin:
             {"username": "user@example.com", "password": PASSWORD},
             {"otp": "123456"},
             {"trusted-device": "yes" if trust else "no"},
+        ]
+
+    @pytest.mark.parametrize("theme", ["base", "v2"])
+    def test_login_goes_through_inside_what_keycloak_puts_around_every_page(self, serve, theme):
+        site = serve(keycloak_like("yes", "no", "input", "input", theme=theme))
+        assert login(site, code="123456") == "abc"
+        assert [sorted(set(form) - {"login"}) for form in site.posts] == [
+            ["password", "username"],
+            ["otp"],
+            ["trusted-device"],
+        ]
+        assert site.posts[-1]["trusted-device"] == "no"
+
+    def test_question_on_a_page_that_holds_the_sent_code_gets_no_answer(self, serve):
+        pages = keycloak_like("yes", "no", "input", "input")
+
+        def answer(method, path, form):
+            page = pages(method, path, form)
+            if "otp" in form:
+                page = page.replace("<p>", "<input type=hidden name=otp value=123456><p>")
+            return page
+
+        site = serve(answer)
+        assert login(site, steps=5, code="123456") is None
+        assert [sorted(set(form) - {"login"}) for form in site.posts] == [
+            ["password", "username"],
+            ["otp"],
         ]
 
     def test_question_that_stays_gets_its_answer_once_and_no_other_click(self, serve):
