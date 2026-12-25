@@ -1315,9 +1315,8 @@ class TestTokenOnTheWayBack:
             "the cookie that is waited for: yes" in message
         )
         assert message.count("GET /final 200") == 1
-        assert (
-            "at /acs: A script on the page names the address where the login ends: yes" in message
-        )
+        assert "POST /acs 200, [/acs: On the page: nothing to fill in or to click. " in message
+        assert "followed the script to where the login ends, GET /final 200" in message
 
     def test_script_that_names_only_the_last_part_and_goes_on_is_followed(self):
         result = self._login(
@@ -1343,8 +1342,16 @@ class TestTokenOnTheWayBack:
             "var finally_ = 1; location.href = '/logout.html';",
             "var page = 'final'; if (location.href == page) { stay(); }",
             "var page = 'final';",
+            "location.href = '/finally/x';",
+            "if (location.pathname == '/final') { stay(); }",
         ],
-        ids=["part of another word", "an address that is only read", "no going on"],
+        ids=[
+            "part of another word",
+            "an address that is only read",
+            "no going on",
+            "whole path as part of another",
+            "whole path only compared",
+        ],
     )
     def test_script_that_does_not_go_on_to_the_final_page_is_not_followed(self, script):
         result = self._login(
@@ -1363,6 +1370,48 @@ class TestTokenOnTheWayBack:
             start="/final",
         )
         assert str(result).count("GET /final 200") == 1
+
+    def test_way_names_the_fields_that_went_to_the_gateway_and_which_were_empty(self):
+        form = (
+            '<html><body><form method="post" action="/index">'
+            '<input type="hidden" name="csrf" value=""><input type="hidden" name="tgroup" value="x">'
+            '<input type="hidden" name="s3cr3t&lt;" value="s3cr3t-value">'
+            '</form><script src="/+x+/go.js?v=s3cr3t"></script>'
+            "<script>f.csrf.value = document.cookie; f.submit();</script></body></html>"
+        )
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (200, [], form),
+                ("POST", "/index"): (200, [], "<html><body>No</body></html>"),
+            }
+        )
+        message = str(result)
+        assert "sent the fields: csrf (empty), s3cr3t?, tgroup, POST /index 200" in message
+        assert (
+            "reads cookies: yes; sends a form: yes; scripts from other files: 1 (/+x+/go.js)"
+            in (message)
+        )
+        assert "s3cr3t-value" not in message and "v=s3cr3t" not in message
+
+    def test_fields_sent_to_another_server_are_not_named(self, headless_auth):
+        with (
+            patch.object(
+                headless_auth.session,
+                "get",
+                return_value=_page("https://idp.example.com/x", LOGIN_FORM),
+            ),
+            patch.object(
+                headless_auth.session,
+                "post",
+                return_value=_page("https://idp.example.com/y", "<html><body>x</body></html>"),
+            ),
+            pytest.raises(HeadlessAuthError, match="No forms found") as stopped,
+        ):
+            headless_auth._auto_authenticate(
+                "https://idp.example.com/x", "https://vpn.example.com/final", "t"
+            )
+        assert "sent the fields" not in str(stopped.value)
 
     def test_pages_of_another_server_are_not_described_on_the_way(self):
         credentials = MagicMock(username="user", password="testpass123", totp="123456")
@@ -1469,7 +1518,7 @@ class TestTokenOnTheWayBack:
         log.warning.assert_called_once_with(
             "The login stopped. The way there: GET /login 200, "
             '[/login: On the page: <form> <input name="SAMLResponse" type="hidden">. '
-            "The page has no script.], POST /acs 200 (cookies: other)."
+            "The page has no script.], sent the fields: SAMLResponse, POST /acs 200 (cookies: other)."
         )
 
     def test_final_page_that_sets_the_token_and_empties_another_gives_the_new_one(self):
@@ -1550,7 +1599,7 @@ class TestTokenOnTheWayBack:
         assert (
             "The page has no script. The way there: GET /login 200, "
             '[/login: On the page: <form> <input name="SAMLResponse" type="hidden">. '
-            "The page has no script.], "
+            "The page has no script.], sent the fields: SAMLResponse, "
             "POST /acs 302 (cookies: other), GET /final 302, GET /portal 200, "
             "[/portal: On the page: nothing to fill in or to click. The page has no script.]."
         ) in message
