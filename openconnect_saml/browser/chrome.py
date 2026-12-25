@@ -457,7 +457,9 @@ class ChromeBrowser:
                         # Its own button, once, and no other click on that screen.
                         if not await self._said_no():
                             await self._said_no(True)
-                            if await self._try_click_selectors([STAY_SIGNED_IN_NO], set()):
+                            # Only on a page with the box, also if it changed meanwhile.
+                            button = f":root:has({STAY_SIGNED_IN_BOX}) {STAY_SIGNED_IN_NO}"
+                            if await self._try_click_selectors([button], set()):
                                 logger.info(
                                     "The login page asks whether to stay signed in. The answer is no."
                                 )
@@ -756,8 +758,8 @@ class ChromeBrowser:
         Where the page has the box but not the button, it gets the answer of
         earlier versions, and that is said once.
 
-        None if the page is on its way to another one: what was seen may
-        belong to either, so nothing is clicked in this step."""
+        None if looking at the page failed, as it can while the page goes
+        to another one: nothing is clicked in this step."""
         if self.stay_signed_in:
             return False
 
@@ -767,12 +769,13 @@ class ChromeBrowser:
         try:
             if not await seen(STAY_SIGNED_IN_BOX):
                 return False
-            for selector in _USERNAME_SELECTORS + _PASSWORD_SELECTORS + _TOTP_SELECTORS:
-                if await seen(selector):
-                    if "stay" not in self._asked_again and await seen(STAY_SIGNED_IN_NO):
-                        self._asked_again.add("stay")
-                        logger.warning(FORM_ANSWER)
-                    return False
+            # Any of them that is seen, not only the first in the page.
+            fields = ", ".join(_USERNAME_SELECTORS + _PASSWORD_SELECTORS + _TOTP_SELECTORS)
+            if await self._page.locator(f"{fields} >> visible=true").count():
+                if "stay" not in self._asked_again and await seen(STAY_SIGNED_IN_NO):
+                    self._asked_again.add("stay")
+                    logger.warning(FORM_ANSWER)
+                return False
             if await self._page.evaluate("window.saidNoToStaySignedIn") is True:
                 return True
             if await seen(STAY_SIGNED_IN_NO):

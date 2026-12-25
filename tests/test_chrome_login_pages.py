@@ -331,12 +331,30 @@ class TestMicrosoftLikeLogin:
         """Nobody knows whether the question ever comes with such a field.
         If it does: as in earlier versions, and one warning."""
         site = serve(microsoft_like(NO_BUTTON + OFF_SCREEN_PASSWORD))
-        login(site, steps=6)
-        assert not any(form.get("answer") == "No" for form in site.posts)
+        # The login stops there with the warning that the password is asked again.
+        assert login(site, steps=6) is None
+        assert len(site.posts) == 1
         assert site.passwords() == [PASSWORD]
         said = capsys.readouterr()
         assert (said.out + said.err).count("and also a field of the login") == 1
         assert "The answer is no" not in said.out + said.err
+
+    def test_form_whose_first_field_is_not_seen_is_left_alone(self, serve):
+        """The user types into the second one. Nothing goes back meanwhile."""
+
+        def answer(method, path, form):
+            return (
+                "<html><body><form method=post action=/login>"
+                "<input type=password style='display:none'>"
+                "<input type=password name=pw required>"
+                "<input type=checkbox id=KmsiCheckboxField name=LoginOptions>"
+                f"{NO_BUTTON}<input type=submit id=idSIButton9 value='Sign in'></form></body></html>"
+            )
+
+        site = serve(answer)
+        nothing = SimpleNamespace(username=None, password=None, totp=None, totp_source="none")
+        assert login(site, steps=3, credentials=nothing) is None
+        assert site.posts == []
 
     def test_form_whose_fields_are_scrolled_away_is_left_alone(self, serve):
         """The click on the box scrolls a long page down to it."""

@@ -147,8 +147,9 @@ that button, the answer in the two browsers is yes as before, and one
 warning says so. A page without the box is handled as before. So is a
 page that has both next to a field for the user name, the password or the
 code, also one that the page keeps off the screen: a login form is sent
-as before, and if it is the question after all, the answer is yes. One
-warning says that the page was handled as before.
+as before, and if it is the question after all, the answer is yes, or
+the login stops there and you answer it yourself. One warning says that
+the page was handled as before.
 
 ## Old files
 

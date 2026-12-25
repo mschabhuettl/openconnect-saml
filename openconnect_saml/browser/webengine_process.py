@@ -701,7 +701,8 @@ REPORT = (
         id: state.id, wants: state.wants ?? {}, asks: !!state.asks, stop: !!state.stop,
         late: !!state.late,
         question: !document.querySelector(BOX) ? null : document.querySelector(QUESTION)
-            ? "known" : document.querySelector(NO) ? "form" : "no button",
+            ? "known" : document.querySelector(NO) ? "form"
+            : document.querySelector(FIELDS) ? null : "no button",
         saidNo: !!state.saidNo,
         values: Array.from(document.querySelectorAll("input, textarea"), e => e.value)
             .filter(Boolean),
@@ -709,6 +710,7 @@ REPORT = (
 })()""".replace("BOX", json.dumps(config.STAY_SIGNED_IN_BOX))
     .replace("NO", json.dumps(config.STAY_SIGNED_IN_NO))
     .replace("QUESTION", json.dumps(config.QUESTION))
+    .replace("FIELDS", json.dumps(config.FIELDS))
 )
 
 # Runs once a second. A click ends the round, and the next one has to wait: a

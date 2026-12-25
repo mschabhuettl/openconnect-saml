@@ -179,14 +179,10 @@ STAY_SIGNED_IN_NO = "input[id=idBtn_Back]"
 # question ever comes like that, so it is said.
 FORM_ANSWER = (
     'The login page has the box and the button for no of "Stay signed in?", and also '
-    "a field of the login. It is handled as before; if this is the question, that "
-    "answers it with yes. To choose yes yourself, set stay_signed_in = true in the "
-    "configuration file."
+    "a field of the login. It is handled as before: if this is the question, it is "
+    "answered with yes, or the login stops there and you answer it yourself. To "
+    "choose yes yourself, set stay_signed_in = true in the configuration file."
 )
-# Not a page with a field of the login: a form with that box and a button
-# to go back is sent as before.
-_FIELDS = "input[type=email], input[type=password], input[id=idTxtBx_SAOTCC_OTC]"
-QUESTION = f":root:has({STAY_SIGNED_IN_BOX}):has({STAY_SIGNED_IN_NO}):not(:has({_FIELDS}))"
 OLD_ANSWER = (
     "The login page asks whether to stay signed in, and its button for no was not "
     "found. Answered with yes, as before. To choose yes yourself, set "
@@ -207,6 +203,15 @@ _EARLIER_RULES = [
     {"selector": "input[id=KmsiCheckboxField]", "action": "click"},
     {"selector": "input[id=idSIButton9]", "action": "click"},
 ]
+
+# Not a page with a field of the login: a form with that box and a button
+# to go back is sent as before.
+FIELDS = ", ".join(
+    f"{selector}:not([type=hidden])"
+    for selector in [rule["selector"] for rule in _EARLIER_RULES if "fill" in rule]
+    + ["input[name=loginfmt]", "input[type=password]"]
+)
+QUESTION = f":root:has({STAY_SIGNED_IN_BOX}):has({STAY_SIGNED_IN_NO}):not(:has({FIELDS}))"
 
 
 def _microsoft_rules(stay_signed_in):

@@ -17,8 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file, see [the documentation](docs/configuration.md#stay-signed-in).
   With `--browser qt` and rules of your own nothing changes: your rules
   decide. If the page has the box of that question but not the known
-  button for no, or has a field of the login as well, the answer is yes
-  as before and a warning says so.
+  button for no, or has a field of the login as well, the page is
+  handled as before (the answer is yes, or the login waits for you) and a
+  warning says so.
 - `--detach` together with `--reconnect` is refused with a message and
   exit code 2. Before, `--detach` was ignored without a word and the
   program stayed in the foreground. For a VPN that is kept up in the

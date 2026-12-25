@@ -81,6 +81,14 @@ PAGES = {
         back.onclick = () => {{ log.push("back"); }};
         button.onclick = () => {{ log.push(password.value); button.remove(); return false; }};
         </script>""",
+    # A password field that is not of the type password.
+    "form with the box and back, plain field": f"""<input name=passwd>
+        <input type=checkbox id=KmsiCheckboxField><input type=button id=idBtn_Back value=Back>
+        {BUTTON}<script>
+        var [password, box, back, button] = document.querySelectorAll("input");
+        back.onclick = () => {{ log.push("back"); }};
+        button.onclick = () => {{ log.push(password.value); button.remove(); return false; }};
+        </script>""",
     # The id of No is that of "Back" on other screens of that login.
     "back on another screen": f"""<input type=email><input type=button id=idBtn_Back value=Back>
         {BUTTON}<script>
@@ -195,6 +203,7 @@ def test_clicks_on_login_pages():
         "stay signed in, no goes away": ["no", False],
         "stay signed in, busy page": ["no", False],
         "form with the box and back": ["secret"],
+        "form with the box and back, plain field": ["secret"],
         "back on another screen": ["user"],
         "one-time code": ["123456"],
         "button drawn again after input": ["123456"],
@@ -215,4 +224,4 @@ def test_clicks_on_login_pages():
     said = result.stdout + result.stderr
     assert said.count("stay signed in. The answer is no.") == 3
     assert said.count("its button for no was not found") == 1
-    assert said.count("and also a field of the login") == 1
+    assert said.count("and also a field of the login") == 2
