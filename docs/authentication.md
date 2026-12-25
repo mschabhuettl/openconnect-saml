@@ -206,6 +206,39 @@ echo "$COOKIE" | sudo openconnect --cookie-on-stdin \
 
 The cookie gives access to the VPN. Keep it out of logs.
 
+## Tried at a real gateway
+
+The tests of this program run against stand-in gateways and stand-in
+login pages. Version 0.31.0 was in addition tried at one real gateway
+before its release: a Cisco gateway whose login runs through Keycloak,
+with user name and password, a one-time code from a 2FAuth server, and
+the question whether to trust this device, answered with no. The login
+went through in all three ways:
+
+| Way | What was tried |
+|---|---|
+| `--headless` | The login. |
+| `--browser chrome` | The login with a hidden window, then a tunnel with `--socks` and a connection through it. |
+| `--browser qt` | The login with a shown and with a hidden window. |
+
+The two browsers were tried on a state of the code a few changes before
+the one `--headless` was tried on, and all of them before the release,
+not with the released package.
+
+Not tried at a real gateway:
+
+- a login page of Microsoft, in any of the three ways
+- a tunnel without `--socks`
+- the answer yes to the question whether to trust this device
+- the login in your own browser, with the value of the cookie handed
+  over by hand
+
+About `--headless` at that gateway: the page by which the gateway passes
+the finished login on was not seen, nor its script. The program sets one
+cookie there, which the page is taken to set by script. That this is what
+the gateway asks for is concluded from two logins that differed in it
+alone: refused without the cookie, accepted with it.
+
 ## Session key binding (STRAP)
 
 Some gateways, Cisco Meraki MX among them, accept the login and then refuse

@@ -95,11 +95,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - No login page of Microsoft was tried with this version, in any of the
   three ways to log in.
-- The pages of Keycloak were tried only as stand-in pages built like the
-  real ones.
+- The pages of Keycloak and the end of a login at a Cisco gateway were
+  tried at one real gateway, before the release and not with the released
+  package: see "Tried at a real gateway" in `docs/authentication.md` for
+  what was tried and what was not. Everywhere else they were tried only
+  as stand-in pages built like the real ones.
 - The page by which a gateway passes a login on, and its script, were
   not seen: the stand-in is built from the names of its fields and
-  cookies.
+  cookies. That the cookie `--headless` sets there is what the gateway
+  asks for is concluded from two logins that differed in it alone.
 
 ## [0.30.1] – 2026-12-23
 

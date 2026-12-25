@@ -86,6 +86,13 @@ Each line is one object:
 | `reconnecting` | The connection is lost and `--reconnect` is trying again. The ports stay the same. |
 | `disconnected` | The end, with `exit_code`. |
 
+To stop it from a script, send it SIGINT as Ctrl-C does: it then ends the
+VPN and exits. A shell script that starts it with `&` cannot do
+that, because such a shell makes its background jobs ignore SIGINT; the
+signal then reaches only `openconnect`, and the program passes on that
+program's exit code. Start it with `timeout -s INT`, or from a program
+that starts it as a process of its own.
+
 If the output ends without `disconnected`, the program was killed, and the VPN
 has ended too. With `--detach` the command prints only the first line and exits
 when the VPN is up, or fails after 60 seconds (`--wait` sets another limit).
