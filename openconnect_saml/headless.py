@@ -36,8 +36,24 @@ if TYPE_CHECKING:
 logger = structlog.get_logger()
 
 # Default port for the local callback server
-# What an element can say it is, in its role attribute, when a user can act on it.
-_ROLES = (
+DEFAULT_CALLBACK_PORT = 29786
+# Timeout for waiting on callback (seconds)
+DEFAULT_CALLBACK_TIMEOUT = 300
+
+# For HeadlessAuthenticator._asks(): what a user can act on in a page, by its
+# tag and by what it says it is in its role attribute.
+_CONTROLS = (
+    "input",
+    "button",
+    "select",
+    "textarea",
+    "area",
+    "iframe",
+    "object",
+    "embed",
+    "summary",
+)
+_ROLES = {
     "button",
     "link",
     "checkbox",
@@ -45,18 +61,17 @@ _ROLES = (
     "switch",
     "option",
     "menuitem",
+    "menuitemcheckbox",
+    "menuitemradio",
     "tab",
+    "treeitem",
     "textbox",
     "combobox",
     "listbox",
     "slider",
     "spinbutton",
     "searchbox",
-)
-
-DEFAULT_CALLBACK_PORT = 29786
-# Timeout for waiting on callback (seconds)
-DEFAULT_CALLBACK_TIMEOUT = 300
+}
 
 
 # Hosts that handle authentication for Microsoft Entra ID / Azure AD /
@@ -451,7 +466,7 @@ class HeadlessAuthenticator:
 
                 # Check for auto-submit forms via regex as fallback
                 auto_url = self._find_auto_post_form(resp.text, current_url)
-                if auto_url:
+                if auto_url and not self._asks(None, doc):
                     resp = self.session.post(
                         auto_url[0],
                         data=auto_url[1],
@@ -1084,37 +1099,48 @@ class HeadlessAuthenticator:
     @staticmethod
     def _asks(form, doc) -> bool:
         """True if the page has more than hidden fields and one element that
-        sends its form: something to type, to tick or to choose between. The
-        rest of the page counts too, unless the form carries a finished
-        login back (``SAMLResponse``, ``wresult``)."""
-        sends = set()
-        if {"SAMLResponse", "wresult"} & set(form.fields):
-            forms = [form]
+        sends a form: something to type, to tick, to click or to choose
+        between, in a form or beside it. Only a form that carries a finished
+        login back (``SAMLResponse``, ``wresult``) is looked at alone.
+        ``form`` is None for a page of which no form is known."""
+        alone = form is not None and {"SAMLResponse", "wresult"} & set(form.fields)
+        if alone:
+            own = form.get("id")
+            elements = [*form.iter()]
+            # With the fields that name this form as theirs from outside it.
+            elements += [
+                el
+                for el in doc.iter()
+                if own and el.get("form") == own and form not in el.iterancestors()
+            ]
         else:
-            forms = doc.forms
-            sends.update(doc.xpath("//button[not(ancestor::form)]"))
-        for one in forms:
-            if one.xpath(
-                ".//area | .//iframe | .//object | .//embed | .//summary"
-                " | .//*[@contenteditable or @formaction]"
-                " | .//*[not(self::input or self::button)][@onclick or "
-                + " or ".join(f"@role='{role}'" for role in _ROLES)
-                + "]"
+            elements = [*doc.iter()]
+        senders = []
+        for el in elements:
+            if not isinstance(el.tag, str):  # a comment
+                continue
+            kind = (el.get("type") or "").strip().lower()
+            if el.tag == "input" and kind == "hidden":
+                continue
+            if (el.tag == "input" and kind in ("submit", "image")) or (
+                el.tag == "button" and kind in ("", "submit")
+            ):
+                if el.get("formaction") is not None:
+                    return True
+                senders.append(el)
+            elif (
+                el.tag in _CONTROLS
+                or (el.tag == "a" and (alone or any(a.tag == "form" for a in el.iterancestors())))
+                or el.get("onclick") is not None
+                or (el.get("contenteditable") or "false").strip().lower() != "false"
+                or set((el.get("role") or "").lower().split()) & _ROLES
             ):
                 return True
-            # With the fields that name this form as theirs from outside it.
-            named = doc.xpath("//*[@form=$id]", id=one.get("id")) if one.get("id") else []
-            for el in [*one.iter("input", "button", "select", "textarea", "a"), *named]:
-                kind = (el.get("type") or "").lower()
-                if el.tag == "input" and kind == "hidden":
-                    continue
-                if (el.tag == "input" and kind in ("submit", "image")) or (
-                    el.tag == "button" and kind in ("", "submit")
-                ):
-                    sends.add(el)
-                    continue
-                return True
-        return len(sends) > 1
+        # What a page offers without scripts stands in for what it does with them.
+        with_scripts = [
+            el for el in senders if not any(a.tag == "noscript" for a in el.iterancestors())
+        ]
+        return len(with_scripts or senders) > 1
 
     @staticmethod
     def _structure(doc) -> str:
@@ -1122,12 +1148,22 @@ class HeadlessAuthenticator:
         tag, id, name and type, cut short and in plain characters, since
         all of it is the page's own wording. No values and no addresses."""
         found = []
-        for el in doc.iter("form", "input", "button", "select", "textarea", "a"):
-            if el.tag == "a" and not el.get("id") and not el.xpath("ancestor::form"):
+        for el in doc.iter():
+            if not isinstance(el.tag, str):
+                continue
+            if el.tag == "a":
+                if not el.get("id") and not any(a.tag == "form" for a in el.iterancestors()):
+                    continue
+            elif (
+                el.tag not in ("form", *_CONTROLS)
+                and el.get("onclick") is None
+                and el.get("contenteditable") is None
+                and not set((el.get("role") or "").lower().split()) & _ROLES
+            ):
                 continue
             attrs = "".join(
                 f' {key}="{re.sub(r"[^A-Za-z0-9_.:-]", "?", el.get(key))[:40]}"'
-                for key in ("id", "name", "type")
+                for key in ("id", "name", "type", "role")
                 if el.get(key)
             )
             found.append(f"<{el.tag}{attrs}>")
@@ -1235,10 +1271,9 @@ class HeadlessAuthenticator:
     def _find_auto_post_form(html_text, base_url):
         """Detect JavaScript auto-submit forms (common in SAML flows)."""
         # Pattern: form with action + hidden inputs + document.forms[0].submit()
-        # Not in a comment: what is written there is not on the page.
         form_match = re.search(
             r'<form[^>]*action\s*=\s*["\']([^"\']+)["\'][^>]*>(.*?)</form>',
-            re.sub(r"<!--.*?-->", "", html_text, flags=re.DOTALL),
+            html_text,
             re.DOTALL | re.IGNORECASE,
         )
         if not form_match:
@@ -1250,7 +1285,7 @@ class HeadlessAuthenticator:
         from lxml import html as lxml_html
 
         found = lxml_html.fromstring(form_match.group(0))
-        if not found.forms or HeadlessAuthenticator._asks(found.forms[0], found):
+        if not found.forms or HeadlessAuthenticator._asks(None, found):
             return None
 
         action = html.unescape(form_match.group(1))

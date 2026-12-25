@@ -545,6 +545,13 @@ QUESTIONS = {
     "object": '<object data="/prompt"></object><input type="submit">',
     "button outside every form": "<button>Yes</button></form><button>No</button><form>",
     "form inside the form": "<div><form><button>A</button></form></div><button>B</button>",
+    "element that acts as a button, in capitals": '<div role="Button link">No</div><button>Y</button>',
+    "two input buttons beside the form": '</form><input type="button" value="Accept" '
+    'onclick="y()"><input type="button" value="Decline" onclick="n()"><form>',
+    "two elements that act as buttons beside the form": '</form><div role="button">A</div>'
+    '<div role="button">B</div><form>',
+    "checkbox beside the form": '</form><input type="checkbox"><form>',
+    "field of another form on the page": '</form><input name="q" form="search"><form>',
     "frame": '<iframe src="/prompt"></iframe><input type="submit">',
     "two forms with a button each": "<button>Yes</button></form>"
     '<form action="/no"><button>No</button>',
@@ -565,7 +572,10 @@ REDIRECTS = {
     "button that names its own form": '<button form="f">Continue</button>',
     "second form with hidden fields only": '</form><form action="/x">'
     '<input type="hidden" name="y" value="1">',
-    "field of another form on the page": '</form><input name="q" form="search"><form>',
+    "button for with scripts and one for without": '<input type="submit" id="go">'
+    '<noscript><button type="submit">Yes, continue</button></noscript>',
+    "form inside the form with the one button": "<div><form><button>Go</button></form></div>",
+    "link beside the form": '</form><a href="/help">Help</a><form>',
     "hidden fields and one submit input": '<noscript><input type="submit" value="Continue">'
     "</noscript>",
     "hidden fields and one button": "<button>Continue</button>",
@@ -640,10 +650,11 @@ class TestFormsThatAsk:
         assert len(str(result)) < 3000
         assert "more" in str(result)
 
-    def test_form_that_passes_a_login_on_goes_beside_another_form(self, headless_auth):
+    @pytest.mark.parametrize("field", ["SAMLResponse", "wresult"])
+    def test_form_that_passes_a_login_on_goes_beside_another_form(self, headless_auth, field):
         page = (
             _form("")
-            .replace('name="state"', 'name="SAMLResponse"')
+            .replace('name="state"', f'name="{field}"')
             .replace(
                 "</body>",
                 '<form action="/search"><input name="q"><button>Find</button></form></body>',
@@ -675,7 +686,11 @@ class TestFormsThatAsk:
     @pytest.mark.parametrize(
         "text",
         [
-            '<!-- <form action="/n"><input type="hidden" name="a" value="1"><form action="/z"></form> -->',
+            # A form that a script writes, on a page with something to choose.
+            "<button onclick='go()'>Accept</button><button>Decline</button><script>function go()"
+            """{d.innerHTML='<form action="/n"><input type="hidden" name="a" value="1"></form>'}"""
+            "</script>",
+            '<!-- <form action="/x"><input type="checkbox" name="agree" value="1"></form> -->',
             '<!-- <formset action="/n"><input type="hidden" name="a" value="1"></form> -->',
             """<script>var t = '<formset action="/n"><input type="hidden" name="a"></form>'</script>""",
         ],
@@ -686,14 +701,15 @@ class TestFormsThatAsk:
         assert "No forms found" in str(result)
         assert post.call_count == 1
 
-    def test_form_in_a_comment_is_no_form(self, headless_auth):
+    def test_form_that_a_script_writes_goes_on(self, headless_auth):
         page = (
-            '<html><body><!-- <form action="/x"><input type="checkbox" name="agree" value="1">'
-            "</form> --><script>f.submit()</script></body></html>"
+            '<html><body><script><!--\ndocument.write(\'<form action="/n">'
+            '<input type="hidden" name="a" value="1"></form>\'); document.forms[0].submit()'
+            "\n//--></script></body></html>"
         )
         result, post = self._login(headless_auth, [_page(self.URL, page), self.DONE])
-        assert "No forms found" in str(result)
-        assert post.call_count == 1
+        assert result == "token"
+        assert post.call_args.kwargs["data"] == {"a": "1"}
 
     def test_page_without_a_form_is_described_too(self, headless_auth):
         page = _page(
