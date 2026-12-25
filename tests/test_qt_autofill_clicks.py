@@ -89,6 +89,22 @@ PAGES = {
         back.onclick = () => {{ log.push("back"); }};
         button.onclick = () => {{ log.push(password.value); button.remove(); return false; }};
         </script>""",
+    # A field for the code that the rules do not fill in: the user does.
+    "form with the box and back, other field": f"""<input name=otc type=tel>
+        <input type=checkbox id=KmsiCheckboxField><input type=button id=idBtn_Back value=Back>
+        {BUTTON}<script>
+        var [code, box, back, button] = document.querySelectorAll("input");
+        back.onclick = () => {{ log.push("back"); }};
+        button.onclick = () => {{ log.push("sent"); button.remove(); return false; }};
+        </script>""",
+    # Keycloak's field for the user name.
+    "form with the box and back, of keycloak": """<form onsubmit="return false">
+        <input id=username><input type=checkbox id=KmsiCheckboxField>
+        <input type=button id=idBtn_Back value=Back><input type=submit id=kc-login></form><script>
+        var [user, box, back, button] = document.querySelectorAll("input");
+        back.onclick = () => { log.push("back"); };
+        button.onclick = () => { log.push(user.value); button.remove(); };
+        </script>""",
     # The id of No is that of "Back" on other screens of that login.
     "back on another screen": f"""<input type=email><input type=button id=idBtn_Back value=Back>
         {BUTTON}<script>
@@ -204,6 +220,8 @@ def test_clicks_on_login_pages():
         "stay signed in, busy page": ["no", False],
         "form with the box and back": ["secret"],
         "form with the box and back, plain field": ["secret"],
+        "form with the box and back, other field": ["sent"],
+        "form with the box and back, of keycloak": ["user"],
         "back on another screen": ["user"],
         "one-time code": ["123456"],
         "button drawn again after input": ["123456"],
@@ -224,4 +242,4 @@ def test_clicks_on_login_pages():
     said = result.stdout + result.stderr
     assert said.count("stay signed in. The answer is no.") == 3
     assert said.count("its button for no was not found") == 1
-    assert said.count("and also a field of the login") == 2
+    assert said.count("and also a field of the login") == 4

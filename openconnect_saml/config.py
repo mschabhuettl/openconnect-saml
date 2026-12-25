@@ -204,15 +204,6 @@ _EARLIER_RULES = [
     {"selector": "input[id=idSIButton9]", "action": "click"},
 ]
 
-# Not a page with a field of the login: a form with that box and a button
-# to go back is sent as before.
-FIELDS = ", ".join(
-    f"{selector}:not([type=hidden])"
-    for selector in [rule["selector"] for rule in _EARLIER_RULES if "fill" in rule]
-    + ["input[name=loginfmt]", "input[type=password]"]
-)
-QUESTION = f":root:has({STAY_SIGNED_IN_BOX}):has({STAY_SIGNED_IN_NO}):not(:has({FIELDS}))"
-
 
 def _microsoft_rules(stay_signed_in):
     """With yes to "Stay signed in?", the rules of 0.31.0 and earlier. With
@@ -245,6 +236,26 @@ _KEYCLOAK_RULES = [
     {"selector": f"{KEYCLOAK_FORM} input[id=otp]", "fill": "totp"},
     {"selector": f"form:has({_KEYCLOAK_FIELDS}) [id=kc-login]", "action": "click"},
 ]
+
+
+# Not a page with a field of the login: a form with that box and a button
+# to go back is sent as before. The fields that the rules fill in, and the
+# other names by which ``--browser chrome`` knows such a field.
+FIELDS = ", ".join(
+    f"{selector}:not([type=hidden])"
+    for selector in [
+        *(rule["selector"] for rule in _EARLIER_RULES if "fill" in rule),
+        "input[type=password]",
+        *(f"input[name={name}]" for name in ("loginfmt", "login", "username", "user")),
+        # with Keycloak's three; not by its rules, a :has() cannot hold another
+        *(f"input[id={name}]" for name in ("username", "password", "otp")),
+        *(f"input[id={name}]" for name in ("Username", "userInput")),
+        "input[autocomplete=username]",
+        "input[name=otc]",
+        "input[name=totp]",
+    ]
+)
+QUESTION = f":root:has({STAY_SIGNED_IN_BOX}):has({STAY_SIGNED_IN_NO}):not(:has({FIELDS}))"
 
 
 def get_default_auto_fill_rules(trust_device=False, stay_signed_in=False):
