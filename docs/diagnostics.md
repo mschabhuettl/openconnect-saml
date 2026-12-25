@@ -98,9 +98,10 @@ clicked, without the values.
 | 22, 23, 24, 25 | Bitwarden, 1Password, pass or KeePassXC is not configured |
 | 26 | A port for `--socks` or `--forward` cannot be opened |
 | 27 | The login was refused, or it was not completed after the password was sent |
-| 130 | Stopped with Ctrl-C |
+| 130 | Stopped with Ctrl-C during the login |
 
 Once the tunnel has started, the exit code of `openconnect` is returned.
+A tunnel that you stop with Ctrl-C ends with 0.
 
 ## Report a problem
 

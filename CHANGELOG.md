@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `--detach` together with `--reconnect` is refused with a message and
+  exit code 2. Before, `--detach` was ignored without a word and the
+  program stayed in the foreground. For a VPN that is kept up in the
+  background, use `openconnect-saml service install`.
+
+### Fixed
+
+- The table of exit codes said 130 for every stop with Ctrl-C. That is
+  the code during the login; a tunnel stopped with Ctrl-C ends with 0.
+
 ## [0.31.0] – 2026-12-25
 
 The login pages of Keycloak are known in all three ways to log in, and a

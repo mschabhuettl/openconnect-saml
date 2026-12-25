@@ -435,6 +435,8 @@ def test_own_script_still_works(client):
     assert wait_for(lambda: is_open(2600))
     assert through(2600) == b"inside:hello\n"
     proc.send_signal(signal.SIGINT)
+    # A tunnel stopped as with Ctrl-C ends with 0 (docs/diagnostics.md).
+    assert proc.wait(30) == 0
 
 
 def test_connection_during_the_login_waits_for_the_vpn(client):

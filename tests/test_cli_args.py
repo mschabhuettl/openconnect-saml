@@ -734,3 +734,27 @@ def test_options_before_another_subcommand_are_refused(capsys):
         cli._subcommand_first(["-l", "INFO", "status", "--json"])
     assert exc.value.code == 2
     assert "'status' must come before its options" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["connect", "work", "--detach", "--reconnect"],
+        ["connect", "work", "--reconnect", "--background"],
+        ["--server", "vpn.example.com", "--reconnect", "--detach"],
+        ["connect", "work", "--reconnect", "--", "--detach"],
+    ],
+)
+def test_detach_with_reconnect_is_refused(argv, capsys, monkeypatch):
+    """Before, --detach was ignored without a word and the program stayed in
+    the foreground."""
+    from unittest.mock import patch
+
+    from openconnect_saml import cli
+
+    monkeypatch.setattr("sys.argv", ["openconnect-saml", *argv])
+    with patch("openconnect_saml.app.run") as run, pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 2
+    assert not run.called
+    assert "--detach and --reconnect cannot be combined" in capsys.readouterr().err
