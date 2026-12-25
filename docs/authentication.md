@@ -230,6 +230,8 @@ Not tried at a real gateway:
 - a login page of Microsoft, in any of the three ways
 - a tunnel without `--socks`, and a tunnel after a login with `--headless`
   or `--browser qt`
+- `--browser chrome` with a shown window
+- stopping a tunnel with SIGTERM
 - the answer yes to the question whether to trust this device
 - the login in your own browser, with the value of the cookie handed
   over by hand

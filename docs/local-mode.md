@@ -86,14 +86,17 @@ Each line is one object:
 | `reconnecting` | The connection is lost and `--reconnect` is trying again. The ports stay the same. |
 | `disconnected` | The end, with `exit_code`. |
 
-To stop it from a script, send it SIGINT as Ctrl-C does: it then ends the
-VPN and exits. Mind one thing in a shell script: a command that the script
-starts with `&` ignores SIGINT. Sent to the program alone, the signal then
-does nothing; sent to its whole process group, it ends only `openconnect`,
-and the program returns that program's exit code. Run the program in the
-foreground of the script instead. Tried this way: with `timeout -s INT 75`
-of GNU coreutils in front of the command, which sends the signal after 75
-seconds and then reports 124 itself.
+To stop it from a script, send the program SIGTERM (`kill PID`) once it has
+reported `connected`: it ends the VPN as Ctrl-C does, reports
+`disconnected` and exits with 0. During the login or the pause before a
+reconnect, SIGTERM just ends the program. `--detach` and later
+`openconnect-saml disconnect` do the same.
+
+Do not use SIGINT for this in a shell script. A command that a script
+starts with `&` normally ignores SIGINT: sent to the program alone, the
+signal does nothing, and sent to its whole process group, it ends only
+`openconnect`. The program then returns that program's exit code, or with
+`--reconnect` logs in again.
 
 If the output ends without `disconnected`, the program was killed, and the VPN
 has ended too. With `--detach` the command prints only the first line and exits

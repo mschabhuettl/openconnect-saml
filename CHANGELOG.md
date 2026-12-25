@@ -98,8 +98,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The pages of Keycloak and the end of a login at a Cisco gateway were
   tried at one real gateway, before the release and not with the released
   package: see "Tried at a real gateway" in `docs/authentication.md` for
-  what was tried and what was not. Everywhere else they were tried only
-  as stand-in pages built like the real ones.
+  what was tried and what was not. Apart from that, only stand-in pages
+  built like the real ones were used.
 - The page by which a gateway passes a login on, and its script, were
   not seen: the stand-in is built from the names of its fields and
   cookies. One real gateway refused the login before `--headless` had
