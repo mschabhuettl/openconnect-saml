@@ -1311,13 +1311,51 @@ class TestTokenOnTheWayBack:
         )
         message = str(result)
         assert (
-            "names the address where the login ends: yes; the cookie that is waited for: yes"
-            in message
+            "names the address where the login ends: yes; the last part of that address: yes; "
+            "the cookie that is waited for: yes" in message
         )
         assert message.count("GET /final 200") == 1
         assert (
             "at /acs: A script on the page names the address where the login ends: yes" in message
         )
+
+    def test_script_that_names_only_the_last_part_and_goes_on_is_followed(self):
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (
+                    200,
+                    [],
+                    "<html><body><script>window.location.href = 'final';</script></body></html>",
+                ),
+                ("GET", "/final"): (
+                    200,
+                    [("Set-Cookie", "token=t0k3n; Path=/")],
+                    "<html><body>done</body></html>",
+                ),
+            }
+        )
+        assert result == "t0k3n"
+
+    def test_message_says_what_a_script_does_and_nothing_of_its_values(self):
+        script = (
+            "var s3cr3t = 'v4lue'; document.cookie = 'other=' + s3cr3t;"
+            "document.forms[0].submit(); location.replace('/+x+/next.html?code=s3cr3t');"
+        )
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (200, [], f"<html><body><script>{script}</script></body></html>"),
+            }
+        )
+        message = str(result)
+        assert (
+            "A script on the page names the address where the login ends: no; "
+            "the last part of that address: no; the cookie that is waited for: no; "
+            "goes to another address: yes; writes a cookie: yes; sends a form: yes; "
+            "scripts from other files: 0; paths it names: /+x+/next.html."
+        ) in message
+        assert "s3cr3t" not in message and "v4lue" not in message
 
     def test_handler_that_goes_on_to_the_final_page_is_followed(self):
         result = self._login(

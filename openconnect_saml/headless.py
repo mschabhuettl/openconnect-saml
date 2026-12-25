@@ -536,7 +536,12 @@ class HeadlessAuthenticator:
                 if (
                     not went_on
                     and self._url_matches(urljoin(current_url, final.path), login_final_url)
-                    and "where the login ends: yes" in scripts
+                    # by its whole path, or by its last part in a script that goes on
+                    and (
+                        "where the login ends: yes" in scripts
+                        or "that address: yes; " in scripts
+                        and "goes to another address: yes" in scripts
+                    )
                     and not self._asks(None, doc)
                 ):
                     went_on = True
@@ -1612,11 +1617,24 @@ class HeadlessAuthenticator:
         if not scripts.strip() and not files:
             return "The page has no script."
         final = urlparse(login_final_url).path
+        last = final.rpartition("/")[2]
+        facts = {
+            "names the address where the login ends": len(final) > 1 and final in scripts,
+            "the last part of that address": bool(last) and last in scripts,
+            "the cookie that is waited for": token_cookie_name in scripts,
+            "goes to another address": bool(
+                re.search(r"location\s*(=|\.\s*(href|replace|assign)\b)", scripts)
+            ),
+            "writes a cookie": bool(re.search(r"document\s*\.\s*cookie\s*=", scripts)),
+            "sends a form": bool(re.search(r"\.\s*submit\s*\(", scripts)),
+        }
+        # Paths that a script names, without what follows a question mark
+        paths = sorted(set(re.findall(r"""["'](/[A-Za-z0-9_+./-]{1,80})["'?]""", scripts)))[:5]
         return (
-            "A script on the page names the address where the login ends: "
-            f"{'yes' if len(final) > 1 and final in scripts else 'no'}; "
-            f"the cookie that is waited for: {'yes' if token_cookie_name in scripts else 'no'}; "
-            f"scripts from other files: {files}."
+            "A script on the page "
+            + "; ".join(f"{what}: {'yes' if true else 'no'}" for what, true in facts.items())
+            + f"; scripts from other files: {files}"
+            + (f"; paths it names: {' '.join(paths)}." if paths else ".")
         )
 
     def _check_cookies_for_token(self, token_cookie_name):
