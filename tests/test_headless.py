@@ -1337,10 +1337,39 @@ class TestTokenOnTheWayBack:
         )
         assert result == "t0k3n"
 
+    @pytest.mark.parametrize(
+        "script",
+        [
+            "var finally_ = 1; location.href = '/logout.html';",
+            "var page = 'final'; if (location.href == page) { stay(); }",
+            "var page = 'final';",
+        ],
+        ids=["part of another word", "an address that is only read", "no going on"],
+    )
+    def test_script_that_does_not_go_on_to_the_final_page_is_not_followed(self, script):
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (200, [], f"<html><body><script>{script}</script></body></html>"),
+            }
+        )
+        assert "No forms found on page and no redirect detected, at /acs." in str(result)
+        assert "GET /final" not in str(result)
+
+    def test_gateway_without_a_final_address_of_its_own_is_not_asked_again(self):
+        page = "<html><body><script>location.replace('/final');</script></body></html>"
+        result = self._login(
+            {("GET", "/final"): (200, [], self.PASS_ON), ("POST", "/acs"): (200, [], page)},
+            start="/final",
+        )
+        assert str(result).count("GET /final 200") == 1
+
     def test_message_says_what_a_script_does_and_nothing_of_its_values(self):
         script = (
             "var s3cr3t = 'v4lue'; document.cookie = 'other=' + s3cr3t;"
             "document.forms[0].submit(); location.replace('/+x+/next.html?code=s3cr3t');"
+            "var a = '/callback/s3cr3t'; var b = '/+x+/t0k3n-s3cr3t-0123456789/page';"
+            "var c = '/+x+/" + "s3cr3t" * 5 + "';"
         )
         result = self._login(
             {
@@ -1353,7 +1382,7 @@ class TestTokenOnTheWayBack:
             "A script on the page names the address where the login ends: no; "
             "the last part of that address: no; the cookie that is waited for: no; "
             "goes to another address: yes; writes a cookie: yes; sends a form: yes; "
-            "scripts from other files: 0; paths it names: /+x+/next.html."
+            "scripts from other files: 0; paths it names: /+x+/next.html /+x+/*/page /+x+/*."
         ) in message
         assert "s3cr3t" not in message and "v4lue" not in message
 

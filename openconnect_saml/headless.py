@@ -535,6 +535,8 @@ class HeadlessAuthenticator:
                 scripts = self._scripts(doc, login_final_url, token_cookie_name)
                 if (
                     not went_on
+                    # A gateway that names no such address of its own has none to go on to.
+                    and not self._url_matches(login_url, login_final_url)
                     and self._url_matches(urljoin(current_url, final.path), login_final_url)
                     # by its whole path, or by its last part in a script that goes on
                     and (
@@ -1602,8 +1604,9 @@ class HeadlessAuthenticator:
 
     @staticmethod
     def _scripts(doc, login_final_url, token_cookie_name) -> str:
-        """Whether the scripts of a page name the address where the login
-        ends, and the cookie that is waited for. Yes or no, nothing of them."""
+        """What the scripts of a page do, for the message about a login that
+        stops there: yes or no to fixed questions, and the paths of the
+        gateway that they name. Nothing else of them."""
         inline = [el.text or "" for el in doc.iter("script")]
         handlers = [
             value
@@ -1613,28 +1616,42 @@ class HeadlessAuthenticator:
             if key.lower().startswith("on")
         ]
         files = len(doc.xpath("//script[@src]"))
-        scripts = " ".join(inline + handlers)
+        scripts = " ".join(inline + handlers).replace("\\/", "/")
         if not scripts.strip() and not files:
             return "The page has no script."
         final = urlparse(login_final_url).path
         last = final.rpartition("/")[2]
         facts = {
             "names the address where the login ends": len(final) > 1 and final in scripts,
-            "the last part of that address": bool(last) and last in scripts,
+            # as the end of a text in quotes, not as part of a word
+            "the last part of that address": bool(last)
+            and bool(re.search(r"""["'/]""" + re.escape(last) + r"""["'?#]""", scripts)),
             "the cookie that is waited for": token_cookie_name in scripts,
             "goes to another address": bool(
-                re.search(r"location\s*(=|\.\s*(href|replace|assign)\b)", scripts)
+                re.search(
+                    r"\blocation\s*(=(?!=)|\.\s*(href\s*=(?!=)|(replace|assign|reload)\s*\())",
+                    scripts,
+                )
             ),
-            "writes a cookie": bool(re.search(r"document\s*\.\s*cookie\s*=", scripts)),
-            "sends a form": bool(re.search(r"\.\s*submit\s*\(", scripts)),
+            "writes a cookie": bool(re.search(r"document\s*\.\s*cookie\s*=(?!=)", scripts)),
+            "sends a form": bool(re.search(r"\.\s*(requestSubmit|submit)\s*\(", scripts)),
         }
-        # Paths that a script names, without what follows a question mark
-        paths = sorted(set(re.findall(r"""["'](/[A-Za-z0-9_+./-]{1,80})["'?]""", scripts)))[:5]
+        # Paths as a Cisco gateway has them (/+CSCOE+/..., /+webvpn+/...), cut
+        # at a question mark; a part that could be a token is not shown.
+        found = dict.fromkeys(re.findall(r"""["'](/\+[A-Za-z0-9_+./-]{1,80})["'?#]""", scripts))
+        paths = [
+            "/".join(
+                "*" if len(part) > 24 or len(re.findall(r"\d", part)) > 2 else part
+                for part in path.split("/")
+            )
+            for path in found
+        ]
+        more = f" and {len(paths) - 5} more" if len(paths) > 5 else ""
         return (
             "A script on the page "
             + "; ".join(f"{what}: {'yes' if true else 'no'}" for what, true in facts.items())
             + f"; scripts from other files: {files}"
-            + (f"; paths it names: {' '.join(paths)}." if paths else ".")
+            + (f"; paths it names: {' '.join(paths[:5])}{more}." if paths else ".")
         )
 
     def _check_cookies_for_token(self, token_cookie_name):
