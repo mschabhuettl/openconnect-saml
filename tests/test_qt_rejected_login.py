@@ -11,6 +11,8 @@ import pytest
 
 pytest.importorskip("PyQt6.QtWebEngineWidgets", exc_type=ImportError)
 
+from tests.keycloak_frames import KEYCLOAK_FRAMES  # noqa: E402
+
 BUTTON = '<input type=submit id=idSIButton9 value="Sign in">'
 OFF_SCREEN = "position: fixed; bottom: 0; right: 0; height: 0; width: 0; opacity: 0"
 
@@ -111,7 +113,7 @@ given = []
 
 class User:
     username = "user@example.com"
-    password = "pw-123"
+    password = None if os.environ.get("NO_PASSWORD") else "pw-123"
     totp_source = "2fauth"
 
     @property
@@ -179,8 +181,16 @@ def run(logins, *options, **env):
     return json.loads(result.stdout.splitlines()[-1])
 
 
-def keycloak_like(first, second, tag, login_tag, ids="kc-trusted-device-"):
-    """Password, one-time code and "Trust this device?" as Keycloak asks them."""
+def keycloak_like(first, second, tag, login_tag, ids="kc-trusted-device-", theme=None):
+    """Password, one-time code and "Trust this device?" as Keycloak asks them.
+    With ``theme`` inside what Keycloak's templates put around every page."""
+
+    def framed(page):
+        if not theme:
+            return page
+        # The harness puts a page into a form: the frame goes around that form.
+        before, after = KEYCLOAK_FRAMES[theme]
+        return f"</form>{before}<form method=post>{page}</form>{after}<form>"
 
     def element(answer):
         attrs = f"type=submit id={ids}{answer} name=trusted-device value={answer}"
@@ -191,9 +201,11 @@ def keycloak_like(first, second, tag, login_tag, ids="kc-trusted-device-"):
     else:
         go = "<button type=submit id=kc-login name=login>Sign In</button>"
     return [
-        f"<input id=username name=username><input id=password name=password type=password>{go}",
-        f"<input id=otp name=otp autocomplete=one-time-code>{go}",
-        f"<p>Trust this device?</p>{element(first)}{element(second)}",
+        framed(
+            f"<input id=username name=username><input id=password name=password type=password>{go}"
+        ),
+        framed(f"<input id=otp name=otp autocomplete=one-time-code>{go}"),
+        framed(f"<p>Trust this device?</p>{element(first)}{element(second)}"),
         "<p>Welcome</p>",
     ]
 
@@ -203,6 +215,8 @@ KEYCLOAK_LOGINS = {
     "no first, buttons": keycloak_like("no", "yes", "button", "button"),
     "yes first, buttons": keycloak_like("yes", "no", "button", "input"),
     "no first, inputs": keycloak_like("no", "yes", "input", "button"),
+    "frame of the base theme": keycloak_like("yes", "no", "input", "input", theme="base"),
+    "frame of v2": keycloak_like("yes", "no", "button", "button", theme="v2"),
 }
 
 
@@ -238,6 +252,27 @@ def test_keycloak_pages_that_are_not_the_login_get_no_click():
     assert set(given) <= {None}
     assert not any(refused.values())
     assert posts == {"consent": [["pw-123"]], "no code saved": [["pw-123"]]}
+
+
+def test_field_nobody_sees_does_not_hold_up_a_login_without_a_password():
+    """The page for the user name is sent on. The one that shows the field
+    for the password is the user's."""
+    name = "user name, then password"
+    posts, refused, _, _ = run({name: LOGINS[name]}, NO_PASSWORD="1")
+    assert posts == {name: [[]]}
+    assert refused == {name: False}
+
+
+def test_field_nobody_sees_that_holds_a_value_gets_no_click_without_a_password():
+    """What the user typed is carried on by the next page: it is not sent again."""
+    name = "password carried on"
+    page = f"<p>Stay signed in?</p><input type=password name=passwd value=typed style='{OFF_SCREEN}'>{BUTTON}"
+    empty = page.replace(" value=typed", "")
+    posts, refused, _, _ = run(
+        {name: [page, "<p>Welcome</p>"], "empty": [empty, "<p>Welcome</p>"]}, NO_PASSWORD="1"
+    )
+    assert posts == {name: [], "empty": [[]]}  # one click on the page whose field is empty
+    assert not any(refused.values())
 
 
 def test_login_without_a_code_page_does_not_ask_for_a_code():

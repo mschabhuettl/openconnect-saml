@@ -18,6 +18,7 @@ from openconnect_saml.headless import (
     HeadlessAuthError,
     LoginRefusedError,
 )
+from tests.keycloak_frames import in_keycloak_frame
 
 
 @pytest.fixture
@@ -835,6 +836,93 @@ class TestTrustThisDevice:
         result, post = self._login(headless_auth, question)
         assert "in the form for the password or the code" in str(result)
         assert post.call_count == 1
+
+    @pytest.mark.parametrize("theme", ["base", "v2"])
+    @pytest.mark.parametrize("trust", [False, True])
+    def test_question_inside_what_keycloak_puts_around_every_page(
+        self, mock_credentials, theme, trust
+    ):
+        auth = HeadlessAuthenticator(credentials=mock_credentials, timeout=5, trust_device=trust)
+        result, post = self._login(
+            auth, in_keycloak_frame(_trust_page("yes", "no", "input"), theme)
+        )
+        assert result == "token"
+        assert post.call_args.kwargs["data"] == {
+            "state": "s1",
+            "trusted-device": "yes" if trust else "no",
+        }
+
+    @pytest.mark.parametrize("theme", ["base", "v2"])
+    @pytest.mark.parametrize(
+        "more",
+        [
+            '<button id="something-else">Other</button>',
+            '<form action="/other" method="post"><input type="submit" value="Other"></form>',
+            '<div id="kc-locale"><form action="/other" method="post"><input type="submit"></form></div>',
+            '<div id="kc-switch-organization-form"><select><option>a</option></select></div>',
+            '<div id="kc-switch-organization-form"><button form="kc-trusted-device-form">x</button></div>',
+            '<div id="kc-switch-organization-form"><button name="delete">x</button></div>',
+            '<input id="kc-switch-organization-form" type="checkbox" form="kc-trusted-device-form">',
+            '<input id="kc-switch-organization-form" type="submit" formaction="/other">',
+            '<iframe id="kc-switch-organization-form"></iframe>',
+            '<form id="kc-switch-organization-form" action="/x" method="post"><button>Accept</button></form>',
+            '<input id="kc-switch-organization-form" type="checkbox">',
+            '<div id="kc-switch-organization-form"><form action="/other"><a href="#">x</a></form></div>',
+            '<div id="kc-switch-organization-form"><input type="checkbox"></div>',
+            '<div id="kc-switch-organization-form"><p contenteditable>x</p></div>',
+        ],
+        ids=[
+            "a button",
+            "a form",
+            "a form in the language menu",
+            "a choice under a known id",
+            "a button for the form of the question under a known id",
+            "a button with a name under a known id",
+            "a field for the form of the question with a known id",
+            "a button that sends elsewhere with a known id",
+            "another page with a known id",
+            "a form with a button under a known id",
+            "a box to tick with a known id",
+            "a form inside a known id",
+            "a box to tick inside a known id",
+            "text to edit inside a known id",
+        ],
+    )
+    def test_anything_else_beside_the_question_still_stops(self, headless_auth, theme, more):
+        question = in_keycloak_frame(_trust_page("yes", "no", "input"), theme)
+        result, post = self._login(headless_auth, question.replace("</body>", f"{more}</body>"))
+        assert "is not sent" in str(result)
+        assert post.call_count == 1
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            lambda page: page.replace(
+                'name="state" value="s1">',
+                'name="state" value="s1"><a id="reset-login" href="/restart">Restart</a>',
+            ),
+            lambda page: page.replace(
+                "</body>",
+                '<button id="reset-login">a</button><button id="reset-login">b</button></body>',
+            ),
+        ],
+        ids=["a known id inside the form of the question", "a known id twice"],
+    )
+    def test_known_id_in_the_wrong_place_still_stops(self, headless_auth, change):
+        result, post = self._login(headless_auth, change(_trust_page("yes", "no", "input")))
+        assert "is not sent" in str(result)
+        assert post.call_count == 1
+
+    def test_form_to_switch_the_organization_does_not_stop_the_answer(self, headless_auth):
+        question = _trust_page("yes", "no", "input").replace(
+            "</body>",
+            '<form id="kc-switch-organization-form" action="/x" method="post"><input type="hidden"'
+            ' name="switch" value="on"><a href="#" onclick="return false">Switch</a></form></body>',
+        )
+        result, post = self._login(headless_auth, question)
+        assert result == "token"
+        assert post.call_args.args[0] == "https://login.example.com/required-action"
+        assert post.call_args.kwargs["data"] == {"state": "s1", "trusted-device": "no"}
 
     def test_default_is_no(self, headless_auth):
         result, post = self._login(headless_auth, _trust_page("yes", "no", "input"))

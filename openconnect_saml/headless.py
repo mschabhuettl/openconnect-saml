@@ -53,6 +53,15 @@ _CONTROLS = (
     "embed",
     "summary",
 )
+# Ids in the frame of Keycloak's login pages, base theme and v2
+_KEYCLOAK_FRAME = (
+    "kc-locale",
+    "login-select-toggle",
+    "kc-attempted-username",
+    "reset-login",
+    "kc-select-try-another-way-form",
+    "kc-switch-organization-form",
+)
 _ROLES = {
     "button",
     "link",
@@ -1125,7 +1134,9 @@ class HeadlessAuthenticator:
             form.xpath(".//*[@id=$id]", id=f"kc-trusted-device-{answer}")
             for answer in (("yes", "no") if self.trust_device else ("no", "yes"))
         )
-        if len(chosen) != 1 or len(other) != 1 or self._asks(form, doc, chosen + other):
+        if len(chosen) != 1 or len(other) != 1:
+            return None
+        if self._asks(form, doc, chosen + other + self._keycloak_frame(doc)):
             return None
         name = chosen[0].get("name")
         kind = (chosen[0].get("type") or "").strip().lower()
@@ -1144,6 +1155,42 @@ class HeadlessAuthenticator:
             **{el.get("name"): el.get("value", "") for el in hidden},
             name: chosen[0].get("value", ""),
         }
+
+    @staticmethod
+    def _keycloak_frame(doc) -> list:
+        """What Keycloak's templates put around every page of a login: the
+        language menu, the user name with the way back to the start, and
+        the form for another way to log in. Each by its own id, outside any
+        other form, and with nothing that a form sends but hidden fields:
+        no name, no field of its own inside, none that belongs to a form
+        elsewhere."""
+        frame = []
+        for name in _KEYCLOAK_FRAME:
+            found = doc.xpath("//*[@id=$id]", id=name)
+            if len(found) != 1 or any(a.tag == "form" for a in found[0].iterancestors()):
+                continue
+            part = [el for el in found[0].iter() if isinstance(el.tag, str)]
+
+            def hidden(el):
+                return el.tag == "input" and (el.get("type") or "").strip().lower() == "hidden"
+
+            if not any(
+                el.tag in ("textarea", "iframe", "object", "embed")
+                or el.get("form") is not None
+                or el.get("formaction") is not None
+                or (el.get("name") is not None and not hidden(el))
+                or el.get("contenteditable", "false").strip().lower() != "false"
+                or (
+                    el is not found[0]
+                    and (el.tag in ("form", "select") or (el.tag == "input" and not hidden(el)))
+                )
+                # A form of the frame is sent by a link, and its one field shows the name.
+                or (el.tag == "button" and found[0].tag == "form" and el.get("type") != "button")
+                or (el.tag == "input" and not hidden(el) and el.get("readonly") is None)
+                for el in part
+            ):
+                frame += part
+        return frame
 
     @staticmethod
     def _asks(form, doc, known=()) -> bool:
