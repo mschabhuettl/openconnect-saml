@@ -96,9 +96,9 @@ reconnect, SIGTERM just ends the program, without that line. With
 Do not use SIGINT for this in a shell script. A command that a script
 starts with `&` normally ignores SIGINT: sent to the program alone, the
 signal does nothing, and sent to its whole process group, it ends only
-`openconnect`. The program then returns that program's exit code, which
-was 0 at a test gateway and 1 at a real one; if it is not 0, `--reconnect`
-logs in again.
+`openconnect`. The program then ends, with exit code 0 at a test gateway
+and 1 at a real one; if it is not 0, `--reconnect` logs in again after a
+pause.
 
 If the output ends without `disconnected`, the program was killed, and the VPN
 has ended too. With `--detach` the command prints only the first line and exits

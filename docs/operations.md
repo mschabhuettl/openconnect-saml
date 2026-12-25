@@ -42,8 +42,9 @@ your input.
 From 0.31.0: if the login works but openconnect ends
 within 30 seconds, three times in a row, the program ends with the exit code of openconnect: another login
 would change nothing. The messages of openconnect say what is wrong, for
-example a missing right to set up the tunnel. With `--local` a tunnel
-whose ports could be used does not count, however short it lived.
+example a missing right to set up the tunnel. With `--socks` or
+`--forward` a tunnel whose ports could be used does not count, however
+short it lived.
 The 30 seconds include an `on_connect` hook and the wait for the sudo
 password: with one that takes that long, the program goes on as before.
 
