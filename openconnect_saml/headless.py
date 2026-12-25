@@ -196,6 +196,8 @@ class HeadlessAuthenticator:
         self.verify_tls = verify_tls
         self.auth_script = auth_script
         self.trust_device = trust_device
+        # The question whether to trust this device has had its answer
+        self._answered = False
         # The one-time code of this login, once a page has asked for it
         self._code_asked = False
         self._code_value = None
@@ -554,6 +556,12 @@ class HeadlessAuthenticator:
                 )
             answer = None if filled else self._known_answer(form, doc)
             if answer is not None:
+                if self._answered:
+                    raise HeadlessAuthError(
+                        f"The login page at {path_for_log(current_url)} asks again whether "
+                        "to trust this device. It is not answered a second time."
+                    )
+                self._answered = True
                 form_data = answer
             elif not filled and self._asks(form, doc):
                 raise HeadlessAuthError(
@@ -1157,7 +1165,11 @@ class HeadlessAuthenticator:
             ):
                 return None
             beside[key] = found
-        known = [*chosen, *other, *form.iter("a"), *self._keycloak_frame(doc)]
+        # A plain link changes nothing in what the answer sends, in the form or beside it.
+        links = [
+            el for el in doc.iter("a") if not any(el.get(key) for key in ("id", "name", "role"))
+        ]
+        known = [*chosen, *other, *links, *self._keycloak_frame(doc)]
         if self._asks(form, doc, known + sum(beside.values(), [])):
             return None
         name = chosen[0].get("name")
@@ -1166,6 +1178,7 @@ class HeadlessAuthenticator:
             (chosen[0].tag, kind) not in (("input", "submit"), ("button", ""), ("button", "submit"))
             or chosen[0].get("formaction") is not None
             or not name
+            or self._disabled(chosen[0])
         ):
             return None
         logger.info(
@@ -1174,16 +1187,25 @@ class HeadlessAuthenticator:
         )
         hidden = form.xpath(".//input[@name][translate(@type, 'HIDEN', 'hiden')='hidden']")
         ticked = [el for el in beside["kcTrustedDeviceConfirmationCheck"] if "checked" in el.attrib]
+        # As a browser sends them: nothing that is switched off, nothing without a name.
+        fields = [
+            *((el, "") for el in hidden + beside["trusted-device-name"]),
+            *((el, "on") for el in ticked),
+        ]
         return {
-            **{el.get("name"): el.get("value", "") for el in hidden},
             **{
-                el.get("name"): el.get("value", "")
-                for el in beside["trusted-device-name"]
-                if el.get("name")
+                el.get("name"): el.get("value", default)
+                for el, default in fields
+                if el.get("name") and not self._disabled(el)
             },
-            **{el.get("name"): el.get("value", "on") for el in ticked if el.get("name")},
             name: chosen[0].get("value", ""),
         }
+
+    @staticmethod
+    def _disabled(el) -> bool:
+        return el.get("disabled") is not None or any(
+            a.tag == "fieldset" and a.get("disabled") is not None for a in el.iterancestors()
+        )
 
     @staticmethod
     def _keycloak_frame(doc) -> list:
