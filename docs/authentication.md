@@ -44,7 +44,7 @@ code.
 If the code expires before the Qt browser has sent it, it gets a new one.
 A password manager can then ask you to unlock it again. If the page asks
 for a code again after one was sent, the program fills in nothing more: go
-on yourself.
+on yourself. A hidden window ends the login there instead.
 
 With the Qt and Chromium browsers you can also use `none` and type the code
 into the login page.
