@@ -297,6 +297,15 @@ class TestMicrosoftLikeLogin:
         assert login(site, steps=4, credentials=credentials) is None
         assert not any("answer" in form for form in site.posts)
 
+    def test_form_whose_fields_are_scrolled_away_is_left_alone(self, serve):
+        """The click on the box scrolls a long page down to it."""
+        box = "<input type=checkbox id=KmsiCheckboxField name=LoginOptions>"
+        site = serve(rejecting_form("<div style='height:1500px'></div>" + box + NO_BUTTON))
+        # Nothing to fill in, so the page is not sent and stays scrolled.
+        credentials = SimpleNamespace(username=None, password=None, totp=None, totp_source="none")
+        assert login(site, steps=4, credentials=credentials) is None
+        assert site.posts == []
+
     def test_question_asked_twice_is_answered_twice(self, serve):
         asked = []
 

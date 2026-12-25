@@ -740,19 +740,22 @@ class ChromeBrowser:
 
     async def _field_on_screen(self) -> bool:
         """The page shows a field for the user name, the password or the
-        code. Not one that the page keeps off the screen."""
+        code. Not one that the page keeps off its left or upper edge, without
+        a size or unseen; one that is only scrolled away counts as shown."""
         fields = ", ".join(_USERNAME_SELECTORS + _PASSWORD_SELECTORS + _TOTP_SELECTORS)
         try:
             return await self._page.evaluate(
                 """(fields) => Array.from(document.querySelectorAll(fields)).some((e) => {
                     const box = e.getBoundingClientRect();
-                    return e.getClientRects().length && box.right > 0 && box.bottom > 0
-                        && getComputedStyle(e).visibility !== "hidden";
+                    return box.width > 0 && box.height > 0
+                        && box.right + scrollX > 0 && box.bottom + scrollY > 0
+                        && e.checkVisibility({checkOpacity: true, checkVisibilityCSS: true,
+                                              opacityProperty: true, visibilityProperty: true});
                 })""",
                 fields,
             )
         except Exception:  # nosec - the page is on its way to another one
-            return True
+            return False  # nothing is clicked in this step: no button is seen either
 
     async def _answers_no(self) -> bool:
         """Whether this is Microsoft's "Stay signed in?" with its button for
