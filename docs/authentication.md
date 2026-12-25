@@ -32,7 +32,7 @@ Choose the source with `--totp-source`, or `totp_source` in a profile:
 | `keepassxc` | A KeePassXC database, with `keepassxc-cli` |
 | `none` | No code. `--no-totp` does the same. |
 
-From 0.31.0 (not yet released): the source is asked when a login page has
+From 0.31.0: the source is asked when a login page has
 a field for the code, and once in a login. The Qt window asks a second
 time only if the code expired before it was sent; Chrome asks again if a
 field could not be filled, or if a second host shows a field for a code
@@ -164,7 +164,7 @@ experimentally.
 
 With other login pages `--headless` fills in the user name, the password
 and the one-time code where it finds fields for them, and follows the
-pages that only pass the login on. From 0.31.0 (not yet released): the
+pages that only pass the login on. From 0.31.0: the
 login pages of Keycloak are known, with its question whether to
 [trust this device](configuration.md#trust-this-device). At a
 page that asks for anything else, such as a choice between two buttons, it

@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.0] – 2026-12-25
+
+The login pages of Keycloak are known in all three ways to log in, and a
+safety fix for `--headless`: it no longer sends a form that it does not
+understand. **This changes what `--headless` does at such a page: read
+"Security" and "Changed".** The code of this version was tried at one
+real gateway before the release; see "Not verified" for what that covers.
+
+### Security
+
+- `--headless` sent every form of a login on its way, also one that it
+  had filled nothing into and that asks you something: with all its
+  fields as they stood and with the value of every `<input type="submit">`
+  in it at once. A page that asks for a decision, such as whether to
+  trust this device or to stay signed in, was thereby answered without
+  you, and which answer it took was up to the page. Now such a form is
+  not sent and the login stops there with a message; the one such
+  question this program knows, Keycloak's whether to trust this device,
+  is answered with no unless you set `trust_device = true`. No case is
+  known in which a page took the old answer as a yes. Affected: every
+  version with `--headless` up to 0.30.1. If you used `--headless` at a
+  login that asks such a question, look at the trusted devices and
+  sessions of your account.
+
 ### Added
 
 - The login pages of Keycloak are known in all three ways to log in
