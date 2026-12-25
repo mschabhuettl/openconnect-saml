@@ -175,6 +175,14 @@ class AutoFillRule(ConfigNode):
 # in December 2026; never tried at Microsoft's page by this project.
 STAY_SIGNED_IN_BOX = "input[id=KmsiCheckboxField]"
 STAY_SIGNED_IN_NO = "input[id=idBtn_Back]"
+# The same page with a field of the login: nobody knows whether Microsoft's
+# question ever comes like that, so it is said.
+FORM_ANSWER = (
+    'The login page has the box and the button for no of "Stay signed in?", and also '
+    "a field of the login. It is handled as before; if this is the question, that "
+    "answers it with yes. To choose yes yourself, set stay_signed_in = true in the "
+    "configuration file."
+)
 # Not a page with a field of the login: a form with that box and a button
 # to go back is sent as before.
 _FIELDS = "input[type=email], input[type=password], input[id=idTxtBx_SAOTCC_OTC]"

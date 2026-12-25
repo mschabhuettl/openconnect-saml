@@ -20,6 +20,7 @@ import structlog
 
 from openconnect_saml import once
 from openconnect_saml.config import (
+    FORM_ANSWER,
     KEYCLOAK_FORM,
     OLD_ANSWER,
     STAY_SIGNED_IN_BOX,
@@ -768,6 +769,9 @@ class ChromeBrowser:
                 return False
             for selector in _USERNAME_SELECTORS + _PASSWORD_SELECTORS + _TOTP_SELECTORS:
                 if await seen(selector):
+                    if "stay" not in self._asked_again and await seen(STAY_SIGNED_IN_NO):
+                        self._asked_again.add("stay")
+                        logger.warning(FORM_ANSWER)
                     return False
             if await self._page.evaluate("window.saidNoToStaySignedIn") is True:
                 return True

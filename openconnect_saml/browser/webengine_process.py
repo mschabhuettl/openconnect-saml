@@ -584,9 +584,10 @@ autoFill();
             # Said with the permit: the page is mostly gone after the click.
             self._says_no = False
             logger.info("The login page asks whether to stay signed in. The answer is no.")
-        if asked and report["question"] == "no button" and self._says_old_answer:
+        if asked and report["question"] != "known" and self._says_old_answer:
             self._says_old_answer = False
-            logger.warning(config.OLD_ANSWER)
+            form = report["question"] == "form"
+            logger.warning(config.FORM_ANSWER if form else config.OLD_ANSWER)
         return "state.asks = false; state.permit = performance.now() + 2000;"
 
     def _good_until(self):

@@ -297,6 +297,47 @@ class TestMicrosoftLikeLogin:
         assert login(site, steps=4, credentials=credentials) is None
         assert not any("answer" in form for form in site.posts)
 
+    @pytest.mark.parametrize(
+        "page, saved",
+        [
+            # the page scrolls inside an element, and the click on the box
+            # scrolls it; nothing to fill in, so it is not sent and stays so
+            ("<div style='height:100vh;overflow:auto'>%s</div>", False),
+            # fields that are not seen, over something drawn in their place
+            ("<style>input[name] { opacity: 0 }</style>%s", True),
+        ],
+    )
+    def test_form_in_other_shapes_is_handled_as_before(self, serve, page, saved, capsys):
+        box = "<input type=checkbox id=KmsiCheckboxField name=LoginOptions>"
+        form = rejecting_form("<div style='height:1500px'></div>" + box + NO_BUTTON)
+
+        def answer(method, path, form_sent):
+            html = form(method, path, form_sent)
+            return html.replace("<body>", "<body>" + page.split("%s")[0]).replace(
+                "</body>", page.split("%s")[1] + "</body>"
+            )
+
+        site = serve(answer)
+        nothing = SimpleNamespace(username=None, password=None, totp=None, totp_source="none")
+        assert login(site, steps=4, credentials=None if saved else nothing) is None
+        sent = {"loginfmt": "user@example.com", "passwd": PASSWORD, "LoginOptions": "on"}
+        assert site.posts == ([sent] if saved else [])
+        said = capsys.readouterr()
+        assert (said.out + said.err).count("and also a field of the login") == 1
+
+    def test_question_with_a_password_field_off_the_screen_is_as_before_and_said(
+        self, serve, capsys
+    ):
+        """Nobody knows whether the question ever comes with such a field.
+        If it does: as in earlier versions, and one warning."""
+        site = serve(microsoft_like(NO_BUTTON + OFF_SCREEN_PASSWORD))
+        login(site, steps=6)
+        assert not any(form.get("answer") == "No" for form in site.posts)
+        assert site.passwords() == [PASSWORD]
+        said = capsys.readouterr()
+        assert (said.out + said.err).count("and also a field of the login") == 1
+        assert "The answer is no" not in said.out + said.err
+
     def test_form_whose_fields_are_scrolled_away_is_left_alone(self, serve):
         """The click on the box scrolls a long page down to it."""
         box = "<input type=checkbox id=KmsiCheckboxField name=LoginOptions>"

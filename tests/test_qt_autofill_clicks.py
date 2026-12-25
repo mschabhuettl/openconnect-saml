@@ -215,3 +215,4 @@ def test_clicks_on_login_pages():
     said = result.stdout + result.stderr
     assert said.count("stay signed in. The answer is no.") == 3
     assert said.count("its button for no was not found") == 1
+    assert said.count("and also a field of the login") == 1
