@@ -1390,6 +1390,11 @@ def _handle_connect(args, parser):
         args.server or args.usergroup
     ):
         parser.error("--profile/--profile-selector and --server/--usergroup are mutually exclusive")
+    if getattr(args, "detach", False) and getattr(args, "reconnect", False):
+        parser.error(
+            "--detach and --reconnect cannot be combined: nothing watches a VPN in the "
+            "background. For one that is kept up, see 'openconnect-saml service install'."
+        )
 
     profile_name = getattr(args, "profile_name", None)
     if profile_name:

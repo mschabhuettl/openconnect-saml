@@ -18,6 +18,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   With `--browser qt` and rules of your own nothing changes: your rules
   decide. If the page has the box of that question but not the known
   button for no, the answer is yes as before and a warning says so.
+- `--detach` together with `--reconnect` is refused with a message and
+  exit code 2. Before, `--detach` was ignored without a word and the
+  program stayed in the foreground. For a VPN that is kept up in the
+  background, use `openconnect-saml service install`. In a unit or script
+  of your own that passes both, remove `--detach`: nothing else changes.
+
+### Fixed
+
+- The table of exit codes said 130 for every stop with Ctrl-C. That is
+  the code during the first login; a tunnel stopped with Ctrl-C ends
+  with 0.
 
 ### Not verified
 
