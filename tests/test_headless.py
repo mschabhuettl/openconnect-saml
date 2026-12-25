@@ -539,6 +539,12 @@ QUESTIONS = {
     "reset button": '<button type="reset">Other</button><input type="submit">',
     "button with an address of its own": '<button formaction="/other">Go</button>',
     "element that acts as a button": '<div role="button">No</div><input type="submit">',
+    "element with a click of its own": '<span onclick="no()">No</span><input type="submit">',
+    "text to edit": '<div contenteditable="true"></div><input type="submit">',
+    "area of an image": '<map><area href="/no"></map><input type="submit">',
+    "object": '<object data="/prompt"></object><input type="submit">',
+    "button outside every form": "<button>Yes</button></form><button>No</button><form>",
+    "form inside the form": "<div><form><button>A</button></form></div><button>B</button>",
     "frame": '<iframe src="/prompt"></iframe><input type="submit">',
     "two forms with a button each": "<button>Yes</button></form>"
     '<form action="/no"><button>No</button>',
@@ -550,6 +556,10 @@ QUESTIONS = {
 }
 REDIRECTS = {
     "hidden fields only": "",
+    "sign that it is working": '<div class="spinner" role="status"></div>'
+    '<table role="presentation"></table>',
+    "button that says it is one": '<button role="button" onclick="this.disabled=true">'
+    "Continue</button>",
     "types in capitals": '<input TYPE="HIDDEN" name="h" value="1"><input TYPE="SUBMIT">',
     "one image to click": '<input type="image" src="/go.png">',
     "button that names its own form": '<button form="f">Continue</button>',
@@ -646,8 +656,34 @@ class TestFormsThatAsk:
     def test_password_page_without_a_saved_password_says_so(self, headless_auth):
         headless_auth.credentials.password = None
         page = '<html><body><form action="/p"><input type="password" name="p"></form></body></html>'
+        with (
+            patch.object(headless_auth.session, "get", return_value=_page(self.URL, page)),
+            patch.object(headless_auth.session, "post") as post,
+            pytest.raises(HeadlessAuthError, match="not saved"),
+        ):
+            headless_auth._auto_authenticate(self.URL, "https://vpn.example.com/final", "t")
+        post.assert_not_called()
+
+    @pytest.mark.parametrize("field", ["SAMLRequest", "state"])
+    def test_two_forms_to_choose_between_are_a_question(self, headless_auth, field):
+        one = f'<form action="/{{}}"><input type="hidden" name="{field}" value="x"><button>Go</button></form>'
+        page = f"<html><body>{one.format('a')}{one.format('b')}</body></html>"
         result, post = self._login(headless_auth, [_page(self.URL, page), self.DONE])
-        assert "not saved" in str(result)
+        assert "is not sent" in str(result)
+        assert post.call_count == 1
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            '<!-- <form action="/n"><input type="hidden" name="a" value="1"><form action="/z"></form> -->',
+            '<!-- <formset action="/n"><input type="hidden" name="a" value="1"></form> -->',
+            """<script>var t = '<formset action="/n"><input type="hidden" name="a"></form>'</script>""",
+        ],
+    )
+    def test_text_that_only_looks_like_a_form_is_no_form(self, headless_auth, text):
+        page = f"<html><body>{text}<script>f.submit()</script></body></html>"
+        result, post = self._login(headless_auth, [_page(self.URL, page), self.DONE])
+        assert "No forms found" in str(result)
         assert post.call_count == 1
 
     def test_form_in_a_comment_is_no_form(self, headless_auth):
