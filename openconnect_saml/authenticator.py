@@ -106,6 +106,7 @@ class Authenticator:
         client_os=None,
         strap=False,
         group_selector=None,
+        trust_device=False,
     ):
         self.host = host
         # Optional callback ``(groups, selected, requested) -> str | None``
@@ -119,6 +120,7 @@ class Authenticator:
         self.chrome_channel = chrome_channel
         self.chrome_executable = chrome_executable
         self.chrome_user_data_dir = chrome_user_data_dir
+        self.trust_device = trust_device
         self.credentials = credentials
         self.version = version
         # Resolve once: the User-Agent and both config-auth bodies must
@@ -318,6 +320,7 @@ class Authenticator:
                 allowed_hosts=getattr(self, "allowed_hosts", None),
                 verify_tls=getattr(self, "verify_tls", True),
                 auth_script=getattr(self, "auth_script", None),
+                trust_device=self.trust_device,
             )
             return await headless.authenticate(auth_request_response)
 
@@ -331,6 +334,7 @@ class Authenticator:
                 channel=self.chrome_channel,
                 executable_path=self.chrome_executable,
                 user_data_dir=self.chrome_user_data_dir,
+                trust_device=self.trust_device,
             ) as browser:
                 cookies = await browser.authenticate_at(
                     url=str(auth_request_response.login_url),

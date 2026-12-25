@@ -1,0 +1,103 @@
+"""The built-in rules of ``--browser qt`` and the configuration file."""
+
+import pytest
+import toml
+
+from openconnect_saml import config
+from openconnect_saml.config import AutoFillRule, Config
+
+# What every version up to 0.30.1 wrote into the file at the first save.
+EARLIER = [
+    {"selector": "div[id=passwordError]", "action": "stop"},
+    {"selector": "input[type=email]", "fill": "username"},
+    {"selector": "input[name=passwd]", "fill": "password"},
+    {"selector": "input[data-report-event=Signin_Submit]", "action": "click"},
+    {"selector": "div[data-value=PhoneAppOTP]", "action": "click"},
+    {"selector": "a[id=signInAnotherWay]", "action": "click"},
+    {"selector": "input[id=idTxtBx_SAOTCC_OTC]", "fill": "totp"},
+    {"selector": "div[data-value=PhoneAppNotification]", "action": "click"},
+    {"selector": "input[id=KmsiCheckboxField]", "action": "click"},
+    {"selector": "input[id=idSIButton9]", "action": "click"},
+]
+
+
+@pytest.fixture
+def cfg_file(tmp_path, monkeypatch):
+    path = tmp_path / "config.toml"
+    monkeypatch.setenv(config.CONFIG_ENV_VAR, str(path))
+    monkeypatch.setattr(config, "_unreadable_path", None)
+    return path
+
+
+def _selectors(rules):
+    return [rule.selector for rule in rules["https://*"]]
+
+
+def test_new_file_does_not_hold_the_built_in_rules(cfg_file):
+    config.save(config.load())
+    assert "auto_fill_rules" not in toml.load(cfg_file)
+    assert "trust_device" not in toml.load(cfg_file)
+
+
+def test_file_of_an_earlier_version_gets_the_rules_of_this_one(cfg_file):
+    cfg_file.write_text(
+        toml.dumps({"schema_version": 2, "auto_fill_rules": {"https://*": EARLIER}})
+    )
+    cfg = config.load()
+    assert any(s.endswith(" [id=kc-login]") for s in _selectors(cfg.fill_rules()))
+    assert "input[id=idSIButton9]" in _selectors(cfg.fill_rules())
+    config.save(cfg)
+    assert "auto_fill_rules" not in toml.load(cfg_file)
+
+
+@pytest.mark.parametrize(
+    "own",
+    [
+        {"https://*": [*EARLIER, {"selector": "#mine", "action": "click"}]},
+        {"https://*": EARLIER[1:]},
+        {"https://login.example.com/*": EARLIER},
+        {"https://*": [{"selector": "input[type=submit]", "action": "click"}]},
+        {"https://*": []},
+    ],
+)
+def test_rules_of_the_user_stay_as_they_are(cfg_file, own):
+    cfg_file.write_text(toml.dumps({"schema_version": 2, "auto_fill_rules": own}))
+    cfg = config.load()
+    expected = {name: [AutoFillRule(**rule) for rule in rules] for name, rules in own.items()}
+    assert cfg.fill_rules() == expected
+    cfg.trust_device = True
+    assert cfg.fill_rules() == expected
+    config.save(cfg)
+    written = toml.load(cfg_file)["auto_fill_rules"]
+    assert {
+        name: [{k: v for k, v in rule.items() if v is not None} for rule in rules]
+        for name, rules in written.items()
+    } == own
+
+
+@pytest.mark.parametrize("value", ['"no"', '"false"', '"true"', "1", "0", '"yes"'])
+def test_only_a_plain_true_means_yes(cfg_file, value):
+    cfg_file.write_text(f"schema_version = 2\ntrust_device = {value}\n")
+    assert config.load().trust_device is False
+
+
+def test_list_with_the_yes_answer_written_by_the_user_stays(cfg_file):
+    own = config.get_default_auto_fill_rules(trust_device=True)
+    cfg_file.write_text(toml.dumps({"schema_version": 2, "auto_fill_rules": own}))
+    cfg = config.load()
+    assert "[id=kc-trusted-device-yes]" in _selectors(cfg.fill_rules())
+    config.save(cfg)
+    assert "auto_fill_rules" in toml.load(cfg_file)
+
+
+def test_answer_to_trust_this_device_is_no_unless_the_file_says_yes(cfg_file):
+    assert "[id=kc-trusted-device-no]" in _selectors(Config().fill_rules())
+    assert "[id=kc-trusted-device-yes]" not in _selectors(Config().fill_rules())
+    cfg_file.write_text("schema_version = 2\ntrust_device = true\n")
+    cfg = config.load()
+    assert cfg.trust_device is True
+    assert "[id=kc-trusted-device-yes]" in _selectors(cfg.fill_rules())
+    assert "[id=kc-trusted-device-no]" not in _selectors(cfg.fill_rules())
+    config.save(cfg)
+    assert toml.load(cfg_file)["trust_device"] is True
+    assert "auto_fill_rules" not in toml.load(cfg_file)

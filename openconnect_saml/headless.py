@@ -163,6 +163,7 @@ class HeadlessAuthenticator:
         allowed_hosts: list[str] | None = None,
         verify_tls: bool = True,
         auth_script: str | None = None,
+        trust_device: bool = False,
     ):
         self.proxy = proxy
         self.credentials = credentials
@@ -177,6 +178,7 @@ class HeadlessAuthenticator:
         self.allowed_hosts: list[str] | None = list(allowed_hosts) if allowed_hosts else None
         self.verify_tls = verify_tls
         self.auth_script = auth_script
+        self.trust_device = trust_device
         # The values that went into a request, by kind
         self._given: dict[str, set[str]] = {}
         self.session = self._create_session()
@@ -516,7 +518,16 @@ class HeadlessAuthenticator:
             # to choose, like the ones that pass a login on between servers.
             if not filled and "nothing" in wanted:
                 raise HeadlessAuthError("The login page asks for a password that is not saved.")
-            if not filled and self._asks(form, doc):
+            if filled and form.xpath(".//*[starts-with(@id, 'kc-trusted-device-')]"):
+                raise HeadlessAuthError(
+                    f"The login page at {url_for_log(current_url)} asks whether to trust "
+                    "this device in the form for the password or the code. It is not sent. "
+                    f"{self._structure(doc)}"
+                )
+            answer = None if filled else self._known_answer(form, doc)
+            if answer is not None:
+                form_data = answer
+            elif not filled and self._asks(form, doc):
                 raise HeadlessAuthError(
                     f"The login page at {url_for_log(current_url)} has a form that asks "
                     "for something this program has no answer to. It is not sent. "
@@ -1096,14 +1107,43 @@ class HeadlessAuthenticator:
             )
         return None
 
+    def _known_answer(self, form, doc):
+        """What to send for a page whose question is known, or None. That is
+        Keycloak's "Trust this device?": two elements with ids of their own,
+        of which the one that was chosen is sent, and nothing else to act on."""
+        chosen, other = (
+            form.xpath(".//*[@id=$id]", id=f"kc-trusted-device-{answer}")
+            for answer in (("yes", "no") if self.trust_device else ("no", "yes"))
+        )
+        if len(chosen) != 1 or len(other) != 1 or self._asks(form, doc, chosen + other):
+            return None
+        name = chosen[0].get("name")
+        kind = (chosen[0].get("type") or "").strip().lower()
+        if (
+            (chosen[0].tag, kind) not in (("input", "submit"), ("button", ""), ("button", "submit"))
+            or chosen[0].get("formaction") is not None
+            or not name
+        ):
+            return None
+        logger.info(
+            "The login page asks whether to trust this device. Answered: "
+            + ("yes" if self.trust_device else "no")
+        )
+        hidden = form.xpath(".//input[@name][translate(@type, 'HIDEN', 'hiden')='hidden']")
+        return {
+            **{el.get("name"): el.get("value", "") for el in hidden},
+            name: chosen[0].get("value", ""),
+        }
+
     @staticmethod
-    def _asks(form, doc) -> bool:
+    def _asks(form, doc, known=()) -> bool:
         """True if the page has more than hidden fields and one element that
         sends a form: something to type, to tick, to click or to choose
         between, in a form or beside it. Only a form that carries a finished
         login back (``SAMLResponse``, ``wresult``) is looked at alone, and
         one that passes a login on (``SAMLRequest``) if it is the only form.
-        ``form`` is None for a page of which no form is known."""
+        ``form`` is None for a page of which no form is known. ``known`` are
+        elements that the caller has an answer for."""
         names = set(form.fields) if form is not None else set()
         alone = {"SAMLResponse", "wresult"} & names or (
             "SAMLRequest" in names and len(doc.forms) == 1
@@ -1121,7 +1161,7 @@ class HeadlessAuthenticator:
             elements = [*doc.iter()]
         senders = []
         for el in elements:
-            if not isinstance(el.tag, str):  # a comment
+            if not isinstance(el.tag, str) or el in known:  # a comment
                 continue
             kind = (el.get("type") or "").strip().lower()
             if el.tag == "input" and kind == "hidden":
@@ -1144,7 +1184,8 @@ class HeadlessAuthenticator:
         with_scripts = [
             el for el in senders if not any(a.tag == "noscript" for a in el.iterancestors())
         ]
-        return len(with_scripts or senders) > 1
+        # The known elements are the choice already: nothing else may send.
+        return len(with_scripts or senders) > (0 if known else 1)
 
     @staticmethod
     def _structure(doc) -> str:

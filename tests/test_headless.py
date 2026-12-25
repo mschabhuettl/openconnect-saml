@@ -761,6 +761,102 @@ class TestFormsThatAsk:
         assert '<a id="back">' in str(result)
 
 
+def _trust_page(first, second, tag):
+    """The question of Keycloak whether to trust this device, as a stand-in."""
+
+    def element(answer):
+        if tag == "input":
+            return f'<input type="submit" id="kc-trusted-device-{answer}" name="trusted-device" value="{answer}">'
+        return f'<button type="submit" id="kc-trusted-device-{answer}" name="trusted-device" value="{answer}">{answer}</button>'
+
+    return (
+        '<html><body><form id="kc-trusted-device-form" method="post" '
+        'action="https://login.example.com/required-action">'
+        f'<input type="hidden" name="state" value="s1">{element(first)}{element(second)}'
+        "</form></body></html>"
+    )
+
+
+class TestTrustThisDevice:
+    """The page of Keycloak that asks whether to trust this device is answered
+    with its own buttons: no, unless the user has said yes."""
+
+    URL = "https://login.example.com/login"
+    DONE = _page("https://vpn.example.com/final", "<html><body>done</body></html>")
+
+    def _login(self, auth, question):
+        with (
+            patch.object(auth.session, "get", return_value=_page(self.URL, LOGIN_FORM)),
+            patch.object(
+                auth.session, "post", side_effect=[_page(self.URL, question), self.DONE]
+            ) as post,
+            patch.object(auth, "_extract_token", return_value="token"),
+        ):
+            try:
+                result = auth._auto_authenticate(self.URL, "https://vpn.example.com/final", "t")
+            except HeadlessAuthError as exc:
+                result = exc
+        return result, post
+
+    @pytest.mark.parametrize("tag", ["input", "button"])
+    @pytest.mark.parametrize("order", [("yes", "no"), ("no", "yes")])
+    @pytest.mark.parametrize("trust", [False, True])
+    def test_answer_is_the_one_asked_for(self, mock_credentials, order, tag, trust):
+        auth = HeadlessAuthenticator(credentials=mock_credentials, timeout=5, trust_device=trust)
+        result, post = self._login(auth, _trust_page(*order, tag))
+        assert result == "token"
+        assert post.call_args.kwargs["data"] == {
+            "state": "s1",
+            "trusted-device": "yes" if trust else "no",
+        }
+        assert post.call_args.args[0] == "https://login.example.com/required-action"
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            (
+                'name="trusted-device" value="no"',
+                'formaction="/skip" name="trusted-device" value="no"',
+            ),
+            ('type="submit" id="kc-trusted-device-no"', 'type="button" id="kc-trusted-device-no"'),
+        ],
+    )
+    def test_answer_that_would_go_another_way_is_not_sent(self, headless_auth, change):
+        question = _trust_page("yes", "no", "button").replace(*change)
+        assert question != _trust_page("yes", "no", "button")
+        result, post = self._login(headless_auth, question)
+        assert "is not sent" in str(result)
+        assert post.call_count == 1
+
+    def test_question_in_the_form_for_the_code_is_not_answered(self, headless_auth):
+        question = _trust_page("yes", "no", "input").replace(
+            "</form>", '<input type="text" name="otc"></form>'
+        )
+        result, post = self._login(headless_auth, question)
+        assert "in the form for the password or the code" in str(result)
+        assert post.call_count == 1
+
+    def test_default_is_no(self, headless_auth):
+        result, post = self._login(headless_auth, _trust_page("yes", "no", "input"))
+        assert post.call_args.kwargs["data"]["trusted-device"] == "no"
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            ('name="trusted-device" value="no"', 'value="no"'),  # nothing to send for it
+            ('id="kc-trusted-device-yes"', 'id="other"'),  # not the page that is known
+            ("</form>", '<input type="checkbox" name="days"></form>'),  # asks more than that
+            ("</form>", '</form><form action="/x"><button>Other</button></form>'),
+        ],
+    )
+    def test_page_that_differs_is_not_answered(self, headless_auth, change):
+        question = _trust_page("yes", "no", "input").replace(*change)
+        assert question != _trust_page("yes", "no", "input")
+        result, post = self._login(headless_auth, question)
+        assert "is not sent" in str(result)
+        assert post.call_count == 1
+
+
 class TestAsyncAuthenticate:
     """Test the main async authenticate method."""
 

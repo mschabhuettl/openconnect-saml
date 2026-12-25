@@ -19,6 +19,7 @@ from urllib.parse import quote, quote_plus, urlparse
 import structlog
 
 from openconnect_saml import once
+from openconnect_saml.config import KEYCLOAK_FORM
 from openconnect_saml.redact import url_for_log
 
 if TYPE_CHECKING:
@@ -48,9 +49,11 @@ _TOTP_SELECTORS = [
     "input[id=idTxtBx_SAOTCC_OTC]",
     "input[name=otc]",
     "input[name=totp]",
+    f"{KEYCLOAK_FORM} input[id=otp]",
 ]
 
 _SUBMIT_SELECTORS = [
+    "[id=kc-login]",  # Keycloak
     "input[data-report-event=Signin_Submit]",
     "input[id=idSIButton9]",
     "input[type=submit]",
@@ -62,6 +65,9 @@ _CLICK_SELECTORS = [
     "a[id=signInAnotherWay]",
     "input[id=KmsiCheckboxField]",
 ]
+
+# Keycloak's "Trust this device?": yes, no.
+_TRUST_SELECTORS = ["[id=kc-trusted-device-yes]", "[id=kc-trusted-device-no]"]
 
 _MFA_CHALLENGE_SELECTORS = [
     "text=/number matching/i",
@@ -194,8 +200,10 @@ class ChromeBrowser:
         channel: str | None = None,
         executable_path: str | None = None,
         user_data_dir: str | None = None,
+        trust_device: bool = False,
     ):
         self.headless = headless
+        self.trust_device = trust_device
         self.proxy = proxy
         self.timeout = timeout
         self.channel = channel
@@ -423,7 +431,15 @@ class ChromeBrowser:
                 # while the email screen is still displayed, so the password
                 # is filled in one step before its screen needs the click.
                 # A click there could send it a second time.
-                if not await self._holds_sent():
+                if await self._visible(_TRUST_SELECTORS):
+                    # Keycloak's "Trust this device?": its own button for the
+                    # answer, once, and no other click on that page. Not on a
+                    # page that also has to do with the password or the code.
+                    secrets = [sel for _what, selectors in _SECRETS for sel in selectors]
+                    if not await self._holds_sent() and not await self._visible(secrets):
+                        answer = _TRUST_SELECTORS[0 if self.trust_device else 1]
+                        await self._try_click_selectors([answer], clicked_selectors)
+                elif not await self._holds_sent():
                     await self._try_click_selectors(helper_selectors, clicked_selectors)
                     if await self._submit_wanted(filled_any):
                         await self._try_click_selectors(_SUBMIT_SELECTORS, set())
@@ -438,6 +454,15 @@ class ChromeBrowser:
         self.cookies = {c["name"]: c["value"] for c in cookies}
         self.url = self._page.url
         return self.cookies
+
+    async def _visible(self, selectors) -> bool:
+        for sel in selectors:
+            try:
+                if await self._page.locator(sel).first.is_visible(timeout=100):
+                    return True
+            except Exception:  # nosec
+                continue
+        return False
 
     async def _cookie(self, name):
         for cookie in await self._context.cookies() if name else []:

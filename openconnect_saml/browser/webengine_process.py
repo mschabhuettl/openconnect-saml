@@ -164,7 +164,7 @@ class Process(multiprocessing.Process):
             pass
 
         force_python_execution.timeout.connect(ignore)
-        web = WebBrowser(cfg.auto_fill_rules, self._states.put, profile)
+        web = WebBrowser(cfg.fill_rules(), self._states.put, profile)
         web.resize(self.window_width, self.window_height)
 
         startup_info = self._commands.get()
@@ -768,6 +768,12 @@ def get_selectors(rules, credentials):
                 logger.warning("Unknown value to fill in", type=rule.fill, possibilities=FILLS)
             elif not getattr(credentials, rule.fill, None):
                 logger.warning("Credential info not available", type=rule.fill)
+                if rule.fill != "username":
+                    # The user types it: nothing is clicked while the field is there.
+                    statements.append(
+                        f"if (Array.from(document.querySelectorAll({selector})).some(shown))"
+                        " { waiting = true; }"
+                    )
             elif rule.fill == "username":
                 value = json.dumps(credentials.username)
                 statements.append(

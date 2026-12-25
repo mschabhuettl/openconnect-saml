@@ -89,7 +89,31 @@ The browser goes through the rules once a second. It fills in all fields
 first, then clicks the first button that matches and waits at least 5
 seconds before the next click. `stop` ends this for the page.
 
-Your rules replace the built-in ones, which are made for Microsoft logins.
+Your rules replace the built-in ones, which are made for the login pages
+of Microsoft and, from 0.31.0 (not yet released), of Keycloak.
+
+From 0.31.0 (not yet released): the built-in rules are no longer written
+into the file. A file that holds the built-in rules of an earlier version
+unchanged gets the ones of the version you run; rules you wrote or changed
+stay as they are.
+
+## Trust this device?
+
+From 0.31.0 (not yet released). Some login pages ask after the one-time
+code whether to trust this device, so that the code is not asked for a
+while. The program knows this page of Keycloak and answers no. To answer
+yes, put this at the top of the file, before the first section:
+
+```toml
+trust_device = true
+```
+
+Only a plain `true` means yes. A version before 0.31.0 does not know this
+setting and runs without the whole file if it finds it.
+
+This holds for all three ways to log in. With `--browser qt` it has no
+effect when you use rules of your own. The answer only lasts where the
+browser keeps its data between logins; with `--headless` it never does.
 
 ## Old files
 
