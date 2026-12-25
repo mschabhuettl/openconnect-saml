@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import http.server
 import re
 import socket
 import threading
@@ -1139,6 +1140,125 @@ class TestCodeIsAskedForOnce:
         ):
             auth._auto_authenticate(self.URL, "https://vpn.example.com/final", "t")
         assert credentials.asked == 1
+
+
+class _Gateway(http.server.BaseHTTPRequestHandler):
+    """A login that ends at the gateway, which sends the browser on from the
+    page the client waits for to a page of its own, and takes the token back."""
+
+    pages: dict = {}
+
+    def answer(self):
+        status, headers, body = self.pages[self.command, self.path]
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.send_response(status)
+        for name, value in headers:
+            self.send_header(name, value)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body.encode())
+
+    do_GET = do_POST = answer
+
+    def log_message(self, *args):
+        pass
+
+
+class TestTokenOnTheWayBack:
+    PASS_ON = (
+        '<html><body><form method="post" action="/acs">'
+        '<input type="hidden" name="SAMLResponse" value="r"></form></body></html>'
+    )
+
+    def _login(self, pages):
+        handler = type("Handler", (_Gateway,), {"pages": pages})
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        at = f"http://127.0.0.1:{server.server_port}"
+        credentials = MagicMock(username="user", password="testpass123", totp="123456")
+        auth = HeadlessAuthenticator(credentials=credentials, timeout=5)
+        try:
+            return auth._auto_authenticate(f"{at}/login", f"{at}/final", "token")
+        except HeadlessAuthError as exc:
+            return exc
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_token_that_the_next_page_takes_back_is_read_at_the_final_page(self):
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (
+                    302,
+                    [("Location", "/final"), ("Set-Cookie", "token=t0k3n; Path=/")],
+                    "",
+                ),
+                ("GET", "/final"): (
+                    302,
+                    [("Location", "/portal"), ("Set-Cookie", "token=; Path=/; Max-Age=0")],
+                    "",
+                ),
+                ("GET", "/portal"): (200, [], "<html><body>Portal</body></html>"),
+            }
+        )
+        assert result == "t0k3n"
+
+    def test_token_set_at_the_final_page_itself_is_read_there(self):
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (302, [("Location", "/final")], ""),
+                ("GET", "/final"): (
+                    302,
+                    [("Location", "/portal"), ("Set-Cookie", "token=t0k3n; Path=/final")],
+                    "",
+                ),
+                ("GET", "/portal"): (
+                    200,
+                    [("Set-Cookie", "token=; Path=/final; Max-Age=0")],
+                    "<html><body>Portal</body></html>",
+                ),
+            }
+        )
+        assert result == "t0k3n"
+
+    def test_token_of_a_way_that_never_reached_the_final_page_is_not_taken(self):
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (
+                    302,
+                    [("Location", "/elsewhere"), ("Set-Cookie", "token=t0k3n; Path=/")],
+                    "",
+                ),
+                ("GET", "/elsewhere"): (
+                    302,
+                    [("Location", "/portal"), ("Set-Cookie", "token=; Path=/; Max-Age=0")],
+                    "",
+                ),
+                ("GET", "/portal"): (200, [], "<html><body>Portal</body></html>"),
+            }
+        )
+        assert isinstance(result, HeadlessAuthError)
+
+    def test_message_names_the_way_to_the_page_without_any_value(self):
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (
+                    302,
+                    [("Location", "/final?code=s3cr3t"), ("Set-Cookie", "other=s3cr3t; Path=/")],
+                    "",
+                ),
+                ("GET", "/final?code=s3cr3t"): (302, [("Location", "/portal")], ""),
+                ("GET", "/portal"): (200, [], "<html><body>Portal</body></html>"),
+            }
+        )
+        message = str(result)
+        assert "POST /acs 302 (sets other), GET /final 302, GET /portal 200" in message
+        assert "s3cr3t" not in message and "127.0.0.1" not in message
 
 
 class TestAsyncAuthenticate:

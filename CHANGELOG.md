@@ -60,6 +60,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `--headless`: the session is read at the address the gateway names for
+  the end of the login. A gateway that sends a browser on from there to a
+  page of its own and takes the session back no longer ends the login
+  with "No forms found". The message about a page that stops a login
+  also says which requests led there: method, path, status and the names
+  of the cookies set, no values.
 - `--browser qt`: a one-time code that expires in the moment before its
   click is not sent any more. A new one is written first.
 

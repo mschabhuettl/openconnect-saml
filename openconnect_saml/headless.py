@@ -472,6 +472,10 @@ class HeadlessAuthenticator:
                 if token:
                     logger.info("Headless authentication successful")
                     return token
+            token = self._token_on_the_way(resp, login_final_url, token_cookie_name)
+            if token:
+                logger.info("Headless authentication successful (on the way)")
+                return token
 
             # Check for token in cookies
             token = self._check_cookies_for_token(token_cookie_name)
@@ -510,7 +514,7 @@ class HeadlessAuthenticator:
 
                 raise HeadlessAuthError(
                     f"No forms found on page and no redirect detected, at "
-                    f"{path_for_log(current_url)}. {self._structure(doc)}"
+                    f"{path_for_log(current_url)}. {self._structure(doc)} {self._way(resp)}"
                 )
 
             # Process the first relevant form
@@ -571,7 +575,7 @@ class HeadlessAuthenticator:
                 raise HeadlessAuthError(
                     f"The login page at {path_for_log(current_url)} has a form that asks "
                     "for something this program has no answer to. It is not sent. "
-                    f"{self._structure(doc)}"
+                    f"{self._structure(doc)} {self._way(resp)}"
                 )
 
             if not filled:
@@ -1479,6 +1483,31 @@ class HeadlessAuthenticator:
         if token_cookie_name in resp.cookies:
             return resp.cookies[token_cookie_name]
         return self._check_cookies_for_token(token_cookie_name)
+
+    def _token_on_the_way(self, resp, login_final_url, token_cookie_name):
+        """The token as it was when the request passed the final address. A
+        browser client stops there; a gateway can send a browser on from
+        there and take the token back."""
+        token = None
+        for hop in [*resp.history, resp]:
+            token = hop.cookies.get(token_cookie_name) or token
+            if token and self._url_matches(hop.url, login_final_url):
+                return token
+        return None
+
+    @staticmethod
+    def _way(resp) -> str:
+        """The requests that led to a page, for the message about a login that
+        stops there: method, path, status and the names of the cookies each
+        answer set. No values, no servers."""
+        hops = []
+        for hop in [*resp.history, resp][-10:]:
+            names = sorted(
+                re.sub(r"[^A-Za-z0-9_.:-]", "?", cookie.name)[:40] for cookie in hop.cookies
+            )
+            sets = f" (sets {', '.join(names[:10])})" if names else ""
+            hops.append(f"{hop.request.method} {path_for_log(hop.url)} {hop.status_code}{sets}")
+        return f"The way there: {', '.join(hops)}."
 
     def _check_cookies_for_token(self, token_cookie_name):
         """Check session cookies for the SSO token."""
