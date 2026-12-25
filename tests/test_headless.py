@@ -1376,7 +1376,10 @@ class TestTokenOnTheWayBack:
             '<html><body><form method="post" action="/index">'
             '<input type="hidden" name="csrf" value=""><input type="hidden" name="tgroup" value="x">'
             '<input type="hidden" name="s3cr3t&lt;" value="s3cr3t-value">'
+            '<input type="hidden" name="9f86d081884c7d65" value="1">'
             '</form><script src="/+x+/go.js?v=s3cr3t"></script>'
+            '<script src="https://other.example/+x+/other.js"></script>'
+            '<script src="/+x+/t0k3n-s3cr3t-0123456789/a.js"></script>'
             "<script>f.csrf.value = document.cookie; f.submit();</script></body></html>"
         )
         result = self._login(
@@ -1387,12 +1390,43 @@ class TestTokenOnTheWayBack:
             }
         )
         message = str(result)
-        assert "sent the fields: csrf (empty), s3cr3t?, tgroup, POST /index 200" in message
+        assert "sent the fields: *, csrf (empty), s3cr3t?, tgroup, POST /index 200" in message
         assert (
-            "reads cookies: yes; sends a form: yes; scripts from other files: 1 (/+x+/go.js)"
-            in (message)
+            "reads cookies: yes; sends a form: yes; "
+            "scripts from other files: 3 (/+x+/go.js /+x+/*/a.js)" in message
         )
+        assert "t0k3n" not in message
         assert "s3cr3t-value" not in message and "v=s3cr3t" not in message
+
+    @pytest.mark.parametrize("src", ["//[x", "http://[vpn/a.js"])
+    def test_script_address_that_cannot_be_read_ends_no_login(self, src):
+        result = self._login(
+            {
+                ("GET", "/login"): (
+                    200,
+                    [],
+                    self.PASS_ON.replace("</body>", f'<script src="{src}"></script></body>'),
+                ),
+                ("POST", "/acs"): (
+                    302,
+                    [("Location", "/final"), ("Set-Cookie", "token=t0k3n; Path=/")],
+                    "",
+                ),
+                ("GET", "/final"): (200, [], "<html><body>Done</body></html>"),
+            }
+        )
+        assert result == "t0k3n"
+
+    def test_script_that_goes_on_with_a_backtick_address_is_followed(self):
+        page = "<html><body><script>location.href = `/final`;</script></body></html>"
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (200, [], page),
+                ("GET", "/final"): (200, [], "<html><body>x</body></html>"),
+            }
+        )
+        assert "followed the script to where the login ends" in str(result)
 
     def test_fields_sent_to_another_server_are_not_named(self, headless_auth):
         with (

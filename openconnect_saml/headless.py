@@ -509,10 +509,13 @@ class HeadlessAuthenticator:
             # What the gateway's own pages are, for the message about a login
             # that stops at one of them or after one
             if urlparse(current_url)[:2] == urlparse(login_final_url)[:2]:
-                self._hops.append(
-                    f"[{path_for_log(current_url)}: {self._structure(doc)} "
-                    f"{self._scripts(doc, login_final_url, token_cookie_name)}]"
-                )
+                try:
+                    self._hops.append(
+                        f"[{path_for_log(current_url)}: {self._structure(doc)} "
+                        f"{self._scripts(doc, login_final_url, token_cookie_name)}]"
+                    )
+                except Exception:  # A page that cannot be described ends no login.
+                    self._hops.append(f"[{path_for_log(current_url)}: could not be described]")
 
             # Find forms
             forms = doc.forms
@@ -643,7 +646,12 @@ class HeadlessAuthenticator:
             # login that stops after it: a browser may send other fields.
             if urlparse(action)[:2] == urlparse(login_final_url)[:2]:
                 names = [
-                    re.sub(r"[^A-Za-z0-9_.:-]", "?", str(name))[:40]
+                    # a name that could be a token is not shown, as with paths
+                    (
+                        "*"
+                        if len(str(name)) > 24 or len(re.findall(r"\d", str(name))) > 2
+                        else re.sub(r"[^A-Za-z0-9_.:-]", "?", str(name))
+                    )
                     + ("" if form_data[name] else " (empty)")
                     for name in sorted(form_data, key=str)
                 ]
@@ -1638,7 +1646,7 @@ class HeadlessAuthenticator:
         last = final.rpartition("/")[2]
         facts = {
             "names the address where the login ends": len(final) > 1
-            and bool(re.search(re.escape(final) + r"""["'?#]""", scripts)),
+            and bool(re.search(re.escape(final) + r"""["'`?#]""", scripts)),
             # as the end of a text in quotes, not as part of a word
             "the last part of that address": bool(last)
             and bool(re.search(r"""["'/]""" + re.escape(last) + r"""["'?#]""", scripts)),
@@ -1667,10 +1675,11 @@ class HeadlessAuthenticator:
             return paths[:5], f" and {len(paths) - 5} more" if len(paths) > 5 else ""
 
         paths, more = masked(re.findall(r"""["'](/\+[A-Za-z0-9_+./-]{1,80})["'?#]""", scripts))
+        # files of this server only, by their path up to a question mark
         sources, more_sources = masked(
-            path
-            for path in (urlparse(src).path for src in doc.xpath("//script/@src"))
-            if re.fullmatch(r"/\+[A-Za-z0-9_+./-]{1,80}", path)
+            src.partition("?")[0].partition("#")[0]
+            for src in doc.xpath("//script/@src")
+            if re.fullmatch(r"/\+[A-Za-z0-9_+./-]{1,80}([?#].*)?", src, re.S)
         )
         return (
             "A script on the page "
