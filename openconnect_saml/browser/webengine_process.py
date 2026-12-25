@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import json
+import logging
 import multiprocessing
 import os
 import signal
@@ -44,10 +45,9 @@ profile = None
 logger = structlog.get_logger("webengine")
 
 
-def configure_webengine_logger():
-    """Configure structlog for the webengine subprocess to use stderr."""
-    import logging as _logging
-
+def configure_webengine_logger(level):
+    """Configure structlog for the webengine subprocess to use stderr, at the
+    level of the program that started it."""
     structlog.configure(
         processors=[
             structlog.stdlib.add_log_level,
@@ -58,12 +58,12 @@ def configure_webengine_logger():
         logger_factory=structlog.stdlib.LoggerFactory(),
     )
     formatter = structlog.stdlib.ProcessorFormatter(processor=structlog.dev.ConsoleRenderer())
-    handler = _logging.StreamHandler(sys.stderr)
+    handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(formatter)
-    root_logger = _logging.getLogger()
+    root_logger = logging.getLogger()
     root_logger.handlers.clear()
     root_logger.addHandler(handler)
-    root_logger.setLevel(_logging.DEBUG)
+    root_logger.setLevel(level)
 
 
 @attr.s
@@ -103,6 +103,8 @@ class Process(multiprocessing.Process):
 
         self._commands = multiprocessing.Queue()
         self._states = multiprocessing.Queue()
+        # What the program logs, the window logs: read here, in the program.
+        self.log_level = logging.getLogger().getEffectiveLevel()
         self.proxy = proxy
         self.display_mode = display_mode
         self.window_width = window_width
@@ -126,7 +128,7 @@ class Process(multiprocessing.Process):
         global profile
 
         # Redirect all logging to stderr to avoid polluting stdout
-        configure_webengine_logger()
+        configure_webengine_logger(self.log_level)
 
         signal.signal(signal.SIGTERM, on_sigterm)
         signal.signal(signal.SIGINT, signal.SIG_DFL)
@@ -168,9 +170,9 @@ class Process(multiprocessing.Process):
         web.resize(self.window_width, self.window_height)
 
         startup_info = self._commands.get()
-        logger.info("Browser started", startup_info=startup_info)
+        logger.info("Browser started")
 
-        logger.info("Loading page", url=startup_info.url)
+        logger.info("Loading page", url=url_for_log(startup_info.url))
 
         web.authenticate_at(QUrl(startup_info.url), startup_info.credentials)
 
@@ -329,7 +331,7 @@ class WebBrowser(QWebEngineView):
             level=levels.get(level, str(level)),
             message=message,
             line=line,
-            source=source_id,
+            source=url_for_log(source_id),
         )
 
     @staticmethod
