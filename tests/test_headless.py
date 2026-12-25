@@ -1171,7 +1171,7 @@ class TestTokenOnTheWayBack:
         '<input type="hidden" name="SAMLResponse" value="r"></form></body></html>'
     )
 
-    def _login(self, pages, start="/login"):
+    def _login(self, pages, start="/login", error=HeadlessAuthError):
         handler = type("Handler", (_Gateway,), {"pages": pages})
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -1180,7 +1180,7 @@ class TestTokenOnTheWayBack:
         auth = HeadlessAuthenticator(credentials=credentials, timeout=5)
         try:
             return auth._auto_authenticate(f"{at}{start}", f"{at}/final", "token")
-        except HeadlessAuthError as exc:
+        except error as exc:
             return exc
         finally:
             server.shutdown()
@@ -1315,6 +1315,76 @@ class TestTokenOnTheWayBack:
             in message
         )
         assert message.count("GET /final 200") == 1
+        assert (
+            "at /acs: A script on the page names the address where the login ends: yes" in message
+        )
+
+    def test_handler_that_goes_on_to_the_final_page_is_followed(self):
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (
+                    200,
+                    [],
+                    "<html><body onload=\"document.location.replace('/final')\"></body></html>",
+                ),
+                ("GET", "/final"): (
+                    200,
+                    [
+                        ("Set-Cookie", "token=t0k3n; Path=/"),
+                        ("Set-Cookie", "token=t0k3n; Path=/final"),
+                    ],
+                    "<html><body>done</body></html>",
+                ),
+            }
+        )
+        assert result == "t0k3n"
+
+    def test_script_of_another_server_is_not_followed(self):
+        page = "<html><body><script>document.location.replace('/final');</script></body></html>"
+        credentials = MagicMock(username="user", password="testpass123", totp="123456")
+        auth = HeadlessAuthenticator(credentials=credentials, timeout=5)
+        with (
+            patch.object(
+                auth.session, "get", return_value=_page("https://idp.example.com/x", page)
+            ) as get,
+            pytest.raises(HeadlessAuthError, match="No forms found"),
+        ):
+            auth._auto_authenticate(
+                "https://idp.example.com/x", "https://vpn.example.com/final", "t"
+            )
+        assert get.call_count == 1
+
+    def test_page_with_a_script_in_another_file_is_said_to_have_one(self):
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (
+                    200,
+                    [("Set-Cookie", f"c{n}=1") for n in range(12)]
+                    + [("Set-Cookie", "token=; Max-Age=0"), ("Set-Cookie", "e=; Path=/")],
+                    '<html><head><script src="/go.js"></script></head><body></body></html>',
+                ),
+            }
+        )
+        message = str(result)
+        assert "scripts from other files: 1" in message
+        assert "POST /acs 200 (cookies: token taken back, c0, " in message
+        assert "and 5 more)" in message
+
+    def test_login_that_ends_another_way_still_says_the_way(self):
+        with patch("openconnect_saml.headless.logger") as log:
+            result = self._login(
+                {
+                    ("GET", "/login"): (200, [], self.PASS_ON),
+                    ("POST", "/acs"): (200, [("Set-Cookie", "other=1")], ""),
+                },
+                error=Exception,
+            )
+        assert not isinstance(result, HeadlessAuthError)
+        log.warning.assert_called_once_with(
+            "The login stopped. The way there: GET /login 200, POST /acs 200 (cookies: other)."
+        )
 
     def test_token_set_at_the_final_page_itself_is_read_there(self):
         result = self._login(
@@ -1369,7 +1439,7 @@ class TestTokenOnTheWayBack:
         )
         message = str(result)
         assert (
-            "The page has no script of its own. The way there: GET /login 200, "
+            "The page has no script. The way there: GET /login 200, "
             "POST /acs 302 (cookies: other), GET /final 302, GET /portal 200."
         ) in message
         assert "s3cr3t" not in message and "127.0.0.1" not in message
