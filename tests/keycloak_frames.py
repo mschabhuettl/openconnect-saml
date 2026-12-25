@@ -39,3 +39,21 @@ KEYCLOAK_FRAMES = {
 def in_keycloak_frame(page, theme):
     before, after = KEYCLOAK_FRAMES[theme]
     return page.replace("<body>", f"<body>{before}").replace("</body>", f"{after}</body>")
+
+
+def question_as_asked(name_value="", ticked=False, more="", action="/required-action"):
+    """The question whether to trust this device as one extension of Keycloak
+    asks it: a name for the device, a box to tick, three buttons with one
+    name and a link, and a button for the theme beside the form."""
+    value = f' value="{name_value}"' if name_value else ""
+    return (
+        '<button id="changeTheme" type="button">Theme</button>'
+        f'<form id="kc-form-trusted-device" method="post" action="{action}">'
+        f'<input id="trusted-device-name" name="trusted-device-name" type="text"{value}>'
+        '<input id="kcTrustedDeviceConfirmationCheck" name="trusted-check" type="checkbox"'
+        f"{' checked' if ticked else ''}>"
+        '<button id="kc-trusted-device-yes" name="trusted-device" type="submit" value="y1">Yes</button>'
+        '<button id="kc-trusted-device-no" name="trusted-device" type="submit" value="n0">No</button>'
+        '<button id="registerWebAuthn" name="trusted-device" type="submit" value="w2">Passkey</button>'
+        f'<a href="/help">What is this?</a>{more}</form>'
+    )

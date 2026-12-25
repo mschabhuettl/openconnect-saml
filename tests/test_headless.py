@@ -18,7 +18,7 @@ from openconnect_saml.headless import (
     HeadlessAuthError,
     LoginRefusedError,
 )
-from tests.keycloak_frames import in_keycloak_frame
+from tests.keycloak_frames import in_keycloak_frame, question_as_asked
 
 
 @pytest.fixture
@@ -634,7 +634,8 @@ class TestFormsThatAsk:
         )
         result, _post = self._login(headless_auth, [page, self.DONE])
         message = str(result)
-        assert "login.example.com/ask" in message
+        assert "The login page at /ask has a form" in message
+        assert "login.example.com" not in message  # which server it is stays out
         for part in ('<form id="f">', '<input name="state" type="hidden">', '<button id="yes"'):
             assert part in message, message
         assert "s3cr3t" not in message
@@ -899,7 +900,7 @@ class TestTrustThisDevice:
         [
             lambda page: page.replace(
                 'name="state" value="s1">',
-                'name="state" value="s1"><a id="reset-login" href="/restart">Restart</a>',
+                'name="state" value="s1"><button id="reset-login" type="button">Restart</button>',
             ),
             lambda page: page.replace(
                 "</body>",
@@ -923,6 +924,60 @@ class TestTrustThisDevice:
         assert result == "token"
         assert post.call_args.args[0] == "https://login.example.com/required-action"
         assert post.call_args.kwargs["data"] == {"state": "s1", "trusted-device": "no"}
+
+    @pytest.mark.parametrize("trust", [False, True])
+    @pytest.mark.parametrize(
+        "page, sent",
+        [
+            (question_as_asked(), {"trusted-device-name": ""}),
+            (question_as_asked("My laptop"), {"trusted-device-name": "My laptop"}),
+            (question_as_asked(ticked=True), {"trusted-device-name": "", "trusted-check": "on"}),
+        ],
+        ids=["as it comes", "with a name filled in by the page", "with the box ticked by the page"],
+    )
+    def test_question_as_it_is_asked_gets_only_its_answer(
+        self, mock_credentials, trust, page, sent
+    ):
+        """The name and the box go out as the page has them, as from a browser
+        in which only the answer is clicked."""
+        auth = HeadlessAuthenticator(credentials=mock_credentials, timeout=5, trust_device=trust)
+        result, post = self._login(auth, f"<html><body>{page}</body></html>")
+        assert result == "token"
+        assert post.call_args.kwargs["data"] == {**sent, "trusted-device": "y1" if trust else "n0"}
+
+    @pytest.mark.parametrize(
+        "page",
+        [
+            question_as_asked(more='<button name="trusted-device" value="x">Other</button>'),
+            question_as_asked(more='<input type="checkbox" name="more">'),
+            question_as_asked(more='<input type="text" name="more">'),
+            question_as_asked(
+                more='<button id="registerWebAuthn" name="b" type="submit">x</button>'
+            ),
+            question_as_asked().replace('type="text"', 'type="number"'),
+            question_as_asked().replace('type="checkbox"', 'type="radio"'),
+            question_as_asked().replace(
+                'id="registerWebAuthn"', 'id="registerWebAuthn" formaction="/other"'
+            ),
+            question_as_asked() + '<button id="other">Other</button>',
+            question_as_asked() + '<a href="#" onclick="go()">Other</a>',
+        ],
+        ids=[
+            "a fourth button",
+            "a second box",
+            "a second field",
+            "a known id twice",
+            "the name as a number",
+            "the box as a choice",
+            "a button that sends elsewhere",
+            "a button beside the form",
+            "a link that runs a script beside the form",
+        ],
+    )
+    def test_question_with_anything_more_still_stops(self, headless_auth, page):
+        result, post = self._login(headless_auth, f"<html><body>{page}</body></html>")
+        assert "is not sent" in str(result)
+        assert post.call_count == 1
 
     def test_default_is_no(self, headless_auth):
         result, post = self._login(headless_auth, _trust_page("yes", "no", "input"))

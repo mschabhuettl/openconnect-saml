@@ -47,6 +47,12 @@ def url_for_log(url: str) -> str:
     return urlunsplit((parts.scheme, host, re.sub(r";[^/]*", "", parts.path), "", ""))
 
 
+def path_for_log(url: str) -> str:
+    """Only the path of ``url_for_log``, for a message that ends up in a
+    report: which server a login runs at is nobody else's business."""
+    return urlsplit(url_for_log(url)).path or "/"
+
+
 def _proxy_for_log(proxy: str) -> str:
     _, has_login, host = proxy.rpartition("@")
     return f"***@{host}" if has_login else proxy
