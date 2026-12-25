@@ -811,6 +811,31 @@ class TestTrustThisDevice:
         }
         assert post.call_args.args[0] == "https://login.example.com/required-action"
 
+    @pytest.mark.parametrize(
+        "change",
+        [
+            (
+                'name="trusted-device" value="no"',
+                'formaction="/skip" name="trusted-device" value="no"',
+            ),
+            ('type="submit" id="kc-trusted-device-no"', 'type="button" id="kc-trusted-device-no"'),
+        ],
+    )
+    def test_answer_that_would_go_another_way_is_not_sent(self, headless_auth, change):
+        question = _trust_page("yes", "no", "button").replace(*change)
+        assert question != _trust_page("yes", "no", "button")
+        result, post = self._login(headless_auth, question)
+        assert "is not sent" in str(result)
+        assert post.call_count == 1
+
+    def test_question_in_the_form_for_the_code_is_not_answered(self, headless_auth):
+        question = _trust_page("yes", "no", "input").replace(
+            "</form>", '<input type="text" name="otc"></form>'
+        )
+        result, post = self._login(headless_auth, question)
+        assert "is not sent" in str(result)
+        assert post.call_count == 1
+
     def test_default_is_no(self, headless_auth):
         result, post = self._login(headless_auth, _trust_page("yes", "no", "input"))
         assert post.call_args.kwargs["data"]["trusted-device"] == "no"

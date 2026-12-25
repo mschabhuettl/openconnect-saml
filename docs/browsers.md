@@ -21,8 +21,9 @@ The built-in rules know the login pages of Microsoft and, from 0.31.0
 (not yet released), of Keycloak: user name, password, one-time code and
 its question whether to
 [trust this device](configuration.md#trust-this-device). The same holds
-for `--browser chrome`. Neither is verified with a real Microsoft login
-in this version; see the changelog.
+for `--browser chrome`. Not verified: a real Microsoft login was not
+tried with this version, and the Keycloak pages only as stand-in pages
+built like the real ones.
 
 - `--window-size 1024x768` sets the size of the window.
 - `--browser-display-mode hidden` does not show it.

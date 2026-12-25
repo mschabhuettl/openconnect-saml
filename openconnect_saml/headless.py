@@ -518,6 +518,12 @@ class HeadlessAuthenticator:
             # to choose, like the ones that pass a login on between servers.
             if not filled and "nothing" in wanted:
                 raise HeadlessAuthError("The login page asks for a password that is not saved.")
+            if filled and form.xpath(".//*[starts-with(@id, 'kc-trusted-device-')]"):
+                raise HeadlessAuthError(
+                    f"The login page at {url_for_log(current_url)} asks whether to trust "
+                    "this device in the form for the password or the code. It is not sent. "
+                    f"{self._structure(doc)}"
+                )
             answer = None if filled else self._known_answer(form, doc)
             if answer is not None:
                 form_data = answer
@@ -1112,7 +1118,12 @@ class HeadlessAuthenticator:
         if len(chosen) != 1 or len(other) != 1 or self._asks(form, doc, chosen + other):
             return None
         name = chosen[0].get("name")
-        if chosen[0].tag not in ("input", "button") or not name:
+        kind = (chosen[0].get("type") or "").strip().lower()
+        if (
+            (chosen[0].tag, kind) not in (("input", "submit"), ("button", ""), ("button", "submit"))
+            or chosen[0].get("formaction") is not None
+            or not name
+        ):
             return None
         logger.info(
             "The login page asks whether to trust this device. Answered: "

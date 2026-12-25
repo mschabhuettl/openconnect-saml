@@ -175,13 +175,16 @@ _MICROSOFT_RULES = [
     {"selector": "input[id=idSIButton9]", "action": "click"},
 ]
 # Keycloak: the form with its login button, for the user name, the password
-# and the one-time code. "Trust this device?" is added with its answer.
+# and the one-time code. The button is only clicked in a form with one of
+# these fields: other pages of Keycloak give the same id to "Yes". "Trust
+# this device?" is added with its answer.
 KEYCLOAK_FORM = "form:has([id=kc-login])"
+_KEYCLOAK_FIELDS = "input[id=username], input[id=password], input[id=otp]"
 _KEYCLOAK_RULES = [
     {"selector": f"{KEYCLOAK_FORM} input[id=username]", "fill": "username"},
     {"selector": f"{KEYCLOAK_FORM} input[id=password]", "fill": "password"},
     {"selector": f"{KEYCLOAK_FORM} input[id=otp]", "fill": "totp"},
-    {"selector": "[id=kc-login]", "action": "click"},
+    {"selector": f"form:has({_KEYCLOAK_FIELDS}) [id=kc-login]", "action": "click"},
 ]
 
 
@@ -206,11 +209,7 @@ def _is_built_in(rules) -> bool:
     versions wrote them into the configuration file."""
     plain = {name: [attr.asdict(rule) for rule in found] for name, found in rules.items()}
     earlier = {"https://*": [AutoFillRule(**rule).as_dict() for rule in _MICROSOFT_RULES]}
-    return plain in (
-        earlier,
-        get_default_auto_fill_rules(),
-        get_default_auto_fill_rules(trust_device=True),
-    )
+    return plain in (earlier, get_default_auto_fill_rules())
 
 
 @attr.s
@@ -611,7 +610,7 @@ class Config(ConfigNode):
         },
     )
     # The answer to a login page that asks whether to trust this device.
-    trust_device = attr.ib(converter=bool, default=False)
+    trust_device = attr.ib(converter=lambda value: value is True, default=False)
     on_disconnect = attr.ib(converter=str, default="")
     on_connect = attr.ib(converter=str, default="")
     timeout = attr.ib(converter=lambda v: int(v) if v is not None else 30, default=30)

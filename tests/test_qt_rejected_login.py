@@ -106,7 +106,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-FIELDS = ("passwd", "otc", "kmsi", "password", "otp", "trusted-device")
+FIELDS = ("passwd", "otc", "kmsi", "password", "otp", "trusted-device", "accept", "cancel")
 given = []
 
 class User:
@@ -215,6 +215,26 @@ def test_keycloak_like_login_goes_through_with_the_answer_asked_for(trust):
         assert len(code) == 1 and code[0] in given, name
         assert answer == ["yes" if trust else "no"], name
     assert not any(refused.values())
+
+
+def test_keycloak_pages_that_are_not_the_login_get_no_click():
+    """Keycloak gives the id of its login button to "Yes" on other pages, and
+    a code that is not saved is for the user to type."""
+    login_page, code_page, _, welcome = keycloak_like("yes", "no", "input", "input")
+    consent = (
+        "<p>Grant access?</p><input type=submit id=kc-login name=accept value=Yes>"
+        "<input type=submit id=kc-cancel name=cancel value=No>"
+    )
+    posts, _, _, given = run(
+        {
+            "consent": [login_page, consent, welcome],
+            "no code saved": [login_page, code_page, welcome],
+        },
+        "600",
+        "0",
+    )
+    assert set(given) <= {None}
+    assert posts == {"consent": [["pw-123"]], "no code saved": [["pw-123"]]}
 
 
 def test_question_with_other_buttons_is_left_alone():

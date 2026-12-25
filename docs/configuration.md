@@ -108,6 +108,9 @@ yes, put this at the top of the file, before the first section:
 trust_device = true
 ```
 
+Only a plain `true` means yes. A version before 0.31.0 does not know this
+setting and runs without the whole file if it finds it.
+
 This holds for all three ways to log in. With `--browser qt` it has no
 effect when you use rules of your own. The answer only lasts where the
 browser keeps its data between logins; with `--headless` it never does.

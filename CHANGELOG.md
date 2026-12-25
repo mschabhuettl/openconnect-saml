@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   version unchanged now gets the built-in rules of the version you run, so
   that new ones reach you. Rules that you wrote or changed stay exactly as
   they are and replace the built-in ones, as before. Nothing to do.
+- `--browser qt`: while a login page shows a field for the password or
+  the one-time code and the program has none to fill in, it clicks
+  nothing on that page. Before, it could click the button while you were
+  typing. Type it and send the page yourself.
 
 - `--reconnect` ends when the login works but openconnect ends within 30
   seconds, three times in a row. Before, it logged in again without end,
@@ -47,6 +51,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `--browser qt`: a one-time code that expires in the moment before its
   click is not sent any more. A new one is written first.
+
+### Not verified
+
+- No login page of Microsoft was tried with this version, in any of the
+  three ways to log in.
+- The pages of Keycloak were tried only as stand-in pages built like the
+  real ones.
 
 ## [0.30.1] – 2026-12-23
 

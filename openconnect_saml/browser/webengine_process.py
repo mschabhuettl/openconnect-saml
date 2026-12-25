@@ -768,6 +768,12 @@ def get_selectors(rules, credentials):
                 logger.warning("Unknown value to fill in", type=rule.fill, possibilities=FILLS)
             elif not getattr(credentials, rule.fill, None):
                 logger.warning("Credential info not available", type=rule.fill)
+                if rule.fill != "username":
+                    # The user types it: nothing is clicked while the field is there.
+                    statements.append(
+                        f"if (document.querySelector({selector})?.getClientRects().length)"
+                        " { waiting = true; }"
+                    )
             elif rule.fill == "username":
                 value = json.dumps(credentials.username)
                 statements.append(

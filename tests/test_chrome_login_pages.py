@@ -302,6 +302,19 @@ class TestKeycloakLikeLogin:
             {"trusted-device": "yes" if trust else "no"},
         ]
 
+    def test_question_that_stays_gets_its_answer_once_and_no_other_click(self, serve):
+        """Also when it reads like the page that the submit button is clicked on."""
+        pages = keycloak_like("yes", "no", "input", "input")
+
+        def answer(method, path, form):
+            if "trusted-device" in form:
+                form = {"otp": "again"}
+            return pages(method, path, form).replace("Trust this device?", "Stay signed in?")
+
+        site = serve(answer)
+        assert login(site, steps=8, code="123456") is None
+        assert [form["trusted-device"] for form in site.posts if "trusted-device" in form] == ["no"]
+
     def test_question_with_other_buttons_is_left_alone(self, serve):
         site = serve(keycloak_like("yes", "no", "input", "input", ids="other-"))
         assert login(site, steps=8, code="123456") is None

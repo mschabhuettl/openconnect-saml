@@ -66,6 +66,9 @@ _CLICK_SELECTORS = [
     "input[id=KmsiCheckboxField]",
 ]
 
+# Keycloak's "Trust this device?": yes, no.
+_TRUST_SELECTORS = ["[id=kc-trusted-device-yes]", "[id=kc-trusted-device-no]"]
+
 _MFA_CHALLENGE_SELECTORS = [
     "text=/number matching/i",
     "text=/enter the number/i",
@@ -123,7 +126,7 @@ def _carries(body: str, value: str) -> bool:
     return any(form in body for form in forms if form)
 
 
-def _helper_click_selectors(credentials, trust_device=False) -> list[str]:
+def _helper_click_selectors(credentials) -> list[str]:
     """Session helper-choice selectors, adjusted to the credential setup.
 
     The MFA-method-switch selectors (``PhoneAppOTP`` / ``signInAnotherWay``)
@@ -146,9 +149,7 @@ def _helper_click_selectors(credentials, trust_device=False) -> list[str]:
         # keepassxc, prompt) can produce a code at fill time.
         has_totp = True
     selectors = [s for s in _CLICK_SELECTORS if has_totp or s not in _TOTP_SWITCH_SELECTORS]
-    # Keycloak's "Trust this device?", answered by its own button.
-    answer = f"[id=kc-trusted-device-{'yes' if trust_device else 'no'}]"
-    return selectors + _MFA_REMEMBER_SELECTORS + [answer]
+    return selectors + _MFA_REMEMBER_SELECTORS
 
 
 # The number to enter in Microsoft Authenticator
@@ -384,7 +385,7 @@ class ChromeBrowser:
 
         max_steps = 30
         clicked_selectors: set[str] = set()
-        helper_selectors = _helper_click_selectors(credentials, self.trust_device)
+        helper_selectors = _helper_click_selectors(credentials)
         for step in range(max_steps):
             current_url = self._page.url
             logger.debug("Chrome: auth step", step=step, url=url_for_log(current_url))
@@ -430,7 +431,13 @@ class ChromeBrowser:
                 # while the email screen is still displayed, so the password
                 # is filled in one step before its screen needs the click.
                 # A click there could send it a second time.
-                if not await self._holds_sent():
+                if await self._visible(_TRUST_SELECTORS):
+                    # Keycloak's "Trust this device?": its own button for the
+                    # answer, once, and no other click on that page.
+                    if not await self._visible([s for _what, sels in _SECRETS for s in sels]):
+                        answer = _TRUST_SELECTORS[0 if self.trust_device else 1]
+                        await self._try_click_selectors([answer], clicked_selectors)
+                elif not await self._holds_sent():
                     await self._try_click_selectors(helper_selectors, clicked_selectors)
                     if await self._submit_wanted(filled_any):
                         await self._try_click_selectors(_SUBMIT_SELECTORS, set())
@@ -445,6 +452,15 @@ class ChromeBrowser:
         self.cookies = {c["name"]: c["value"] for c in cookies}
         self.url = self._page.url
         return self.cookies
+
+    async def _visible(self, selectors) -> bool:
+        for sel in selectors:
+            try:
+                if await self._page.locator(sel).first.is_visible(timeout=100):
+                    return True
+            except Exception:  # nosec
+                continue
+        return False
 
     async def _cookie(self, name):
         for cookie in await self._context.cookies() if name else []:

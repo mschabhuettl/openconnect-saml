@@ -44,7 +44,7 @@ def test_file_of_an_earlier_version_gets_the_rules_of_this_one(cfg_file):
         toml.dumps({"schema_version": 2, "auto_fill_rules": {"https://*": EARLIER}})
     )
     cfg = config.load()
-    assert "[id=kc-login]" in _selectors(cfg.fill_rules())
+    assert any(s.endswith(" [id=kc-login]") for s in _selectors(cfg.fill_rules()))
     assert "input[id=idSIButton9]" in _selectors(cfg.fill_rules())
     config.save(cfg)
     assert "auto_fill_rules" not in toml.load(cfg_file)
@@ -75,6 +75,21 @@ def test_rules_of_the_user_stay_as_they_are(cfg_file, own):
     } == own
 
 
+@pytest.mark.parametrize("value", ['"no"', '"false"', '"true"', "1", "0", '"yes"'])
+def test_only_a_plain_true_means_yes(cfg_file, value):
+    cfg_file.write_text(f"schema_version = 2\ntrust_device = {value}\n")
+    assert config.load().trust_device is False
+
+
+def test_list_with_the_yes_answer_written_by_the_user_stays(cfg_file):
+    own = config.get_default_auto_fill_rules(trust_device=True)
+    cfg_file.write_text(toml.dumps({"schema_version": 2, "auto_fill_rules": own}))
+    cfg = config.load()
+    assert "[id=kc-trusted-device-yes]" in _selectors(cfg.fill_rules())
+    config.save(cfg)
+    assert "auto_fill_rules" in toml.load(cfg_file)
+
+
 def test_answer_to_trust_this_device_is_no_unless_the_file_says_yes(cfg_file):
     assert "[id=kc-trusted-device-no]" in _selectors(Config().fill_rules())
     assert "[id=kc-trusted-device-yes]" not in _selectors(Config().fill_rules())
@@ -86,4 +101,3 @@ def test_answer_to_trust_this_device_is_no_unless_the_file_says_yes(cfg_file):
     config.save(cfg)
     assert toml.load(cfg_file)["trust_device"] is True
     assert "auto_fill_rules" not in toml.load(cfg_file)
-
