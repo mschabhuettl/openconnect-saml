@@ -63,9 +63,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--browser qt`: the window logs at the level of the program. Before,
   it wrote its debug lines at every level: each address of the login, the
   names of the cookies set, and the requests to the source of the
-  one-time code with its server and account number. Look through a log
-  of an earlier version before you post it. For these lines now run with
-  `--log-level DEBUG`.
+  one-time code with its server and account number. Its first lines also
+  held the whole login address with what follows the question mark, and
+  the user name; now the address is cut there, at every level. Look
+  through a log of an earlier version before you post it. For the debug
+  lines now run with `--log-level DEBUG`.
 - `--headless`, at login pages other than Microsoft's: the session is
   read at the address the gateway names for the end of the login. A
   gateway that sends a browser on from there to a page of its own and

@@ -48,8 +48,6 @@ logger = structlog.get_logger("webengine")
 def configure_webengine_logger(level):
     """Configure structlog for the webengine subprocess to use stderr, at the
     level of the program that started it."""
-    import logging as _logging
-
     structlog.configure(
         processors=[
             structlog.stdlib.add_log_level,
@@ -60,9 +58,9 @@ def configure_webengine_logger(level):
         logger_factory=structlog.stdlib.LoggerFactory(),
     )
     formatter = structlog.stdlib.ProcessorFormatter(processor=structlog.dev.ConsoleRenderer())
-    handler = _logging.StreamHandler(sys.stderr)
+    handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(formatter)
-    root_logger = _logging.getLogger()
+    root_logger = logging.getLogger()
     root_logger.handlers.clear()
     root_logger.addHandler(handler)
     root_logger.setLevel(level)
@@ -172,9 +170,9 @@ class Process(multiprocessing.Process):
         web.resize(self.window_width, self.window_height)
 
         startup_info = self._commands.get()
-        logger.info("Browser started", startup_info=startup_info)
+        logger.info("Browser started")
 
-        logger.info("Loading page", url=startup_info.url)
+        logger.info("Loading page", url=url_for_log(startup_info.url))
 
         web.authenticate_at(QUrl(startup_info.url), startup_info.credentials)
 

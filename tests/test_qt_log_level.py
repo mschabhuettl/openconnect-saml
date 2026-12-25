@@ -3,6 +3,7 @@
 import logging
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -24,6 +25,25 @@ webengine_process.logger.info("Page loaded")
 def test_window_takes_the_level_of_the_program(monkeypatch, level):
     monkeypatch.setattr(logging.getLogger(), "level", level)
     assert webengine_process.Process(None, "shown").log_level == level
+
+
+def test_level_reaches_the_window(monkeypatch):
+    class Reached(Exception):
+        pass
+
+    def configure(level):
+        raise Reached(level)
+
+    monkeypatch.setattr(logging.getLogger(), "level", logging.ERROR)
+    monkeypatch.setattr(webengine_process, "configure_webengine_logger", configure)
+    with pytest.raises(Reached, match=str(logging.ERROR)):
+        webengine_process.Process(None, "shown").run()
+
+
+def test_first_lines_of_the_window_leave_out_what_follows_the_question_mark():
+    source = Path(webengine_process.__file__).read_text()
+    assert "startup_info=startup_info" not in source
+    assert 'logger.info("Loading page", url=url_for_log(startup_info.url))' in source
 
 
 @pytest.mark.parametrize(
