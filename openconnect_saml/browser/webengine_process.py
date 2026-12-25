@@ -164,7 +164,7 @@ class Process(multiprocessing.Process):
             pass
 
         force_python_execution.timeout.connect(ignore)
-        web = WebBrowser(cfg.auto_fill_rules, self._states.put, profile)
+        web = WebBrowser(cfg.fill_rules(), self._states.put, profile)
         web.resize(self.window_width, self.window_height)
 
         startup_info = self._commands.get()

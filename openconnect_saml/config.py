@@ -162,23 +162,55 @@ class AutoFillRule(ConfigNode):
     action = attr.ib(default=None)
 
 
-def get_default_auto_fill_rules():
+_MICROSOFT_RULES = [
+    {"selector": "div[id=passwordError]", "action": "stop"},
+    {"selector": "input[type=email]", "fill": "username"},
+    {"selector": "input[name=passwd]", "fill": "password"},
+    {"selector": "input[data-report-event=Signin_Submit]", "action": "click"},
+    {"selector": "div[data-value=PhoneAppOTP]", "action": "click"},
+    {"selector": "a[id=signInAnotherWay]", "action": "click"},
+    {"selector": "input[id=idTxtBx_SAOTCC_OTC]", "fill": "totp"},
+    {"selector": "div[data-value=PhoneAppNotification]", "action": "click"},
+    {"selector": "input[id=KmsiCheckboxField]", "action": "click"},
+    {"selector": "input[id=idSIButton9]", "action": "click"},
+]
+# Keycloak: the form with its login button, for the user name, the password
+# and the one-time code. "Trust this device?" is added with its answer.
+KEYCLOAK_FORM = "form:has([id=kc-login])"
+_KEYCLOAK_RULES = [
+    {"selector": f"{KEYCLOAK_FORM} input[id=username]", "fill": "username"},
+    {"selector": f"{KEYCLOAK_FORM} input[id=password]", "fill": "password"},
+    {"selector": f"{KEYCLOAK_FORM} input[id=otp]", "fill": "totp"},
+    {"selector": "[id=kc-login]", "action": "click"},
+]
+
+
+def get_default_auto_fill_rules(trust_device=False):
+    """The built-in rules for ``--browser qt``. ``trust_device`` is the
+    answer to a login page that asks whether to trust this device."""
+    answer = "yes" if trust_device else "no"
     return {
         "https://*": [
-            AutoFillRule(selector="div[id=passwordError]", action="stop").as_dict(),
-            AutoFillRule(selector="input[type=email]", fill="username").as_dict(),
-            AutoFillRule(selector="input[name=passwd]", fill="password").as_dict(),
-            AutoFillRule(
-                selector="input[data-report-event=Signin_Submit]", action="click"
-            ).as_dict(),
-            AutoFillRule(selector="div[data-value=PhoneAppOTP]", action="click").as_dict(),
-            AutoFillRule(selector="a[id=signInAnotherWay]", action="click").as_dict(),
-            AutoFillRule(selector="input[id=idTxtBx_SAOTCC_OTC]", fill="totp").as_dict(),
-            AutoFillRule(selector="div[data-value=PhoneAppNotification]", action="click").as_dict(),
-            AutoFillRule(selector="input[id=KmsiCheckboxField]", action="click").as_dict(),
-            AutoFillRule(selector="input[id=idSIButton9]", action="click").as_dict(),
+            AutoFillRule(**rule).as_dict()
+            for rule in (
+                *_MICROSOFT_RULES,
+                *_KEYCLOAK_RULES,
+                {"selector": f"[id=kc-trusted-device-{answer}]", "action": "click"},
+            )
         ]
     }
+
+
+def _is_built_in(rules) -> bool:
+    """True for the built-in rules of this or an earlier version. Earlier
+    versions wrote them into the configuration file."""
+    plain = {name: [attr.asdict(rule) for rule in found] for name, found in rules.items()}
+    earlier = {"https://*": [AutoFillRule(**rule).as_dict() for rule in _MICROSOFT_RULES]}
+    return plain in (
+        earlier,
+        get_default_auto_fill_rules(),
+        get_default_auto_fill_rules(trust_device=True),
+    )
 
 
 @attr.s
@@ -535,7 +567,21 @@ class Config(ConfigNode):
 
     def as_dict(self):
         d = attr.asdict(self, filter=lambda a, v: a.init)
+        # Only what the user set: the built-in rules change between versions,
+        # and an earlier version does not know the answer below.
+        if _is_built_in(self.auto_fill_rules):
+            del d["auto_fill_rules"]
+        if not self.trust_device:
+            del d["trust_device"]
         return _rename_py_to_toml(d)
+
+    def fill_rules(self):
+        """The rules for ``--browser qt``: the user's own, or the built-in ones."""
+        if _is_built_in(self.auto_fill_rules):
+            return Config(
+                auto_fill_rules=get_default_auto_fill_rules(self.trust_device)
+            ).auto_fill_rules
+        return self.auto_fill_rules
 
     def get_profile(self, name):
         """Get a named profile, or None."""
@@ -564,6 +610,8 @@ class Config(ConfigNode):
             n: [AutoFillRule.from_dict(r) for r in rule] for n, rule in rules.items()
         },
     )
+    # The answer to a login page that asks whether to trust this device.
+    trust_device = attr.ib(converter=bool, default=False)
     on_disconnect = attr.ib(converter=str, default="")
     on_connect = attr.ib(converter=str, default="")
     timeout = attr.ib(converter=lambda v: int(v) if v is not None else 30, default=30)

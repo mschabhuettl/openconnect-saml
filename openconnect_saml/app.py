@@ -997,6 +997,7 @@ async def _run(args, cfg):
         chrome_user_data_dir=getattr(args, "chrome_user_data_dir", None),
         client_os=getattr(args, "client_os", None),
         strap=strap,
+        trust_device=cfg.trust_device,
     )
 
     if credentials:
@@ -1092,6 +1093,7 @@ def authenticate_to(
     chrome_user_data_dir=None,
     client_os=None,
     strap=False,
+    trust_device=False,
 ):
     logger.info("Authenticating to VPN endpoint", name=host.name, address=host.address)
     return Authenticator(
@@ -1111,6 +1113,7 @@ def authenticate_to(
         chrome_user_data_dir=chrome_user_data_dir,
         client_os=client_os,
         strap=strap,
+        trust_device=trust_device,
         group_selector=_prompt_for_vpn_group,
     ).authenticate(display_mode)
 

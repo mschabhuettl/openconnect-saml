@@ -19,6 +19,7 @@ from urllib.parse import quote, quote_plus, urlparse
 import structlog
 
 from openconnect_saml import once
+from openconnect_saml.config import KEYCLOAK_FORM
 from openconnect_saml.redact import url_for_log
 
 if TYPE_CHECKING:
@@ -48,9 +49,11 @@ _TOTP_SELECTORS = [
     "input[id=idTxtBx_SAOTCC_OTC]",
     "input[name=otc]",
     "input[name=totp]",
+    f"{KEYCLOAK_FORM} input[id=otp]",
 ]
 
 _SUBMIT_SELECTORS = [
+    "[id=kc-login]",  # Keycloak
     "input[data-report-event=Signin_Submit]",
     "input[id=idSIButton9]",
     "input[type=submit]",
@@ -120,7 +123,7 @@ def _carries(body: str, value: str) -> bool:
     return any(form in body for form in forms if form)
 
 
-def _helper_click_selectors(credentials) -> list[str]:
+def _helper_click_selectors(credentials, trust_device=False) -> list[str]:
     """Session helper-choice selectors, adjusted to the credential setup.
 
     The MFA-method-switch selectors (``PhoneAppOTP`` / ``signInAnotherWay``)
@@ -143,7 +146,9 @@ def _helper_click_selectors(credentials) -> list[str]:
         # keepassxc, prompt) can produce a code at fill time.
         has_totp = True
     selectors = [s for s in _CLICK_SELECTORS if has_totp or s not in _TOTP_SWITCH_SELECTORS]
-    return selectors + _MFA_REMEMBER_SELECTORS
+    # Keycloak's "Trust this device?", answered by its own button.
+    answer = f"[id=kc-trusted-device-{'yes' if trust_device else 'no'}]"
+    return selectors + _MFA_REMEMBER_SELECTORS + [answer]
 
 
 # The number to enter in Microsoft Authenticator
@@ -194,8 +199,10 @@ class ChromeBrowser:
         channel: str | None = None,
         executable_path: str | None = None,
         user_data_dir: str | None = None,
+        trust_device: bool = False,
     ):
         self.headless = headless
+        self.trust_device = trust_device
         self.proxy = proxy
         self.timeout = timeout
         self.channel = channel
@@ -377,7 +384,7 @@ class ChromeBrowser:
 
         max_steps = 30
         clicked_selectors: set[str] = set()
-        helper_selectors = _helper_click_selectors(credentials)
+        helper_selectors = _helper_click_selectors(credentials, self.trust_device)
         for step in range(max_steps):
             current_url = self._page.url
             logger.debug("Chrome: auth step", step=step, url=url_for_log(current_url))
