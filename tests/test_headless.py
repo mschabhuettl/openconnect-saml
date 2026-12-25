@@ -552,6 +552,11 @@ QUESTIONS = {
     '<div role="button">B</div><form>',
     "checkbox beside the form": '</form><input type="checkbox"><form>',
     "field of another form on the page": '</form><input name="q" form="search"><form>',
+    "text to edit, said the short way": "<div contenteditable></div><input type=submit>",
+    "two buttons for without scripts": "<noscript><button>A</button><button>B</button></noscript>",
+    "element that acts as a switch": '<span role="switch"></span><input type="submit">',
+    "plug-in": '<embed src="/x"><input type="submit">',
+    "part to open": "<details><summary>More</summary></details><input type=submit>",
     "frame": '<iframe src="/prompt"></iframe><input type="submit">',
     "two forms with a button each": "<button>Yes</button></form>"
     '<form action="/no"><button>No</button>',
@@ -710,6 +715,41 @@ class TestFormsThatAsk:
         result, post = self._login(headless_auth, [_page(self.URL, page), self.DONE])
         assert result == "token"
         assert post.call_args.kwargs["data"] == {"a": "1"}
+
+    @pytest.mark.parametrize(
+        "inside",
+        [
+            '<input type="checkbox" name="consent">',
+            '<a href="/other">Other account</a>',
+            '</form><input type="checkbox" form="f"><form>',
+        ],
+    )
+    def test_form_that_passes_a_login_on_can_ask_too(self, headless_auth, inside):
+        page = _form(inside + "<button>Go</button>").replace('name="state"', 'name="SAMLResponse"')
+        result, post = self._login(headless_auth, [_page(self.URL, page), self.DONE])
+        assert "is not sent" in str(result)
+        assert post.call_count == 1
+
+    def test_only_form_that_passes_a_login_on_goes_beside_a_menu(self, headless_auth):
+        page = (
+            _form('<noscript><input type="submit" value="Continue"></noscript>')
+            .replace('name="state"', 'name="SAMLRequest"')
+            .replace(
+                "<body>", "<body><select id=lang><option>en</option><option>de</option></select>"
+            )
+        )
+        result, post = self._login(headless_auth, [_page(self.URL, page), self.DONE])
+        assert result == "token"
+        assert post.call_count == 2
+
+    def test_message_names_what_asks_before_the_hidden_fields(self, headless_auth):
+        hidden = '<input type="hidden" name="h">' * 100
+        page = _form(hidden + "<button>Go</button>").replace(
+            "</body>", '<a role="button">Decline</a></body>'
+        )
+        result, _post = self._login(headless_auth, [_page(self.URL, page), self.DONE])
+        assert '<a role="button">' in str(result)
+        assert "more" in str(result)
 
     def test_page_without_a_form_is_described_too(self, headless_auth):
         page = _page(

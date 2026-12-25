@@ -1101,9 +1101,13 @@ class HeadlessAuthenticator:
         """True if the page has more than hidden fields and one element that
         sends a form: something to type, to tick, to click or to choose
         between, in a form or beside it. Only a form that carries a finished
-        login back (``SAMLResponse``, ``wresult``) is looked at alone.
+        login back (``SAMLResponse``, ``wresult``) is looked at alone, and
+        one that passes a login on (``SAMLRequest``) if it is the only form.
         ``form`` is None for a page of which no form is known."""
-        alone = form is not None and {"SAMLResponse", "wresult"} & set(form.fields)
+        names = set(form.fields) if form is not None else set()
+        alone = {"SAMLResponse", "wresult"} & names or (
+            "SAMLRequest" in names and len(doc.forms) == 1
+        )
         if alone:
             own = form.get("id")
             elements = [*form.iter()]
@@ -1132,7 +1136,7 @@ class HeadlessAuthenticator:
                 el.tag in _CONTROLS
                 or (el.tag == "a" and (alone or any(a.tag == "form" for a in el.iterancestors())))
                 or el.get("onclick") is not None
-                or (el.get("contenteditable") or "false").strip().lower() != "false"
+                or el.get("contenteditable", "false").strip().lower() != "false"
                 or set((el.get("role") or "").lower().split()) & _ROLES
             ):
                 return True
@@ -1151,14 +1155,15 @@ class HeadlessAuthenticator:
         for el in doc.iter():
             if not isinstance(el.tag, str):
                 continue
-            if el.tag == "a":
-                if not el.get("id") and not any(a.tag == "form" for a in el.iterancestors()):
-                    continue
-            elif (
+            if (
                 el.tag not in ("form", *_CONTROLS)
                 and el.get("onclick") is None
                 and el.get("contenteditable") is None
                 and not set((el.get("role") or "").lower().split()) & _ROLES
+                and not (
+                    el.tag == "a"
+                    and (el.get("id") or any(a.tag == "form" for a in el.iterancestors()))
+                )
             ):
                 continue
             attrs = "".join(
@@ -1167,6 +1172,8 @@ class HeadlessAuthenticator:
                 if el.get(key)
             )
             found.append(f"<{el.tag}{attrs}>")
+        # Hidden fields last: there can be many, and the list is cut.
+        found.sort(key=lambda one: ' type="hidden"' in one)
         if not found:
             return "On the page: nothing to fill in or to click."
         more = f" and {len(found) - 40} more" if len(found) > 40 else ""
