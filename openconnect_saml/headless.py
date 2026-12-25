@@ -506,6 +506,16 @@ class HeadlessAuthenticator:
                 raise HeadlessAuthError(f"Unexpected content type: {content_type}")
 
             doc = lxml_html.fromstring(resp.content, base_url=current_url)
+            # What the gateway's own pages are, for the message about a login
+            # that stops at one of them or after one
+            if urlparse(current_url)[:2] == urlparse(login_final_url)[:2]:
+                try:
+                    self._hops.append(
+                        f"[{path_for_log(current_url)}: {self._structure(doc)} "
+                        f"{self._scripts(doc, login_final_url, token_cookie_name)}]"
+                    )
+                except Exception:  # A page that cannot be described ends no login.
+                    self._hops.append(f"[{path_for_log(current_url)}: could not be described]")
 
             # Find forms
             forms = doc.forms
@@ -535,13 +545,17 @@ class HeadlessAuthenticator:
                 scripts = self._scripts(doc, login_final_url, token_cookie_name)
                 if (
                     not went_on
+                    # A gateway that names no such address of its own has none to go on to.
+                    and not self._url_matches(login_url, login_final_url)
                     and self._url_matches(urljoin(current_url, final.path), login_final_url)
-                    and "where the login ends: yes" in scripts
+                    # named by its whole path or by its last part, in a script that goes on
+                    and ("where the login ends: yes" in scripts or "that address: yes; " in scripts)
+                    and "goes to another address: yes" in scripts
                     and not self._asks(None, doc)
                 ):
                     went_on = True
                     logger.info("The page goes on by script to where the login ends. Following.")
-                    self._hops.append(f"at {path_for_log(current_url)}: {scripts} Followed")
+                    self._hops.append("followed the script to where the login ends")
                     resp = self.session.get(
                         login_final_url, timeout=self.timeout, allow_redirects=True
                     )
@@ -627,6 +641,22 @@ class HeadlessAuthenticator:
                 method=method,
                 fields=list(form_data.keys()),
             )
+
+            # What went out to the gateway, by name, for the message about a
+            # login that stops after it: a browser may send other fields.
+            if urlparse(action)[:2] == urlparse(login_final_url)[:2]:
+                names = [
+                    # a name that could be a token is not shown, as with paths
+                    (
+                        "*"
+                        if len(str(name)) > 24 or len(re.findall(r"\d", str(name))) > 2
+                        else re.sub(r"[^A-Za-z0-9_.:-]", "?", str(name))
+                    )
+                    + ("" if form_data[name] else " (empty)")
+                    for name in sorted(form_data, key=str)
+                ]
+                more = f" and {len(names) - 20} more" if len(names) > 20 else ""
+                self._hops.append(f"sent the fields: {', '.join(names[:20]) or 'none'}{more}")
 
             if method == "GET":
                 resp = self.session.get(
@@ -1592,13 +1622,14 @@ class HeadlessAuthenticator:
         each answer set. No values, no servers."""
         if not self._hops:
             return ""
-        earlier = f"{len(self._hops) - 15} earlier, then " if len(self._hops) > 15 else ""
-        return f"The way there: {earlier}{', '.join(self._hops[-15:])}."
+        earlier = f"{len(self._hops) - 30} earlier, then " if len(self._hops) > 30 else ""
+        return f"The way there: {earlier}{', '.join(self._hops[-30:])}."
 
     @staticmethod
     def _scripts(doc, login_final_url, token_cookie_name) -> str:
-        """Whether the scripts of a page name the address where the login
-        ends, and the cookie that is waited for. Yes or no, nothing of them."""
+        """What the scripts of a page do, for the message about a login that
+        stops there: yes or no to fixed questions, and the paths of the
+        gateway that they name. Nothing else of them."""
         inline = [el.text or "" for el in doc.iter("script")]
         handlers = [
             value
@@ -1608,15 +1639,54 @@ class HeadlessAuthenticator:
             if key.lower().startswith("on")
         ]
         files = len(doc.xpath("//script[@src]"))
-        scripts = " ".join(inline + handlers)
+        scripts = " ".join(inline + handlers).replace("\\/", "/")
         if not scripts.strip() and not files:
             return "The page has no script."
         final = urlparse(login_final_url).path
+        last = final.rpartition("/")[2]
+        facts = {
+            "names the address where the login ends": len(final) > 1
+            and bool(re.search(re.escape(final) + r"""["'`?#]""", scripts)),
+            # as the end of a text in quotes, not as part of a word
+            "the last part of that address": bool(last)
+            and bool(re.search(r"""["'/]""" + re.escape(last) + r"""["'?#]""", scripts)),
+            "the cookie that is waited for": token_cookie_name in scripts,
+            "goes to another address": bool(
+                re.search(
+                    r"\blocation\s*(=(?!=)|\.\s*(href\s*=(?!=)|(replace|assign|reload)\s*\())",
+                    scripts,
+                )
+            ),
+            "writes a cookie": bool(re.search(r"document\s*\.\s*cookie\s*=(?!=)", scripts)),
+            "reads cookies": bool(re.search(r"document\s*\.\s*cookie\b(?!\s*=(?!=))", scripts)),
+            "sends a form": bool(re.search(r"\.\s*(requestSubmit|submit)\s*\(", scripts)),
+        }
+
+        # Paths as a Cisco gateway has them (/+CSCOE+/..., /+webvpn+/...), cut
+        # at a question mark; a part that could be a token is not shown.
+        def masked(found):
+            paths = [
+                "/".join(
+                    "*" if len(part) > 24 or len(re.findall(r"\d", part)) > 2 else part
+                    for part in path.split("/")
+                )
+                for path in dict.fromkeys(found)
+            ]
+            return paths[:5], f" and {len(paths) - 5} more" if len(paths) > 5 else ""
+
+        paths, more = masked(re.findall(r"""["'](/\+[A-Za-z0-9_+./-]{1,80})["'?#]""", scripts))
+        # files of this server only, by their path up to a question mark
+        sources, more_sources = masked(
+            src.partition("?")[0].partition("#")[0]
+            for src in doc.xpath("//script/@src")
+            if re.fullmatch(r"/\+[A-Za-z0-9_+./-]{1,80}([?#].*)?", src, re.S)
+        )
         return (
-            "A script on the page names the address where the login ends: "
-            f"{'yes' if len(final) > 1 and final in scripts else 'no'}; "
-            f"the cookie that is waited for: {'yes' if token_cookie_name in scripts else 'no'}; "
-            f"scripts from other files: {files}."
+            "A script on the page "
+            + "; ".join(f"{what}: {'yes' if true else 'no'}" for what, true in facts.items())
+            + f"; scripts from other files: {files}"
+            + (f" ({' '.join(sources)}{more_sources})" if sources else "")
+            + (f"; paths it names: {' '.join(paths)}{more}." if paths else ".")
         )
 
     def _check_cookies_for_token(self, token_cookie_name):

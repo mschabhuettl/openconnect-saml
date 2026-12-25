@@ -1311,13 +1311,180 @@ class TestTokenOnTheWayBack:
         )
         message = str(result)
         assert (
-            "names the address where the login ends: yes; the cookie that is waited for: yes"
-            in message
+            "names the address where the login ends: yes; the last part of that address: yes; "
+            "the cookie that is waited for: yes" in message
         )
         assert message.count("GET /final 200") == 1
-        assert (
-            "at /acs: A script on the page names the address where the login ends: yes" in message
+        assert "POST /acs 200, [/acs: On the page: nothing to fill in or to click. " in message
+        assert "followed the script to where the login ends, GET /final 200" in message
+
+    def test_script_that_names_only_the_last_part_and_goes_on_is_followed(self):
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (
+                    200,
+                    [],
+                    "<html><body><script>window.location.href = 'final';</script></body></html>",
+                ),
+                ("GET", "/final"): (
+                    200,
+                    [("Set-Cookie", "token=t0k3n; Path=/")],
+                    "<html><body>done</body></html>",
+                ),
+            }
         )
+        assert result == "t0k3n"
+
+    @pytest.mark.parametrize(
+        "script",
+        [
+            "var finally_ = 1; location.href = '/logout.html';",
+            "var page = 'final'; if (location.href == page) { stay(); }",
+            "var page = 'final';",
+            "location.href = '/finally/x';",
+            "if (location.pathname == '/final') { stay(); }",
+        ],
+        ids=[
+            "part of another word",
+            "an address that is only read",
+            "no going on",
+            "whole path as part of another",
+            "whole path only compared",
+        ],
+    )
+    def test_script_that_does_not_go_on_to_the_final_page_is_not_followed(self, script):
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (200, [], f"<html><body><script>{script}</script></body></html>"),
+            }
+        )
+        assert "No forms found on page and no redirect detected, at /acs." in str(result)
+        assert "GET /final" not in str(result)
+
+    def test_gateway_without_a_final_address_of_its_own_is_not_asked_again(self):
+        page = "<html><body><script>location.replace('/final');</script></body></html>"
+        result = self._login(
+            {("GET", "/final"): (200, [], self.PASS_ON), ("POST", "/acs"): (200, [], page)},
+            start="/final",
+        )
+        assert str(result).count("GET /final 200") == 1
+
+    def test_way_names_the_fields_that_went_to_the_gateway_and_which_were_empty(self):
+        form = (
+            '<html><body><form method="post" action="/index">'
+            '<input type="hidden" name="csrf" value=""><input type="hidden" name="tgroup" value="x">'
+            '<input type="hidden" name="s3cr3t&lt;" value="s3cr3t-value">'
+            '<input type="hidden" name="9f86d081884c7d65" value="1">'
+            '</form><script src="/+x+/go.js?v=s3cr3t"></script>'
+            '<script src="https://other.example/+x+/other.js"></script>'
+            '<script src="/+x+/t0k3n-s3cr3t-0123456789/a.js"></script>'
+            "<script>f.csrf.value = document.cookie; f.submit();</script></body></html>"
+        )
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (200, [], form),
+                ("POST", "/index"): (200, [], "<html><body>No</body></html>"),
+            }
+        )
+        message = str(result)
+        assert "sent the fields: *, csrf (empty), s3cr3t?, tgroup, POST /index 200" in message
+        assert (
+            "reads cookies: yes; sends a form: yes; "
+            "scripts from other files: 3 (/+x+/go.js /+x+/*/a.js)" in message
+        )
+        assert "t0k3n" not in message
+        assert "s3cr3t-value" not in message and "v=s3cr3t" not in message
+
+    @pytest.mark.parametrize("src", ["//[x", "http://[vpn/a.js"])
+    def test_script_address_that_cannot_be_read_ends_no_login(self, src):
+        result = self._login(
+            {
+                ("GET", "/login"): (
+                    200,
+                    [],
+                    self.PASS_ON.replace("</body>", f'<script src="{src}"></script></body>'),
+                ),
+                ("POST", "/acs"): (
+                    302,
+                    [("Location", "/final"), ("Set-Cookie", "token=t0k3n; Path=/")],
+                    "",
+                ),
+                ("GET", "/final"): (200, [], "<html><body>Done</body></html>"),
+            }
+        )
+        assert result == "t0k3n"
+
+    def test_script_that_goes_on_with_a_backtick_address_is_followed(self):
+        page = "<html><body><script>location.href = `/final`;</script></body></html>"
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (200, [], page),
+                ("GET", "/final"): (200, [], "<html><body>x</body></html>"),
+            }
+        )
+        assert "followed the script to where the login ends" in str(result)
+
+    def test_fields_sent_to_another_server_are_not_named(self, headless_auth):
+        with (
+            patch.object(
+                headless_auth.session,
+                "get",
+                return_value=_page("https://idp.example.com/x", LOGIN_FORM),
+            ),
+            patch.object(
+                headless_auth.session,
+                "post",
+                return_value=_page("https://idp.example.com/y", "<html><body>x</body></html>"),
+            ),
+            pytest.raises(HeadlessAuthError, match="No forms found") as stopped,
+        ):
+            headless_auth._auto_authenticate(
+                "https://idp.example.com/x", "https://vpn.example.com/final", "t"
+            )
+        assert "sent the fields" not in str(stopped.value)
+
+    def test_pages_of_another_server_are_not_described_on_the_way(self):
+        credentials = MagicMock(username="user", password="testpass123", totp="123456")
+        auth = HeadlessAuthenticator(credentials=credentials, timeout=5)
+        with (
+            patch.object(
+                auth.session,
+                "get",
+                return_value=_page("https://idp.example.com/x", "<html><body>x</body></html>"),
+            ),
+            pytest.raises(HeadlessAuthError, match="No forms found") as stopped,
+        ):
+            auth._auto_authenticate(
+                "https://idp.example.com/x", "https://vpn.example.com/final", "t"
+            )
+        assert "[" not in str(stopped.value)
+
+    def test_message_says_what_a_script_does_and_nothing_of_its_values(self):
+        script = (
+            "var s3cr3t = 'v4lue'; document.cookie = 'other=' + s3cr3t;"
+            "document.forms[0].submit(); location.replace('/+x+/next.html?code=s3cr3t');"
+            "var a = '/callback/s3cr3t'; var b = '/+x+/t0k3n-s3cr3t-0123456789/page';"
+            "var c = '/+x+/" + "s3cr3t" * 5 + "';"
+        )
+        result = self._login(
+            {
+                ("GET", "/login"): (200, [], self.PASS_ON),
+                ("POST", "/acs"): (200, [], f"<html><body><script>{script}</script></body></html>"),
+            }
+        )
+        message = str(result)
+        assert (
+            "A script on the page names the address where the login ends: no; "
+            "the last part of that address: no; the cookie that is waited for: no; "
+            "goes to another address: yes; writes a cookie: yes; reads cookies: no; "
+            "sends a form: yes; "
+            "scripts from other files: 0; paths it names: /+x+/next.html /+x+/*/page /+x+/*."
+        ) in message
+        assert "s3cr3t" not in message and "v4lue" not in message
 
     def test_handler_that_goes_on_to_the_final_page_is_followed(self):
         result = self._login(
@@ -1383,7 +1550,9 @@ class TestTokenOnTheWayBack:
             )
         assert not isinstance(result, HeadlessAuthError)
         log.warning.assert_called_once_with(
-            "The login stopped. The way there: GET /login 200, POST /acs 200 (cookies: other)."
+            "The login stopped. The way there: GET /login 200, "
+            '[/login: On the page: <form> <input name="SAMLResponse" type="hidden">. '
+            "The page has no script.], sent the fields: SAMLResponse, POST /acs 200 (cookies: other)."
         )
 
     def test_final_page_that_sets_the_token_and_empties_another_gives_the_new_one(self):
@@ -1463,7 +1632,10 @@ class TestTokenOnTheWayBack:
         message = str(result)
         assert (
             "The page has no script. The way there: GET /login 200, "
-            "POST /acs 302 (cookies: other), GET /final 302, GET /portal 200."
+            '[/login: On the page: <form> <input name="SAMLResponse" type="hidden">. '
+            "The page has no script.], sent the fields: SAMLResponse, "
+            "POST /acs 302 (cookies: other), GET /final 302, GET /portal 200, "
+            "[/portal: On the page: nothing to fill in or to click. The page has no script.]."
         ) in message
         assert "s3cr3t" not in message and "127.0.0.1" not in message
 
