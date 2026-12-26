@@ -120,8 +120,8 @@ browser keeps its data between logins; with `--headless` it never does.
 
 New in 0.32.0. Microsoft's login asks at the end "Stay signed in?". The
 program answers no, in all three ways to log in. Up to 0.31.0,
-`--browser chrome` and `--browser qt` answered yes; `--headless` always
-answered no. A yes matters where the browser keeps its data between
+`--browser chrome` and `--browser qt` answered yes; `--headless` answers
+no in its own way for Microsoft's pages, since 0.22.4. A yes matters where the browser keeps its data between
 logins: `--browser qt` does, `--browser chrome` only with
 [`--chrome-user-data-dir`](browsers.md#keeping-the-login-between-connects).
 The session it leaves there lets later logins pass without the password. To have the answer yes again in the two
@@ -134,7 +134,8 @@ stay_signed_in = true
 Only a plain `true` means yes. A version before 0.32.0 does not know this
 setting and runs without the whole file if it finds it.
 
-`--headless` answers no whatever the setting says. With `--browser qt`
+`--headless` does not read the setting: its own way for Microsoft's pages
+answers no. With `--browser qt`
 the setting has no effect when you use rules of your own: a rule of yours
 that clicks `input[id=idSIButton9]` or `input[type=submit]` answers yes.
 
