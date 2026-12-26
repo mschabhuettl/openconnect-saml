@@ -19,7 +19,13 @@ from urllib.parse import quote, quote_plus, urlparse
 import structlog
 
 from openconnect_saml import once
-from openconnect_saml.config import KEYCLOAK_FORM
+from openconnect_saml.config import (
+    FORM_ANSWER,
+    KEYCLOAK_FORM,
+    OLD_ANSWER,
+    STAY_SIGNED_IN_BOX,
+    STAY_SIGNED_IN_NO,
+)
 from openconnect_saml.redact import url_for_log
 
 if TYPE_CHECKING:
@@ -201,9 +207,11 @@ class ChromeBrowser:
         executable_path: str | None = None,
         user_data_dir: str | None = None,
         trust_device: bool = False,
+        stay_signed_in: bool = False,
     ):
         self.headless = headless
         self.trust_device = trust_device
+        self.stay_signed_in = stay_signed_in
         self.proxy = proxy
         self.timeout = timeout
         self.channel = channel
@@ -442,9 +450,25 @@ class ChromeBrowser:
                         answer = _TRUST_SELECTORS[0 if self.trust_device else 1]
                         await self._try_click_selectors([answer], clicked_selectors)
                 elif not await self._holds_sent():
-                    await self._try_click_selectors(helper_selectors, clicked_selectors)
-                    if await self._submit_wanted(filled_any):
-                        await self._try_click_selectors(_SUBMIT_SELECTORS, set())
+                    answers_no = await self._answers_no()
+                    if answers_no is None:
+                        pass
+                    elif answers_no:
+                        # Its own button, once, and no other click on that screen.
+                        if not await self._said_no():
+                            await self._said_no(True)
+                            # Only on a page with the box, also if it changed meanwhile.
+                            button = f":root:has({STAY_SIGNED_IN_BOX}) {STAY_SIGNED_IN_NO}"
+                            if await self._try_click_selectors([button], set()):
+                                logger.info(
+                                    "The login page asks whether to stay signed in. The answer is no."
+                                )
+                            else:
+                                await self._said_no(False)
+                    else:
+                        await self._try_click_selectors(helper_selectors, clicked_selectors)
+                        if await self._submit_wanted(filled_any):
+                            await self._try_click_selectors(_SUBMIT_SELECTORS, set())
                 with contextlib.suppress(Exception):
                     await self._page.wait_for_url(
                         lambda u: u != current_url,  # noqa: B023
@@ -709,6 +733,58 @@ class ChromeBrowser:
                     return True
             except Exception:  # nosec
                 continue
+        return False
+
+    async def _said_no(self, mark: bool | None = None) -> bool:
+        """Whether the document shown now got the answer no. Kept in the
+        document, so that the same question in a new one is answered again."""
+        script = "window.saidNoToStaySignedIn" + ("" if mark is None else f" = {json.dumps(mark)}")
+        try:
+            return await self._page.evaluate(script) is True
+        except Exception:  # nosec - the page is on its way to another one
+            return False
+
+    async def _answers_no(self) -> bool | None:
+        """Whether this is Microsoft's "Stay signed in?" with its button for
+        no, to be answered with it and with nothing else: the screen has the
+        box "Don't show this again" and that button. It stays that screen
+        after the answer for as long as the box is there, also if the page
+        takes its buttons away while it works.
+
+        Not a page with a field for the user name, the password or the
+        code that this program would fill in: a form with that box and a
+        button to go back is handled as before.
+
+        Where the page has the box but not the button, it gets the answer of
+        earlier versions, and that is said once.
+
+        None if looking at the page failed, as it can while the page goes
+        to another one: nothing is clicked in this step."""
+        if self.stay_signed_in:
+            return False
+
+        async def seen(selector):
+            return await self._page.locator(selector).first.is_visible()
+
+        try:
+            if not await seen(STAY_SIGNED_IN_BOX):
+                return False
+            # Any of them that is seen, not only the first in the page.
+            fields = ", ".join(_USERNAME_SELECTORS + _PASSWORD_SELECTORS + _TOTP_SELECTORS)
+            if await self._page.locator(f"{fields} >> visible=true").count():
+                if "stay" not in self._asked_again and await seen(STAY_SIGNED_IN_NO):
+                    self._asked_again.add("stay")
+                    logger.warning(FORM_ANSWER)
+                return False
+            if await self._page.evaluate("window.saidNoToStaySignedIn") is True:
+                return True
+            if await seen(STAY_SIGNED_IN_NO):
+                return True
+        except Exception:  # nosec
+            return None
+        if "stay" not in self._asked_again and await self._is_kmsi_page():
+            self._asked_again.add("stay")
+            logger.warning(OLD_ANSWER)
         return False
 
     async def _try_click_selectors(self, selectors: list[str], clicked: set[str] | None = None):

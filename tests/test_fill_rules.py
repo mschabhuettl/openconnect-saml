@@ -37,6 +37,7 @@ def test_new_file_does_not_hold_the_built_in_rules(cfg_file):
     config.save(config.load())
     assert "auto_fill_rules" not in toml.load(cfg_file)
     assert "trust_device" not in toml.load(cfg_file)
+    assert "stay_signed_in" not in toml.load(cfg_file)
 
 
 def test_file_of_an_earlier_version_gets_the_rules_of_this_one(cfg_file):
@@ -45,9 +46,70 @@ def test_file_of_an_earlier_version_gets_the_rules_of_this_one(cfg_file):
     )
     cfg = config.load()
     assert any(s.endswith(" [id=kc-login]") for s in _selectors(cfg.fill_rules()))
-    assert "input[id=idSIButton9]" in _selectors(cfg.fill_rules())
+    # The main button, but not on "Stay signed in?": that is answered with no.
+    selectors = _selectors(cfg.fill_rules())
+    assert "input[id=idSIButton9]" not in selectors
+    assert any(s.endswith(") input[id=idSIButton9]") for s in selectors)
+    assert any(s.endswith(" input[id=idBtn_Back]") for s in selectors)
+    assert cfg.answers_stay_signed_in
     config.save(cfg)
     assert "auto_fill_rules" not in toml.load(cfg_file)
+
+
+def test_stay_signed_in_set_gives_the_rules_of_earlier_versions(cfg_file):
+    cfg_file.write_text("schema_version = 2\nstay_signed_in = true\n")
+    cfg = config.load()
+    assert _selectors(cfg.fill_rules())[: len(EARLIER)] == [rule["selector"] for rule in EARLIER]
+    assert not cfg.answers_stay_signed_in
+    config.save(cfg)
+    assert toml.load(cfg_file)["stay_signed_in"] is True
+    assert "auto_fill_rules" not in toml.load(cfg_file)
+
+
+@pytest.mark.parametrize("set_to_yes", [False, True])
+def test_setting_reaches_the_login(set_to_yes):
+    """From the configuration to what logs in."""
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
+
+    from openconnect_saml import app
+
+    args = SimpleNamespace(
+        reset_credentials=False,
+        user=None,
+        profile_name=None,
+        server="vpn.example.com",
+        usergroup="",
+        authgroup="",
+        use_profile_selector=False,
+        profile_path=None,
+        browser="chrome",
+        proxy=None,
+        ac_version="4.7.00136",
+        on_connect="",
+        on_disconnect="",
+    )
+    with (
+        patch.object(app, "Authenticator") as authenticator,
+        patch.object(app, "authenticate_to", wraps=app.authenticate_to) as authenticate_to,
+    ):
+        authenticator.return_value.authenticate = MagicMock(side_effect=RuntimeError("far enough"))
+        with pytest.raises(RuntimeError, match="far enough"):
+            asyncio.run(app._run(args, Config(stay_signed_in=set_to_yes)))
+    assert authenticate_to.call_args.kwargs["stay_signed_in"] is set_to_yes
+    assert authenticator.call_args.kwargs["stay_signed_in"] is set_to_yes
+    from openconnect_saml.authenticator import Authenticator
+
+    with patch("openconnect_saml.authenticator.create_http_session"):
+        made = Authenticator(host=MagicMock(), stay_signed_in=set_to_yes)
+    assert made.stay_signed_in is set_to_yes
+
+
+@pytest.mark.parametrize("value", ['"no"', '"true"', "1", '"yes"'])
+def test_only_a_plain_true_means_stay_signed_in(cfg_file, value):
+    cfg_file.write_text(f"schema_version = 2\nstay_signed_in = {value}\n")
+    assert config.load().stay_signed_in is False
 
 
 @pytest.mark.parametrize(
@@ -67,6 +129,7 @@ def test_rules_of_the_user_stay_as_they_are(cfg_file, own):
     assert cfg.fill_rules() == expected
     cfg.trust_device = True
     assert cfg.fill_rules() == expected
+    assert not cfg.answers_stay_signed_in  # nothing is said about rules of the user
     config.save(cfg)
     written = toml.load(cfg_file)["auto_fill_rules"]
     assert {

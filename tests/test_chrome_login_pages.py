@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs
 
 import pytest
+import structlog
 
 from openconnect_saml.browser.chrome import ChromeBrowser
 from tests.keycloak_frames import in_keycloak_frame, question_as_asked
@@ -227,12 +228,182 @@ def microsoft_like(last_page_extra=""):
     return answer
 
 
+# A button, not a submit: its script sends the form.
+@pytest.fixture
+def said():
+    """What the program logged, however logging is set up by then."""
+    with structlog.testing.capture_logs() as lines:
+        yield lambda: "\n".join(line["event"] for line in lines)
+
+
+NO_BUTTON = (
+    "<input type=hidden name=answer value=''><input type=button id=idBtn_Back value=No "
+    "onclick=\"this.form.answer.value='No'; this.form.submit()\">"
+)
+
+
 class TestMicrosoftLikeLogin:
     def test_login_goes_through(self, serve):
         site = serve(microsoft_like())
-        assert login(site) == "abc"
+        assert login(site, stay_signed_in=True) == "abc"
         assert site.passwords() == [PASSWORD]
         assert site.posts[-1].get("LoginOptions") == "on"  # the checkbox was ticked
+
+    def test_stay_signed_in_is_answered_with_no(self, serve, said):
+        site = serve(microsoft_like(NO_BUTTON))
+        assert login(site) == "abc"
+        assert site.posts[-1].get("answer") == "No"
+        assert "LoginOptions" not in site.posts[-1]  # the box is left as it is
+        assert "The answer is no." in said()
+        assert "not found" not in said()
+
+    def test_stay_signed_in_is_answered_with_yes_if_set(self, serve, said):
+        site = serve(microsoft_like(NO_BUTTON))
+        assert login(site, stay_signed_in=True) == "abc"
+        assert "answer" not in site.posts[-1]
+        assert site.posts[-1].get("LoginOptions") == "on"
+        assert "stay signed in" not in said()
+
+    def test_without_a_button_for_no_the_answer_is_as_before_and_said(self, serve, said):
+        site = serve(microsoft_like())
+        assert login(site) == "abc"
+        assert site.posts[-1].get("LoginOptions") == "on"
+        assert said().count("its button for no was not found") == 1
+
+    def test_button_of_that_id_on_another_page_is_not_clicked(self, serve):
+        """It is "Back" on other screens of that login."""
+
+        def answer(method, path, form):
+            page = microsoft_like(NO_BUTTON)(method, path, form)
+            if page is EMAIL_AND_PASSWORD:
+                page = page.replace("<input type=submit", NO_BUTTON + "<input type=submit", 1)
+            return page
+
+        site = serve(answer)
+        assert login(site) == "abc"
+        assert [form.get("answer") for form in site.posts] == [None, "No"]
+
+    def test_form_with_the_box_and_a_button_to_go_back_is_sent_as_before(self, serve):
+        box = "<input type=checkbox id=KmsiCheckboxField name=LoginOptions>"
+        site = serve(rejecting_form(box + NO_BUTTON, keep_password=False))
+        assert login(site, steps=4) is None
+        # Once, with the box ticked as before, and nothing after it.
+        assert site.posts == [
+            {"loginfmt": "user@example.com", "passwd": PASSWORD, "LoginOptions": "on"}
+        ]
+
+    def test_form_that_waits_for_the_user_is_left_alone(self, serve):
+        """No saved password: the user types it. Nothing goes back meanwhile."""
+        box = "<input type=checkbox id=KmsiCheckboxField name=LoginOptions>"
+        site = serve(rejecting_form(box + NO_BUTTON))
+        credentials = SimpleNamespace(
+            username="user@example.com", password=None, totp=None, totp_source="none"
+        )
+        assert login(site, steps=4, credentials=credentials) is None
+        assert not any("answer" in form for form in site.posts)
+
+    @pytest.mark.parametrize(
+        "page, saved",
+        [
+            # the page scrolls inside an element, and the click on the box
+            # scrolls it; nothing to fill in, so it is not sent and stays so
+            ("<div style='height:100vh;overflow:auto'>%s</div>", False),
+            # fields that are not seen, over something drawn in their place
+            ("<style>input[name] { opacity: 0 }</style>%s", True),
+        ],
+    )
+    def test_form_in_other_shapes_is_handled_as_before(self, serve, page, saved, said):
+        box = "<input type=checkbox id=KmsiCheckboxField name=LoginOptions>"
+        form = rejecting_form("<div style='height:1500px'></div>" + box + NO_BUTTON)
+
+        def answer(method, path, form_sent):
+            html = form(method, path, form_sent)
+            return html.replace("<body>", "<body>" + page.split("%s")[0]).replace(
+                "</body>", page.split("%s")[1] + "</body>"
+            )
+
+        site = serve(answer)
+        nothing = SimpleNamespace(username=None, password=None, totp=None, totp_source="none")
+        assert login(site, steps=4, credentials=None if saved else nothing) is None
+        sent = {"loginfmt": "user@example.com", "passwd": PASSWORD, "LoginOptions": "on"}
+        assert site.posts == ([sent] if saved else [])
+        assert said().count("and also a field of the login") == 1
+
+    def test_question_with_a_password_field_off_the_screen_is_as_before_and_said(self, serve, said):
+        """Nobody knows whether the question ever comes with such a field.
+        If it does: as in earlier versions, and one warning."""
+        site = serve(microsoft_like(NO_BUTTON + OFF_SCREEN_PASSWORD))
+        # The login stops there with the warning that the password is asked again.
+        assert login(site, steps=6) is None
+        assert len(site.posts) == 1
+        assert site.passwords() == [PASSWORD]
+        assert said().count("and also a field of the login") == 1
+        assert "The answer is no" not in said()
+
+    def test_form_whose_first_field_is_not_seen_is_left_alone(self, serve):
+        """The user types into the second one. Nothing goes back meanwhile."""
+
+        def answer(method, path, form):
+            return (
+                "<html><body><form method=post action=/login>"
+                "<input type=password style='display:none'>"
+                "<input type=password name=pw required>"
+                "<input type=checkbox id=KmsiCheckboxField name=LoginOptions>"
+                f"{NO_BUTTON}<input type=submit id=idSIButton9 value='Sign in'></form></body></html>"
+            )
+
+        site = serve(answer)
+        nothing = SimpleNamespace(username=None, password=None, totp=None, totp_source="none")
+        assert login(site, steps=3, credentials=nothing) is None
+        assert site.posts == []
+
+    def test_form_whose_fields_are_scrolled_away_is_left_alone(self, serve):
+        """The click on the box scrolls a long page down to it."""
+        box = "<input type=checkbox id=KmsiCheckboxField name=LoginOptions>"
+        site = serve(rejecting_form("<div style='height:1500px'></div>" + box + NO_BUTTON))
+        # Nothing to fill in, so the page is not sent and stays scrolled.
+        credentials = SimpleNamespace(username=None, password=None, totp=None, totp_source="none")
+        assert login(site, steps=4, credentials=credentials) is None
+        assert site.posts == []
+
+    def test_question_asked_twice_is_answered_twice(self, serve):
+        asked = []
+
+        def answer(method, path, form):
+            if form.get("answer") == "No" and not asked:
+                asked.append(1)
+                return STAY_SIGNED_IN % NO_BUTTON
+            return microsoft_like(NO_BUTTON)(method, path, form)
+
+        site = serve(answer)
+        assert login(site, steps=10) == "abc"
+        assert [form.get("answer") for form in site.posts][1:] == ["No", "No"]
+
+    def test_no_is_not_followed_by_yes_while_the_page_works(self, serve, said):
+        """The page takes its button for no away and does not go on."""
+        gone = NO_BUTTON.replace("this.form.submit()", "this.remove()")
+        site = serve(microsoft_like(gone))
+        assert login(site, steps=6) is None
+        assert len(site.posts) == 1  # the password, and nothing after it
+        assert said().count("The answer is no.") == 1
+        assert "not found" not in said()
+
+    def test_page_without_the_box_is_as_before_and_nothing_is_said(self, serve, said):
+        """Only the known screen is answered or spoken about: not a page
+        that just shows the words, with whatever buttons."""
+
+        def answer(method, path, form):
+            page = microsoft_like(NO_BUTTON)(method, path, form)
+            if isinstance(page, str):
+                page = page.replace(
+                    "<input type=checkbox id=KmsiCheckboxField name=LoginOptions>", ""
+                )
+            return page
+
+        site = serve(answer)
+        assert login(site) == "abc"
+        assert "answer" not in site.posts[-1]  # the main button, not the one for no
+        assert "stay signed in" not in said()
 
     @pytest.mark.xfail(strict=True, reason="stops with a warning, see the changelog of 0.29.0")
     def test_stay_signed_in_page_with_an_empty_password_field(self, serve):

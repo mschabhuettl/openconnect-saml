@@ -162,7 +162,36 @@ class AutoFillRule(ConfigNode):
     action = attr.ib(default=None)
 
 
-_MICROSOFT_RULES = [
+# Microsoft's "Stay signed in?": the box "Don't show this again" marks the
+# screen, as it always did here. Its buttons: yes has the id that the main
+# button has on every screen of that login, no the one that is "Back" or
+# "Cancel" on other screens. So no is only clicked on a page with the box,
+# and yes there only if the page has no such button for no.
+# The ids are not documented by Microsoft. They are the ones its own tests
+# use (KmsiTestUtils.ts in microsoft-authentication-library-for-js: "#idBtn_Back",
+# 'the ESTS "Stay signed in?" back button'; AzureADLoginPage.java in
+# microsoft-authentication-library-for-java), and other programs that fill
+# in this page (aws-azure-login, the Cypress guide for Azure AD). Read there
+# in December 2026; never tried at Microsoft's page by this project.
+STAY_SIGNED_IN_BOX = "input[id=KmsiCheckboxField]"
+STAY_SIGNED_IN_NO = "input[id=idBtn_Back]"
+# The same page with a field of the login: nobody knows whether Microsoft's
+# question ever comes like that, so it is said.
+FORM_ANSWER = (
+    'The login page has the box and the button for no of "Stay signed in?", and also '
+    "a field of the login. It is handled as before: if this is the question, it is "
+    "answered with yes, or the login stops there and you answer it yourself. To "
+    "choose yes yourself, set stay_signed_in = true in the configuration file."
+)
+OLD_ANSWER = (
+    "The login page asks whether to stay signed in, and its button for no was not "
+    "found. Answered with yes, as before. To choose yes yourself, set "
+    "stay_signed_in = true in the configuration file."
+)
+
+# The built-in rules of 0.30.1 and earlier, as those versions wrote them
+# into the configuration file. Not to be changed.
+_EARLIER_RULES = [
     {"selector": "div[id=passwordError]", "action": "stop"},
     {"selector": "input[type=email]", "fill": "username"},
     {"selector": "input[name=passwd]", "fill": "password"},
@@ -174,6 +203,27 @@ _MICROSOFT_RULES = [
     {"selector": "input[id=KmsiCheckboxField]", "action": "click"},
     {"selector": "input[id=idSIButton9]", "action": "click"},
 ]
+
+
+def _microsoft_rules(stay_signed_in):
+    """With yes to "Stay signed in?", the rules of 0.31.0 and earlier. With
+    no, the two that click the main button leave it alone on that screen,
+    and the box is only ticked where the page has no button for no."""
+    if stay_signed_in:
+        return _EARLIER_RULES
+    rules = []
+    for rule in _EARLIER_RULES:
+        if rule["selector"] == STAY_SIGNED_IN_BOX:
+            rules.append({"selector": f"{QUESTION} {STAY_SIGNED_IN_NO}", "action": "click"})
+            selector = f":root:not(:has({STAY_SIGNED_IN_NO})) {STAY_SIGNED_IN_BOX}"
+        elif rule.get("action") == "click" and rule["selector"].startswith("input["):
+            selector = f":root:not({QUESTION}) {rule['selector']}"
+        else:
+            selector = rule["selector"]
+        rules.append({**rule, "selector": selector})
+    return rules
+
+
 # Keycloak: the form with its login button, for the user name, the password
 # and the one-time code. The button is only clicked in a form with one of
 # these fields: other pages of Keycloak give the same id to "Yes". "Trust
@@ -188,15 +238,36 @@ _KEYCLOAK_RULES = [
 ]
 
 
-def get_default_auto_fill_rules(trust_device=False):
+# Not a page with a field of the login: a form with that box and a button
+# to go back is sent as before. The fields that the rules fill in, and the
+# other names by which ``--browser chrome`` knows such a field.
+FIELDS = ", ".join(
+    f"{selector}:not([type=hidden])"
+    for selector in [
+        *(rule["selector"] for rule in _EARLIER_RULES if "fill" in rule),
+        "input[type=password]",
+        *(f"input[name={name}]" for name in ("loginfmt", "login", "username", "user")),
+        # with Keycloak's three; not by its rules, a :has() cannot hold another
+        *(f"input[id={name}]" for name in ("username", "password", "otp")),
+        *(f"input[id={name}]" for name in ("Username", "userInput")),
+        "input[autocomplete=username]",
+        "input[name=otc]",
+        "input[name=totp]",
+    ]
+)
+QUESTION = f":root:has({STAY_SIGNED_IN_BOX}):has({STAY_SIGNED_IN_NO}):not(:has({FIELDS}))"
+
+
+def get_default_auto_fill_rules(trust_device=False, stay_signed_in=False):
     """The built-in rules for ``--browser qt``. ``trust_device`` is the
-    answer to a login page that asks whether to trust this device."""
+    answer to a login page that asks whether to trust this device,
+    ``stay_signed_in`` the one to Microsoft's "Stay signed in?"."""
     answer = "yes" if trust_device else "no"
     return {
         "https://*": [
             AutoFillRule(**rule).as_dict()
             for rule in (
-                *_MICROSOFT_RULES,
+                *_microsoft_rules(stay_signed_in),
                 *_KEYCLOAK_RULES,
                 {"selector": f"[id=kc-trusted-device-{answer}]", "action": "click"},
             )
@@ -208,7 +279,7 @@ def _is_built_in(rules) -> bool:
     """True for the built-in rules of this or an earlier version. Earlier
     versions wrote them into the configuration file."""
     plain = {name: [attr.asdict(rule) for rule in found] for name, found in rules.items()}
-    earlier = {"https://*": [AutoFillRule(**rule).as_dict() for rule in _MICROSOFT_RULES]}
+    earlier = {"https://*": [AutoFillRule(**rule).as_dict() for rule in _EARLIER_RULES]}
     return plain in (earlier, get_default_auto_fill_rules())
 
 
@@ -572,15 +643,22 @@ class Config(ConfigNode):
             del d["auto_fill_rules"]
         if not self.trust_device:
             del d["trust_device"]
+        if not self.stay_signed_in:
+            del d["stay_signed_in"]
         return _rename_py_to_toml(d)
 
     def fill_rules(self):
         """The rules for ``--browser qt``: the user's own, or the built-in ones."""
         if _is_built_in(self.auto_fill_rules):
             return Config(
-                auto_fill_rules=get_default_auto_fill_rules(self.trust_device)
+                auto_fill_rules=get_default_auto_fill_rules(self.trust_device, self.stay_signed_in)
             ).auto_fill_rules
         return self.auto_fill_rules
+
+    @property
+    def answers_stay_signed_in(self):
+        """Whether the built-in rules answer "Stay signed in?" with no."""
+        return _is_built_in(self.auto_fill_rules) and not self.stay_signed_in
 
     def get_profile(self, name):
         """Get a named profile, or None."""
@@ -611,6 +689,8 @@ class Config(ConfigNode):
     )
     # The answer to a login page that asks whether to trust this device.
     trust_device = attr.ib(converter=lambda value: value is True, default=False)
+    # The answer to Microsoft's "Stay signed in?", in a browser.
+    stay_signed_in = attr.ib(converter=lambda value: value is True, default=False)
     on_disconnect = attr.ib(converter=str, default="")
     on_connect = attr.ib(converter=str, default="")
     timeout = attr.ib(converter=lambda v: int(v) if v is not None else 30, default=30)

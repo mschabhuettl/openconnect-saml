@@ -166,7 +166,7 @@ class Process(multiprocessing.Process):
             pass
 
         force_python_execution.timeout.connect(ignore)
-        web = WebBrowser(cfg.fill_rules(), self._states.put, profile)
+        web = WebBrowser(cfg.fill_rules(), self._states.put, profile, cfg.answers_stay_signed_in)
         web.resize(self.window_width, self.window_height)
 
         startup_info = self._commands.get()
@@ -207,10 +207,14 @@ def on_sigterm(signum, frame):
 
 
 class WebBrowser(QWebEngineView):
-    def __init__(self, auto_fill_rules, on_update, profile):
+    def __init__(self, auto_fill_rules, on_update, profile, answers_stay_signed_in=False):
         super().__init__()
         self._on_update = on_update
         self._auto_fill_rules = auto_fill_rules
+        # The built-in rules answer "Stay signed in?" with no: said once,
+        # and a page that got this answer gets no other click on that screen
+        self._answers_no = answers_stay_signed_in
+        self._says_no = self._says_old_answer = answers_stay_signed_in
         self._webauthn_request = None
         # What was written into a page in this login, the clicks left for
         # the page that got it, and the pages that get nothing more
@@ -562,6 +566,9 @@ autoFill();
             return self._stop(page, "The login page has rejected the login.")
         if not report["asks"]:
             return None
+        asked = self._answers_no and report.get("question") is not None
+        if asked and report["saidNo"]:
+            return None  # also if the page takes its buttons away while it works
         if self._clicks_left.get(page):
             # The page that was given the password or the code: one click for each.
             self._clicks_left[page] -= 1
@@ -573,6 +580,14 @@ autoFill();
             if self._clicks_after >= CLICKS_AFTER:
                 return self._stop(page, "The login does not come to an end.")
             self._clicks_after += 1
+        if asked and report["question"] == "known" and self._says_no:
+            # Said with the permit: the page is mostly gone after the click.
+            self._says_no = False
+            logger.info("The login page asks whether to stay signed in. The answer is no.")
+        if asked and report["question"] != "known" and self._says_old_answer:
+            self._says_old_answer = False
+            form = report["question"] == "form"
+            logger.warning(config.FORM_ANSWER if form else config.OLD_ANSWER)
         return "state.asks = false; state.permit = performance.now() + 2000;"
 
     def _good_until(self):
@@ -679,15 +694,24 @@ CLICKS_AFTER = 10
 HIDDEN_WAIT = 180
 
 # What WebBrowser._decide() gets to know about the page.
-REPORT = """(() => {
+REPORT = (
+    """(() => {
     var state = window.autoFillState;
     return state ? JSON.stringify({
         id: state.id, wants: state.wants ?? {}, asks: !!state.asks, stop: !!state.stop,
         late: !!state.late,
+        question: !document.querySelector(BOX) ? null : document.querySelector(QUESTION)
+            ? "known" : document.querySelector(NO) ? "form"
+            : document.querySelector(FIELDS) ? null : "no button",
+        saidNo: !!state.saidNo,
         values: Array.from(document.querySelectorAll("input, textarea"), e => e.value)
             .filter(Boolean),
     }) : null;
-})()"""
+})()""".replace("BOX", json.dumps(config.STAY_SIGNED_IN_BOX))
+    .replace("NO", json.dumps(config.STAY_SIGNED_IN_NO))
+    .replace("QUESTION", json.dumps(config.QUESTION))
+    .replace("FIELDS", json.dumps(config.FIELDS))
+)
 
 # Runs once a second. A click ends the round, and the next one has to wait: a
 # second click while the page still works on the first breaks logins at Entra.
@@ -773,10 +797,15 @@ function clickOne() {
     state.until = Infinity;  // this click sends it
     state.last = now;
     state.clicked.set(elem, [now, (state.clicked.get(elem)?.[1] ?? 0) + 1]);
+    // "Stay signed in?" got its no: known from the click itself, not from
+    // the permit, which the page may not have used in time.
+    if (elem.matches(NO) && document.querySelector(BOX)) { state.saidNo = true; }
     elem.dispatchEvent(new Event("focus"));
     elem.click();
 }
-"""
+""".replace("BOX", json.dumps(config.STAY_SIGNED_IN_BOX)).replace(
+    "NO", json.dumps(config.STAY_SIGNED_IN_NO)
+)
 
 
 def get_selectors(rules, credentials):

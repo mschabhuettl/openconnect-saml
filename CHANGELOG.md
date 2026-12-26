@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `--browser chrome` and `--browser qt` answer Microsoft's "Stay signed
+  in?" with no, as `--headless` always did. Before, they answered yes.
+  What to do: nothing, unless you relied on the browser staying signed in
+  between logins (for example to be asked for the one-time code less
+  often). Then put `stay_signed_in = true` at the top of the configuration
+  file, see [the documentation](docs/configuration.md#stay-signed-in).
+  With `--browser qt` and rules of your own nothing changes: your rules
+  decide. If the page has the box of that question but not the known
+  button for no, or has a field of the login as well, the page is
+  handled as before (the answer is yes, or the login waits for you) and a
+  warning says so.
 - `--detach` together with `--reconnect` is refused with a message and
   exit code 2. Before, `--detach` was ignored without a word and the
   program stayed in the foreground. For a VPN that is kept up in the
@@ -20,6 +31,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The table of exit codes said 130 for every stop with Ctrl-C. That is
   the code during the first login; a tunnel stopped with Ctrl-C ends
   with 0.
+
+### Not verified
+
+- The answer no to "Stay signed in?" was tried at stand-in pages only,
+  never at a login page of Microsoft. The button for no is the one that
+  Microsoft's own tests and other programs for this page use.
 
 ## [0.31.0] – 2026-12-25
 

@@ -59,7 +59,7 @@ clicked, without the values.
   deletes a saved password that is wrong.
 
 **The login stops at "Stay signed in?" with that message**
-: Click "Yes" in the window. This can happen if the page holds an empty
+: Answer the question in the window. This can happen if the page holds an empty
   password field. It has not been seen with a real Microsoft login so far:
   please [report it](#report-a-problem) if you see it.
 
