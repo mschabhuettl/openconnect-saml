@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.32.0] – 2026-12-26
+
+Two changes in behaviour, so read "Changed" before you update: the two
+browsers answer Microsoft's "Stay signed in?" with no, and `--detach`
+together with `--reconnect` is refused.
+
 ### Changed
 
 - `--browser chrome` and `--browser qt` answer Microsoft's "Stay signed
@@ -37,6 +43,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The answer no to "Stay signed in?" was tried at stand-in pages only,
   never at a login page of Microsoft. The button for no is the one that
   Microsoft's own tests and other programs for this page use.
+- Nobody here has seen Microsoft's page with that question. If it holds
+  a field for the user name, the password or the code in its document,
+  both browsers handle it as before and only print a warning: the change
+  then does nothing there.
+- macOS and Windows beyond the automatic tests.
 
 ## [0.31.0] – 2026-12-25
 
