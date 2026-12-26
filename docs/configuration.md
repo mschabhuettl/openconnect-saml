@@ -145,12 +145,13 @@ programs for this page use for no (`input[id=idBtn_Back]`), and clicks
 that button, once, and nothing else on that screen. This was tried at
 stand-in pages only, not at Microsoft's. If a page has the box but not
 that button, the answer in the two browsers is yes as before, and one
-warning says so. A page without the box is handled as before. So is a
+warning says so, unless the page has a login field as well. A page without the box is handled as before. So is a
 page that has both next to a field for the user name, the password or the
 code, also one that the page keeps off the screen: a login form is sent
 as before, and if it is the question after all, the answer is yes, or
-the login stops there and you answer it yourself. One warning says that
-the page was handled as before. One difference: `--browser qt` no longer
+the login stops there and you answer it yourself. In most cases one
+warning says that the page was handled as before; where `--browser qt`
+stops at such a page, it can be without one. One difference: `--browser qt` no longer
 ticks the box on such a page.
 
 ## Old files

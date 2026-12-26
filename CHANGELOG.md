@@ -26,7 +26,7 @@ together with `--reconnect` is refused.
   decide. If the page has the box of that question but not the known
   button for no, or has that button and a field of the login as well, the
   page is handled as before (the answer is yes, or the login waits for
-  you) and a warning says so. A version before 0.32.0 does not know the
+  you) and in most cases a warning says so. A version before 0.32.0 does not know the
   setting and runs without the whole configuration file if it finds it.
 - `--detach` together with `--reconnect` is refused with a message and
   exit code 2. Before, `--detach` was ignored without a word and the
@@ -43,7 +43,7 @@ together with `--reconnect` is refused.
   came out, and was corrected after it: it said "at login pages other
   than Microsoft's". Logins at Microsoft with `--headless` were affected
   too, except where its separate way for Microsoft's pages applies; see
-  that entry below for the versions and conditions. If you passed over
+  the entry of 0.31.0 in `CHANGELOG.md` for the versions and conditions. If you passed over
   0.31.0 for that reason, read it again.
 
 ### Not verified
@@ -53,9 +53,10 @@ together with `--reconnect` is refused.
   Microsoft's own tests and other programs for this page use.
 - Nobody here has seen Microsoft's page with that question. If it also
   has a field for the user name, the password or the code, even one kept
-  off the screen, the answer is yes as before, or the login stops there,
-  and a warning says so. `--browser qt` then no longer ticks the box. A
-  field that is hidden altogether counts for `--browser qt` only.
+  off the screen, the answer is yes as before, and a warning says so, or
+  the login stops there, with `--browser qt` possibly without a warning.
+  `--browser qt` then no longer ticks the box. A field that the page's
+  styles hide altogether counts for `--browser qt` only.
 - At one real gateway, whose login runs through Keycloak and has no such
   question, one login with `--browser chrome` and one with `--browser qt`
   went through on this version's code before the release, not with the
