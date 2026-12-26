@@ -47,6 +47,10 @@ together with `--reconnect` is refused.
   a field for the user name, the password or the code in its document,
   both browsers handle it as before and only print a warning: the change
   then does nothing there.
+- At one real gateway, whose login runs through Keycloak and has no such
+  question, one login with `--browser chrome` and one with `--browser qt`
+  went through on this version's code before the release, not with the
+  released package. `--headless` was not tried again there.
 - macOS and Windows beyond the automatic tests.
 
 ## [0.31.0] – 2026-12-25
