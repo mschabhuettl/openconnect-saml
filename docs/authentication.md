@@ -226,6 +226,12 @@ The two browsers were tried on a state of the code a few changes before
 the one `--headless` was tried on, and all of them before the release,
 not with the released package.
 
+The code of version 0.32.0, which changed how the two browsers handle
+pages, was tried there again before its release: `--browser chrome` with
+a hidden window and a tunnel with `--socks`, and `--browser qt` with a
+hidden window, without a tunnel. Both logins went through. That gateway's
+login has no "Stay signed in?", so the new answer to it was not tried.
+
 Not tried at a real gateway:
 
 - a login page of Microsoft, in any of the three ways

@@ -7,19 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.32.0] – 2026-12-26
+
+Two changes in behaviour, so read "Changed" before you update: the two
+browsers answer Microsoft's "Stay signed in?" with no, and `--detach`
+together with `--reconnect` is refused.
+
 ### Changed
 
 - `--browser chrome` and `--browser qt` answer Microsoft's "Stay signed
-  in?" with no, as `--headless` always did. Before, they answered yes.
+  in?" with no, as `--headless` does in its own way for Microsoft's pages
+  since 0.22.4. Before, they answered yes.
   What to do: nothing, unless you relied on the browser staying signed in
   between logins (for example to be asked for the one-time code less
   often). Then put `stay_signed_in = true` at the top of the configuration
   file, see [the documentation](docs/configuration.md#stay-signed-in).
   With `--browser qt` and rules of your own nothing changes: your rules
   decide. If the page has the box of that question but not the known
-  button for no, or has a field of the login as well, the page is
-  handled as before (the answer is yes, or the login waits for you) and a
-  warning says so.
+  button for no, or has that button and a field of the login as well, the
+  page is handled as before (the answer is yes, or the login waits for
+  you) and in most cases a warning says so. A version before 0.32.0 does not know the
+  setting and runs without the whole configuration file if it finds it.
 - `--detach` together with `--reconnect` is refused with a message and
   exit code 2. Before, `--detach` was ignored without a word and the
   program stayed in the foreground. For a VPN that is kept up in the
@@ -31,12 +39,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The table of exit codes said 130 for every stop with Ctrl-C. That is
   the code during the first login; a tunnel stopped with Ctrl-C ends
   with 0.
+- The "Security" entry of 0.31.0 named too few logins when that version
+  came out, and was corrected after it: it said "at login pages other
+  than Microsoft's". Logins at Microsoft with `--headless` were affected
+  too, except where its separate way for Microsoft's pages applies; see
+  the entry of 0.31.0 in `CHANGELOG.md` for the versions and conditions. If you passed over
+  0.31.0 for that reason, read it again.
 
 ### Not verified
 
 - The answer no to "Stay signed in?" was tried at stand-in pages only,
   never at a login page of Microsoft. The button for no is the one that
   Microsoft's own tests and other programs for this page use.
+- Nobody here has seen Microsoft's page with that question. If it also
+  has a field for the user name, the password or the code, even one kept
+  off the screen, the answer is yes as before, and a warning says so, or
+  the login stops there, with `--browser qt` possibly without a warning.
+  `--browser qt` then no longer ticks the box. A field that the page's
+  styles hide altogether counts for `--browser qt` only.
+- At one real gateway, whose login runs through Keycloak and has no such
+  question, one login with `--browser chrome` and one with `--browser qt`
+  went through on this version's code before the release, not with the
+  released package. `--headless` was not tried again there.
+- macOS and Windows beyond the automatic tests.
 
 ## [0.31.0] – 2026-12-25
 
