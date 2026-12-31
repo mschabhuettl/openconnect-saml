@@ -52,7 +52,10 @@ def test_wait_without_a_number_after_the_separator_is_an_error(monkeypatch, caps
 
 
 @pytest.mark.parametrize("reconnect", [[], ["--reconnect"]])
-def test_ctrl_c_while_the_kill_switch_is_removed_still_ends_the_run(reconnect):
+def test_ctrl_c_while_the_kill_switch_is_removed_still_ends_the_run(
+    monkeypatch, tmp_path, reconnect
+):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     args = cli.create_legacy_argparser().parse_args(
         ["--server", "vpn.example.com", "--kill-switch", "--no-history", *reconnect]
     )
