@@ -29,6 +29,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `--wait` after the `--` separator was reported as moved back but had no
+  effect. It now sets the wait, as it does before the separator, and a
+  value that is no number ends with an error and exit code 2.
+- Ctrl-C while the kill switch is set up after the login (for example at
+  the question for the sudo password) ended with a Python traceback. It
+  now ends with exit code 130 and says how to remove a kill switch that
+  is set up in part. Ctrl-C while the kill switch is removed at the end
+  no longer skips the rest of the clean-up, and says the same.
 - `--headless` could not log in at a form with a field whose name has a
   quotation mark in it: it gave up on the page with "Invalid predicate".
   A name written for it could also get the password put into a field of

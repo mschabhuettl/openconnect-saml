@@ -299,7 +299,14 @@ def _login_and_connect(args, cfg, local, _bail):
     killswitch_enabled = ks_cli_enabled or ks_persisted
     killswitch = None
     if killswitch_enabled:
-        killswitch = _setup_killswitch(args, cfg, selected_profile)
+        try:
+            killswitch = _setup_killswitch(args, cfg, selected_profile)
+        except KeyboardInterrupt:
+            logger.warning(
+                "CTRL-C pressed, exiting. The kill switch may be set up in part: "
+                "remove it with 'openconnect-saml killswitch disable'"
+            )
+            return _bail(130)
 
     # History tracker
     history_enabled = cfg.connection_history and not getattr(args, "no_history", False)
@@ -413,8 +420,12 @@ def _login_and_connect(args, cfg, local, _bail):
             if killswitch and ks_cli_enabled and not ks_persisted:
                 try:
                     killswitch.disable()
-                except Exception as exc:
-                    logger.warning("Could not disable kill-switch on exit", error=str(exc))
+                except (Exception, KeyboardInterrupt) as exc:
+                    logger.warning(
+                        "Could not disable kill-switch on exit: remove it with "
+                        "'openconnect-saml killswitch disable'",
+                        error=str(exc) or type(exc).__name__,
+                    )
             handle_disconnect(cfg.on_disconnect)
 
 
@@ -664,8 +675,12 @@ def _run_with_reconnect(
         ):
             try:
                 killswitch.disable()
-            except Exception as exc:
-                logger.warning("Could not disable kill-switch on exit", error=str(exc))
+            except (Exception, KeyboardInterrupt) as exc:
+                logger.warning(
+                    "Could not disable kill-switch on exit: remove it with "
+                    "'openconnect-saml killswitch disable'",
+                    error=str(exc) or type(exc).__name__,
+                )
 
 
 def configure_logger(logger, level):
