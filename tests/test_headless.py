@@ -718,6 +718,12 @@ class TestWhatAFormSends:
                 id="a field switched off beside one of its name that is not",
             ),
             pytest.param(
+                '<select name="realm" disabled><option value="staff">s</option></select>'
+                '<select name="realm" disabled><option value="guest">g</option></select>',
+                {"realm": "staff"},
+                id="of fields with one name that are all switched off, the first",
+            ),
+            pytest.param(
                 '<fieldset disabled><input name="org" value="o">'
                 '<input type="submit" name="login" value="Login"></fieldset>',
                 {"org": "o", "login": "Login"},

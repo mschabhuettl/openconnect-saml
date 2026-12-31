@@ -18,9 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `<button>` never). Fields that share a name all go out, not only the
   first, except where the program fills in the user name, the password
   or the code: that goes out once. A field that the page has switched
-  off still goes out, as before, unless a field of its name that is not
-  switched off goes out. The scripted login at Microsoft Entra is not
-  touched by this.
+  off still goes out, as before (the first of its name), unless a field
+  of its name that is not switched off goes out; a button that is
+  switched off counts as the first button too. The scripted login at
+  Microsoft Entra is not touched by this.
   If a login with `--headless` that worked stops after the update, for
   example at a form whose first button is not the one to log in with,
   `--browser qt` and `--browser chrome` are not affected; please report

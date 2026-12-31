@@ -1417,8 +1417,9 @@ class HeadlessAuthenticator:
 
         A page that is read without its scripts shows its fields as they are
         before a script switches them on. So a field that is switched off
-        goes out all the same, unless a field of its name that is switched
-        on goes out, and a button that is switched off can be the first."""
+        goes out all the same, but only the first of its name and not beside
+        one that is switched on, and a button that is switched off can be
+        the first."""
         found = []  # (name, values, switched off)
         buttons = []
         for el in form.iter("input", "button", "select", "textarea"):
@@ -1462,7 +1463,7 @@ class HeadlessAuthenticator:
         on = {name for name, _values, off in found if not off}
         data: dict = {}
         for name, values, off in found:
-            if off and name in on:
+            if off and (name in on or name in data):
                 continue
             for value in values:
                 if name not in data:
