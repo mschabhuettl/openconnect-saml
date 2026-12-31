@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.33.0] – 2026-12-31
+
+`--csd-wrapper` now does something during the login: if the gateway names
+a host scan (Cisco Secure Desktop), your script runs before the login
+page opens. If you pass that option today, read "Changed" before you
+update. For everybody else the login is unchanged.
+
 ### Added
 
 - The host scan (Cisco Secure Desktop) during the login, for gateways
@@ -40,12 +47,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- The error line for an answer of the gateway of a kind the program does
-  not know shows the start of that answer only up to its `<host-scan>`
-  part.
+- **The ticket and the token of a host scan could be written to the log.**
+  When a gateway gave an answer of a kind the program does not know, the
+  ERROR line showed the first 500 bytes of that answer. If the answer
+  named a host scan there, its ticket and its token were in that line, at
+  the default log level. All versions up to 0.32.0. Both are for one
+  login and are used to hand a scan result to the gateway. The line now
+  ends before the `<host-scan>` part. If you posted a log with the line
+  "Unexpected response type from VPN server" or "Invalid response type in
+  current state" in it, look whether it shows a `<host-scan>`; a new
+  login gets a new ticket and token.
 
 ### Not verified
 
+- The code of this version was tried at one real gateway before the
+  release, not with the released package: `--headless` and `--browser qt`
+  with a hidden window, without `--csd-wrapper`, went through as before,
+  and `--headless` with `--csd-wrapper` went through without the script
+  being run. That gateway names no host scan, so the scan itself was not
+  tried there.
 - The host scan was only tried against a stand-in gateway built from the
   source of `openconnect`, with a stand-in script. Neither a real gateway
   with a host scan, nor Cisco's scan program, nor the scripts of
