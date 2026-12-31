@@ -164,18 +164,19 @@ openconnect-saml --server vpn.example.com --csd-wrapper ~/bin/csd-post.sh
 ```
 
 - When the gateway's answer to the first request names a host scan, the
-  script runs before anything else, also before a choice of group and
-  before the login page opens. Then the program asks the gateway until it
-  has taken the result (at most 5 minutes), sends the first request again,
-  and goes on as usual.
+  script runs before the login page opens, also if that answer offers no
+  login yet. If the gateway asks for a choice of group first, the script
+  runs after it. It runs once in a login. Then the program asks the
+  gateway until it has taken the result (at most 5 minutes), sends the
+  first request again, and goes on as usual.
 - The script is called as `openconnect` calls it: an empty first
   argument, then `-ticket`, `-stub`, `-group`, `-certhash`, `-url` and
   `-langselen`, with `CSD_TOKEN`, `CSD_HOSTNAME` and `CSD_SHA256` in its
   environment. The scripts that come with `openconnect` (`csd-post.sh`,
   `csd-wrapper.sh`) are written for this. What the script reports to the
   gateway is its own business.
-- `CSD_HOSTNAME` is the gateway as you named it, with the port if you
-  gave one. The second half of `-certhash`, for a client certificate,
+- `CSD_HOSTNAME` is the gateway the login ends up at after redirects,
+  with the port if its address has one. The second half of `-certhash`, for a client certificate,
   stays empty.
 - The script runs as the user the program runs as, with the whole
   environment of the program, and may take 5 minutes. A name without a
@@ -183,17 +184,21 @@ openconnect-saml --server vpn.example.com --csd-wrapper ~/bin/csd-post.sh
   standard error.
 - If the script ends with an error, a warning says so and the login goes
   on, as with `openconnect`. If it cannot be started, takes too long or is
-  stopped by a signal, or the gateway does not take the result in time,
-  the login ends with exit code 1.
+  stopped by a signal, or the gateway does not take the result in time
+  or gives an answer that is not known, the login ends with exit code 1.
+  With `--reconnect`, a later login that ends this way is tried again
+  like any other.
 - `CSD_SHA256` is only set if the `cryptography` package is installed
   (`pip install 'openconnect-saml[strap]'`) and the certificate of the
   gateway could be read; a warning says when it is missing. The scripts of
   `openconnect` then check the certificate of the gateway the usual way,
   which fails for a certificate your system does not trust.
-- Not on Windows, as with `openconnect`: a script cannot be started there
-  this way.
+- Not supported and not tried on Windows; `openconnect` does not run the
+  script there either.
 - Without `--csd-wrapper` nothing runs. If the gateway names a host scan,
   one line says so.
+- The ticket and the token of the scan are secrets and are left out of
+  what the program prints.
 
 This was only tried against a stand-in gateway built from the source of
 `openconnect`, with a stand-in script: not at a real gateway and not with

@@ -61,6 +61,21 @@ REFUSED = """<?xml version="1.0" encoding="UTF-8"?>
 </auth>
 </config-auth>
 """
+BARE = """<?xml version="1.0" encoding="UTF-8"?>
+<config-auth client="vpn" type="auth-request" aggregate-auth-version="2">
+<opaque is-for="sg"><tunnel-group>SAML</tunnel-group></opaque>
+<auth id="main"><title>Login</title><message>Checking this machine.</message></auth>
+</config-auth>
+"""
+GROUPS = """<?xml version="1.0" encoding="UTF-8"?>
+<config-auth client="vpn" type="auth-request" aggregate-auth-version="2">
+<opaque is-for="sg"><tunnel-group>Default</tunnel-group></opaque>
+<auth id="main">
+<form><select name="group_list" label="GROUP:"><option selected="true">Other</option>
+<option>Chosen</option></select></form>
+</auth>
+</config-auth>
+"""
 COMPLETE = """<?xml version="1.0" encoding="UTF-8"?>
 <config-auth client="vpn" type="complete" aggregate-auth-version="2">
 <session-token>SESSION</session-token>
@@ -103,10 +118,17 @@ class Gateway:
         closes=False,
         holds_back=False,
         first_error=False,
+        bare=False,
+        root_redirects=False,
+        after_group=False,
+        token=TOKEN,
+        kind="auth-request",
     ):
         self.wait, self.insists, self.checks, self.wait_answer = wait, insists, checks, wait_answer
         self.wait_status, self.redirects, self.closes = wait_status, redirects, closes
         self.holds_back, self.first_error = holds_back, first_error
+        self.bare, self.root_redirects, self.after_group = bare, root_redirects, after_group
+        self.token, self.kind = token, kind
         self.seen = []  # (method, path, body, cookie)
         self.scanned = False
         key = ec.generate_private_key(ec.SECP256R1())
@@ -164,6 +186,8 @@ class Gateway:
 
             def do_GET(self):
                 cookie = self._note()
+                if self.path == "/" and gateway.root_redirects:
+                    return self._answer("moved", "text/html", 302, "/+webvpn+/index.html")
                 if self.path != WAIT:
                     return self._answer("<html></html>", "text/html")
                 if gateway.wait_answer is not None:
@@ -186,6 +210,13 @@ class Gateway:
                 xml = etree.fromstring(body)
                 if xml.get("type") == "init":
                     scan = HOST_SCAN % gateway.wait if gateway.wait else ""
+                    scan = scan.replace(TOKEN, gateway.token)
+                    if gateway.after_group and xml.findtext("group-select") != "Chosen":
+                        return self._answer(GROUPS)
+                    if gateway.bare and not gateway.scanned:
+                        return self._answer(BARE.replace("</config-auth>", scan + "</config-auth>"))
+                    if gateway.kind != "auth-request":
+                        return self._answer((LOGIN % scan).replace("auth-request", gateway.kind))
                     if gateway.holds_back and not gateway.scanned:
                         return self._answer(
                             REFUSED.replace("</config-auth>", scan + "</config-auth>")
@@ -410,6 +441,71 @@ def test_the_scan_runs_when_the_first_answer_offers_no_login_yet(gateway, script
     path, record = script()
     assert login(gateway, csd_wrapper=path).session_token == "SESSION"
     assert record.exists()
+
+
+@pytest.mark.parametrize("gateway", [{"bare": True}], indirect=True)
+def test_the_scan_runs_when_the_first_answer_has_nothing_but_the_scan(gateway, script):
+    path, record = script()
+    assert login(gateway, csd_wrapper=path).session_token == "SESSION"
+    assert record.exists()
+
+
+@pytest.mark.parametrize("gateway", [{"bare": True}], indirect=True)
+def test_without_the_option_such_an_answer_fails_as_before_and_one_line_names_the_option(gateway):
+    with structlog.testing.capture_logs() as logs, pytest.raises(AuthenticationError):
+        login(gateway)
+    assert len([line for line in logs if "--csd-wrapper" in line["event"]]) == 1
+    assert [(m, p) for m, p, _, _ in gateway.seen] == [("POST", "/")]
+
+
+@pytest.mark.parametrize("gateway", [{"after_group": True}], indirect=True)
+def test_a_scan_named_after_the_choice_of_a_group_runs_once(gateway, script):
+    path, record = script()
+    response = login(gateway, csd_wrapper=path, group_selector=lambda *_: "Chosen")
+    assert response.session_token == "SESSION"
+    assert json.loads(record.read_text())["argv"][5:7] == ["-group", '"Chosen"']
+    assert [path.split("?")[0] for _, path, _, _ in gateway.seen].count(
+        "/+CSCOE+/sdesktop/scan.xml"
+    ) == 1
+
+
+@pytest.mark.parametrize("gateway", [{"root_redirects": True}], indirect=True)
+def test_the_certificate_is_read_from_a_gateway_that_redirects(gateway, script):
+    path, record = script()
+    assert login(gateway, csd_wrapper=path).session_token == "SESSION"
+    assert json.loads(record.read_text())["env"]["CSD_SHA256"] == gateway.pin
+    assert not [path for _, path, _, _ in gateway.seen if "webvpn" in path]
+
+
+@pytest.mark.parametrize("gateway", [{"kind": "something-else"}], indirect=True)
+def test_an_answer_of_an_unknown_kind_is_shown_without_the_scan(gateway):
+    with (
+        structlog.testing.capture_logs() as logs,
+        pytest.raises(AuthenticationError) as caught,
+    ):
+        login(gateway)
+    assert "sso-v2-login" in repr(logs)
+    for secret in (TICKET, TOKEN):
+        assert secret not in repr(logs) and secret not in str(caught.value)
+
+
+@pytest.mark.parametrize("gateway", [{"token": "TOK EN"}, {"token": "TOK&#10;EN"}], indirect=True)
+def test_a_token_that_cannot_go_into_a_header_is_refused_before_the_script(gateway, script):
+    path, record = script()
+    with pytest.raises(HostScanFailed, match="not allowed") as caught:
+        login(gateway, csd_wrapper=path)
+    assert "TOK" not in str(caught.value) and not record.exists()
+
+
+def test_a_failed_scan_ends_with_one_line_and_exit_code_1():
+    from openconnect_saml import app
+
+    with (
+        patch.object(app, "_login", side_effect=HostScanFailed("why")),
+        structlog.testing.capture_logs() as logs,
+    ):
+        assert app._login_and_connect(MagicMock(), MagicMock(), None, lambda code: code) == 1
+    assert [line["event"] for line in logs] == ["The host scan failed: why"]
 
 
 @pytest.mark.parametrize("gateway", [{"first_error": True}], indirect=True)

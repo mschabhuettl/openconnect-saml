@@ -117,8 +117,10 @@ class Authenticator:
     ):
         self.host = host
         self.csd_wrapper = csd_wrapper
-        # The host scan named in the gateway's last answer to an init request
+        # The host scan a gateway's answer to an init request named, and
+        # whether the script for it has run
         self._named_scan = None
+        self._scanned = False
         # Optional callback ``(groups, selected, requested) -> str | None``
         # used when the gateway answers with a group-selection form and the
         # requested --authgroup is not one of the offered groups.
@@ -164,19 +166,16 @@ class Authenticator:
     async def authenticate(self, display_mode):
         self._detect_authentication_target_url()
 
-        response = self._start_authentication()
-
-        # Handle client-cert-request by retrying without cert (#164)
-        no_cert = False
-        if isinstance(response, CertRequestResponse):
-            no_cert = True
-            response = self._start_authentication(no_cert=True)
-
-        # As openconnect does: the scan comes before anything else the
-        # answer holds, and then the gateway is asked again.
+        try:
+            response = self._request_login()
+        except (AuthResponseError, AuthGroupSelectionError):
+            # The gateway may hold the login back until it has the scan.
+            if not self._scan_due():
+                raise
+            response = None
         host_scan_token = None
-        scan = self._named_scan
-        if scan and self.csd_wrapper:
+        if self._scan_due():
+            scan = self._named_scan
             try:
                 with create_probe_session(
                     self.proxy, ssl_legacy=self.ssl_legacy, verify_tls=self.verify_tls
@@ -192,24 +191,17 @@ class Authenticator:
                     )
             except HostScanError as exc:
                 raise HostScanFailed(str(exc)) from None
+            self._scanned = True
             host_scan_token = scan.token
-            response = self._start_authentication(no_cert=no_cert)
-            if isinstance(response, CertRequestResponse):
-                no_cert = True
-                response = self._start_authentication(no_cert=True)
-        elif scan:
-            logger.info(
-                "The gateway offers a host scan (Cisco Secure Desktop). If it refuses "
-                "the login, give a script for the scan with --csd-wrapper."
-            )
-
-        response = self._resolve_group_selection(response, no_cert=no_cert)
+            # As openconnect does: ask again, to see what the gateway
+            # offers now that it has the scan.
+            response = self._request_login()
 
         if not isinstance(response, AuthRequestResponse):
             extra = {}
             if isinstance(response, UnexpectedResponse):
                 extra["response_type"] = response.response_type
-                extra["raw_preview"] = response.raw_content[:500].decode("utf-8", errors="replace")
+                extra["raw_preview"] = _preview(response.raw_content)
             logger.error(
                 "Could not start authentication. Invalid response type in current state. "
                 "If this happens after 2FA, your server may use an unsupported auth flow",
@@ -235,7 +227,7 @@ class Authenticator:
             extra = {}
             if isinstance(response, UnexpectedResponse):
                 extra["response_type"] = response.response_type
-                extra["raw_preview"] = response.raw_content[:500].decode("utf-8", errors="replace")
+                extra["raw_preview"] = _preview(response.raw_content)
             logger.error(
                 "Could not finish authentication. Invalid response type in current state. "
                 "If this happens after 2FA, your server may use an unsupported auth flow",
@@ -251,6 +243,20 @@ class Authenticator:
                 f"openconnect_strapkey={self._strap_private_key}; webvpn={response.session_token}"
             )
         return response
+
+    def _scan_due(self):
+        return bool(self._named_scan and self.csd_wrapper and not self._scanned)
+
+    def _request_login(self):
+        response = self._start_authentication()
+
+        # Handle client-cert-request by retrying without cert (#164)
+        no_cert = False
+        if isinstance(response, CertRequestResponse):
+            no_cert = True
+            response = self._start_authentication(no_cert=True)
+
+        return self._resolve_group_selection(response, no_cert=no_cert)
 
     def _detect_authentication_target_url(self):
         # Follow possible redirects in a GET request
@@ -348,7 +354,13 @@ class Authenticator:
             status=response.status_code,
             response_bytes=len(response.content),
         )
-        self._named_scan = named_host_scan(response.content)
+        named = named_host_scan(response.content)
+        if named and not self._named_scan and not self.csd_wrapper:
+            logger.info(
+                "The gateway offers a host scan (Cisco Secure Desktop). If it refuses "
+                "the login, give a script for the scan with --csd-wrapper."
+            )
+        self._named_scan = named or self._named_scan
         return parse_response(response)
 
     async def _authenticate_in_browser(self, auth_request_response, display_mode):
@@ -589,6 +601,12 @@ def _create_auth_init_request(host, url, version, no_cert=False, group=None, cli
     return etree.tostring(root, pretty_print=True, xml_declaration=True, encoding="UTF-8")
 
 
+def _preview(content):
+    """The start of an answer for an error line, without a host scan in
+    it: its ticket and token are secrets."""
+    return content[:500].decode("utf-8", errors="replace").split("<host-scan", 1)[0]
+
+
 def parse_response(resp):
     resp.raise_for_status()
     try:
@@ -603,7 +621,7 @@ def parse_response(resp):
         return parse_auth_complete_response(xml)
     else:
         # #121: Better error for unexpected response types after 2FA
-        raw_preview = resp.content[:500].decode("utf-8", errors="replace")
+        raw_preview = _preview(resp.content)
         logger.error(
             "Unexpected response type from VPN server",
             response_type=t,

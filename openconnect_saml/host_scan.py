@@ -9,6 +9,7 @@ variables for the script, so that a script written for openconnect works.
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import os
 import subprocess
@@ -82,8 +83,12 @@ def _cookie_domain(hostname):
 
 def server_certificate(session, vpn_url, timeout):
     """The gateway's certificate (DER) as *session* sees it, or None."""
-    try:
-        with session.get(vpn_url, stream=True, timeout=timeout, allow_redirects=False) as response:
+    found = []
+
+    def read(response, **_):
+        # Here the answer still holds its connection, whatever it is: a
+        # redirect is read to its end and closed right after this.
+        try:
             raw = response.raw
             connection = getattr(raw, "connection", None) or getattr(raw, "_connection", None)
             sock = getattr(connection, "sock", None)
@@ -91,9 +96,19 @@ def server_certificate(session, vpn_url, timeout):
                 # The gateway closes the connection after its answer; the
                 # answer still holds the socket it came through.
                 sock = raw._fp.fp.raw._sock
-            return sock.getpeercert(binary_form=True)
-    except Exception:  # noqa: BLE001 - the script then runs without it
-        return None
+            found.append(sock.getpeercert(binary_form=True))
+        except Exception:  # noqa: BLE001 - the script then runs without it
+            pass
+
+    with contextlib.suppress(Exception):  # the script then runs without it
+        session.get(
+            vpn_url,
+            stream=True,
+            timeout=timeout,
+            allow_redirects=False,
+            hooks={"response": read},
+        ).close()
+    return found[0] if found and found[0] else None
 
 
 def _public_key_pin(certificate):
@@ -120,6 +135,12 @@ async def run_host_scan(session, vpn_url, scan, script, probe, group="", timeout
     which the gateway's certificate is read for the script.
     """
     netloc = urlsplit(vpn_url).netloc
+    for secret in (scan.ticket, scan.token):
+        # Both go into an argument, a variable or a header as they are.
+        if not secret.isascii() or not secret.isprintable() or " " in secret or '"' in secret:
+            raise HostScanError(
+                "The gateway named a host scan whose ticket or token has signs that are not allowed."
+            )
     start_url = _address(vpn_url, scan.base_uri)
     wait_url = _address(vpn_url, scan.wait_uri)
 
