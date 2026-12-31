@@ -31,6 +31,14 @@ def _no_real_config(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_state(tmp_path_factory, monkeypatch):
+    """Keep the tests away from the sessions and the history of the person
+    who runs them: a tunnel that is up must not change a result, and a test
+    must not remove its record."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path_factory.mktemp("state")))
+
+
+@pytest.fixture(autouse=True)
 def _new_login_attempt():
     """Each test is a login attempt of its own: nothing was given out before it."""
     once.start()
