@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 `--csd-wrapper` now does something during the login: if the gateway names
 a host scan (Cisco Secure Desktop), your script runs before the login
 page opens. If you pass that option today, read "Changed" before you
-update. For everybody else the login is unchanged.
+update. For everybody else the login is unchanged. If you have ever
+posted a log of this program, read "Security" as well.
 
 ### Added
 
@@ -38,25 +39,27 @@ update. For everybody else the login is unchanged.
   missing, cannot be started, is stopped by a signal, takes more than 5
   minutes or never hands a result to the gateway, or the gateway names
   the scan in a way the program refuses, or gives an error or an answer
-  that is not known while it checks: the login then ends, at once
-  or after up to about 10 minutes, where it went through before because
-  the script never ran.
+  that is not known while it checks or cannot be reached then, or
+  refuses the login because of what the script reported: the login then
+  ends, at once or after up to about 10 minutes, where it went through
+  before because the script never ran.
   Correct the script, or leave the option out.
 - If the gateway names a host scan and `--csd-wrapper` is not given, one
   line at INFO says so. The login itself is unchanged.
 
-### Fixed
+### Security
 
 - **The ticket and the token of a host scan could be written to the log.**
   When a gateway gave an answer of a kind the program does not know, the
-  ERROR line showed the first 500 bytes of that answer. If the answer
-  named a host scan there, its ticket and its token were in that line, at
-  the default log level. All versions up to 0.32.0. Both are for one
-  login and are used to hand a scan result to the gateway. The line now
-  ends before the `<host-scan>` part. If you posted a log with the line
-  "Unexpected response type from VPN server" or "Invalid response type in
-  current state" in it, look whether it shows a `<host-scan>`; a new
-  login gets a new ticket and token.
+  ERROR lines about it showed the first 500 bytes of that answer. If a
+  host scan was named within them, its ticket and its token, as far as
+  they fit, were in those lines, at the default log level. All versions
+  up to 0.32.0 are affected. Both belong to the host scan of a login:
+  with them a scan result is handed to the gateway, and the token is sent
+  with the login. The lines now end before the `<host-scan>` part. If you
+  posted a log with the line "Unexpected response type from VPN server"
+  or "Invalid response type in current state" in it, look whether it
+  shows a `<host-scan>`, and if so, remove that part or delete the post.
 
 ### Not verified
 
@@ -64,7 +67,7 @@ update. For everybody else the login is unchanged.
   release, not with the released package: `--headless` and `--browser qt`
   with a hidden window, without `--csd-wrapper`, went through as before,
   and `--headless` with `--csd-wrapper` went through without the script
-  being run. That gateway names no host scan, so the scan itself was not
+  being run, all without a tunnel. That gateway names no host scan, so the scan itself was not
   tried there.
 - The host scan was only tried against a stand-in gateway built from the
   source of `openconnect`, with a stand-in script. Neither a real gateway

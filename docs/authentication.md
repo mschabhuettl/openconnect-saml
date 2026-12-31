@@ -288,8 +288,8 @@ login has no "Stay signed in?", so the new answer to it was not tried.
 
 The code of version 0.33.0, which added the host scan, was tried there
 before its release: `--headless` and `--browser qt` with a hidden window,
-both without `--csd-wrapper` and without a tunnel, and `--headless` with
-`--csd-wrapper`. All three logins went through, and the script was not
+both without `--csd-wrapper`, and `--headless` with `--csd-wrapper`, all
+without a tunnel. All three logins went through, and the script was not
 run. That gateway names no host scan, so the scan itself was not tried.
 
 Not tried at a real gateway:
