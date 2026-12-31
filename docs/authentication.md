@@ -37,8 +37,8 @@ secret is stored in the keyring. Saved in the config file or in a profile,
 `none` stops the question for a secret, and `--browser chrome` then does
 not switch a login page to the code method by itself. A secret that is
 stored still gives a code if the page asks for one. If the login is for
-the user in `[credentials]`, the source you give on the command line is
-saved there, also with a profile.
+the user in `[credentials]`, `none` given on the command line (or
+`--no-totp`) is saved there, also with a profile.
 
 From 0.31.0: the source is asked when a login page has
 a field for the code, and once in a login. The Qt window asks a second
