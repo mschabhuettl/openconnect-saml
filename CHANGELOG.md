@@ -15,38 +15,6 @@ page opens. If you pass that option today, read "Changed" before you
 update. For everybody else the login is unchanged. If you have ever
 posted a log of this program, read "Security" as well.
 
-### Added
-
-- The host scan (Cisco Secure Desktop) during the login, for gateways
-  that give no session without it
-  ([#149](https://github.com/mschabhuettl/openconnect-saml/issues/149)).
-  When the gateway's answer to the first request names a host scan and
-  `--csd-wrapper` is given, the script runs before the login page opens,
-  called as `openconnect` calls it. Then the program waits until the gateway has
-  taken the result, sends the first request again and sends the token of
-  the scan with the final request. See "Host scan" in
-  `docs/authentication.md`.
-
-### Changed
-
-- `--csd-wrapper` now runs your script during the login if the gateway
-  names a host scan, with `--authenticate` as well. Before, the script
-  was only handed to `openconnect`, which is started with a finished
-  session and has no login left to run it for. It runs as the user the
-  program runs as.
-- **A login that worked can fail now** if you give `--csd-wrapper`, the
-  gateway names a host scan without insisting on it, and the script is
-  missing, cannot be started, is stopped by a signal, takes more than 5
-  minutes or never hands a result to the gateway, or the gateway names
-  the scan in a way the program refuses, or gives an error or an answer
-  that is not known while it checks or cannot be reached then, or
-  refuses the login because of what the script reported: the login then
-  ends, at once or after up to about 10 minutes, where it went through
-  before because the script never ran.
-  Correct the script, or leave the option out.
-- If the gateway names a host scan and `--csd-wrapper` is not given, one
-  line at INFO says so. The login itself is unchanged.
-
 ### Security
 
 - **The ticket and the token of a host scan could be written to the log.**
@@ -59,7 +27,40 @@ posted a log of this program, read "Security" as well.
   with the login. The lines now end before the `<host-scan>` part. If you
   posted a log with the line "Unexpected response type from VPN server"
   or "Invalid response type in current state" in it, look whether it
-  shows a `<host-scan>`, and if so, remove that part or delete the post.
+  shows a `<host-scan>`, and if so, delete the post, or remove that part
+  from it and, on GitHub, from its edit history as well.
+
+### Added
+
+- The host scan (Cisco Secure Desktop) during the login, for gateways
+  that give no session without it
+  ([#149](https://github.com/mschabhuettl/openconnect-saml/issues/149)).
+  When the gateway's answer to the first request names a host scan and
+  `--csd-wrapper` is given, the script runs before the login page opens,
+  called as `openconnect` calls it. Then the program waits until the
+  gateway has taken the result, sends the first request again and sends
+  the token of the scan with the final request. See "Host scan" in
+  `docs/authentication.md`.
+
+### Changed
+
+- `--csd-wrapper` now runs your script during the login if the gateway
+  names a host scan, with `--authenticate` as well. Before, the script
+  was only handed to `openconnect`, which is started with a finished
+  session and has no login left to run it for. It runs as the user the
+  program runs as.
+- **A login that worked can fail now** if you give `--csd-wrapper`, the
+  gateway names a host scan without insisting on it, and the script is
+  missing, cannot be started, is stopped by a signal, takes more than 5
+  minutes or never hands a result to the gateway, or if the gateway
+  names the scan in a way the program refuses, cannot be reached while it
+  checks the result, answers then with an error or in a way the program
+  does not know, or refuses the login because of what the script
+  reported. The login then ends, at once or after up to about 10 minutes,
+  where it went through before because the script never ran. Correct the
+  script, or leave the option out.
+- If the gateway names a host scan and `--csd-wrapper` is not given, one
+  line at INFO says so. The login itself is unchanged.
 
 ### Not verified
 
@@ -67,8 +68,8 @@ posted a log of this program, read "Security" as well.
   release, not with the released package: `--headless` and `--browser qt`
   with a hidden window, without `--csd-wrapper`, went through as before,
   and `--headless` with `--csd-wrapper` went through without the script
-  being run, all without a tunnel. That gateway names no host scan, so the scan itself was not
-  tried there.
+  being run, all without a tunnel. That gateway names no host scan, so
+  the scan itself was not tried there.
 - The host scan was only tried against a stand-in gateway built from the
   source of `openconnect`, with a stand-in script. Neither a real gateway
   with a host scan, nor Cisco's scan program, nor the scripts of
