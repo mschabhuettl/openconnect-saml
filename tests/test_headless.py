@@ -671,7 +671,7 @@ class TestWhatAFormSends:
                 id="a first button that a script switches on is still the first",
             ),
             pytest.param(
-                '<fieldset disabled><button name="cancel" value="1">C</button></fieldset>'
+                '<fieldset disabled><button name="cancel" value="1" disabled>C</button></fieldset>'
                 '<button name="login" value="1">L</button>',
                 {"login": "1"},
                 id="a button in a set that is switched off is not the first",
@@ -706,6 +706,30 @@ class TestWhatAFormSends:
                 '<select name="sel" disabled><option value="1">1</option></select>',
                 {"dis": "d", "sel": "1"},
                 id="fields that a script switches on go out as before",
+            ),
+            pytest.param(
+                '<input type="hidden" name="domain" value="CORP">'
+                '<select name="domain" disabled><option value="LOCAL">L</option></select>'
+                '<input type="hidden" name="terms" value="1">'
+                '<input type="checkbox" name="terms" value="1" checked disabled>'
+                '<fieldset disabled><input name="org" value="shown"></fieldset>'
+                '<input type="hidden" name="org" value="sent">',
+                {"domain": "CORP", "terms": "1", "org": "sent"},
+                id="a field switched off beside one of its name that is not",
+            ),
+            pytest.param(
+                '<fieldset disabled><input name="org" value="o">'
+                '<input type="submit" name="login" value="Login"></fieldset>',
+                {"org": "o", "login": "Login"},
+                id="a form that is switched off as a whole keeps its button",
+            ),
+            pytest.param(
+                '<input type="hidden" name="h" value="1"><input type="hidden" name="h" value="2">'
+                '<input type="hidden" name="h" value="3">'
+                '<input type="checkbox" name="empty" value="" checked>'
+                '<input type=" Submit " name="login" value="Login">',
+                {"h": ["1", "2", "3"], "empty": "", "login": "Login"},
+                id="three fields with one name, a box with an empty value",
             ),
             pytest.param(
                 '<input type="checkbox" name="c" value="true">'

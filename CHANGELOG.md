@@ -16,8 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   out, with its name and value, as a `<button>` too (before, every
   `<input>` button with a name went out, "Cancel" beside "Login", and a
   `<button>` never). Fields that share a name all go out, not only the
-  first. A field that the page has switched off still goes out, as
-  before. The scripted login at Microsoft Entra is not touched by this.
+  first, except where the program fills in the user name, the password
+  or the code: that goes out once. A field that the page has switched
+  off still goes out, as before, unless a field of its name that is not
+  switched off goes out. The scripted login at Microsoft Entra is not
+  touched by this.
   If a login with `--headless` that worked stops after the update, for
   example at a form whose first button is not the one to log in with,
   `--browser qt` and `--browser chrome` are not affected; please report
