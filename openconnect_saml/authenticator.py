@@ -1,4 +1,5 @@
 import base64
+import re
 import socket
 import ssl
 import sys
@@ -168,10 +169,11 @@ class Authenticator:
 
         try:
             response = self._request_login()
-        except (AuthResponseError, AuthGroupSelectionError):
+        except (AuthResponseError, AuthGroupSelectionError) as exc:
             # The gateway may hold the login back until it has the scan.
             if not self._scan_due():
                 raise
+            logger.debug("No login offered before the host scan", reason=str(exc))
             response = None
         host_scan_token = None
         if self._scan_due():
@@ -604,7 +606,8 @@ def _create_auth_init_request(host, url, version, no_cert=False, group=None, cli
 def _preview(content):
     """The start of an answer for an error line, without a host scan in
     it: its ticket and token are secrets."""
-    return content[:500].decode("utf-8", errors="replace").split("<host-scan", 1)[0]
+    text = content[:500].decode("utf-8", errors="replace")
+    return re.split(r"<(?:[\w.-]+:)?host-scan", text, maxsplit=1)[0]
 
 
 def parse_response(resp):

@@ -29,8 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A login that worked can fail now** if you give `--csd-wrapper`, the
   gateway names a host scan without insisting on it, and the script is
   missing, cannot be started, is stopped by a signal, takes more than 5
-  minutes or never hands a result to the gateway, or the gateway gives an
-  answer that is not known while it checks: the login then ends, at once
+  minutes or never hands a result to the gateway, or the gateway names
+  the scan in a way the program refuses, or gives an error or an answer
+  that is not known while it checks: the login then ends, at once
   or after up to about 10 minutes, where it went through before because
   the script never ran.
   Correct the script, or leave the option out.
@@ -40,7 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The error line for an answer of the gateway of a kind the program does
-  not know shows the start of that answer without its `<host-scan>` part.
+  not know shows the start of that answer only up to its `<host-scan>`
+  part.
 
 ### Not verified
 

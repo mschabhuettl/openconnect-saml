@@ -166,7 +166,8 @@ openconnect-saml --server vpn.example.com --csd-wrapper ~/bin/csd-post.sh
 - When the gateway's answer to the first request names a host scan, the
   script runs before the login page opens, also if that answer offers no
   login yet. If the gateway asks for a choice of group first, the script
-  runs after it. It runs once in a login. Then the program asks the
+  runs after it, also if no group could be chosen. It runs once in a
+  login. Then the program asks the
   gateway until it has taken the result (at most 5 minutes), sends the
   first request again, and goes on as usual.
 - The script is called as `openconnect` calls it: an empty first
@@ -186,6 +187,8 @@ openconnect-saml --server vpn.example.com --csd-wrapper ~/bin/csd-post.sh
   on, as with `openconnect`. If it cannot be started, takes too long or is
   stopped by a signal, or the gateway does not take the result in time
   or gives an answer that is not known, the login ends with exit code 1.
+  If the gateway answers with an HTTP error or cannot be reached while
+  the program waits, the exit code is 4.
   With `--reconnect`, a later login that ends this way is tried again
   like any other.
 - `CSD_SHA256` is only set if the `cryptography` package is installed
