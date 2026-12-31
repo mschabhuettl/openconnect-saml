@@ -12,21 +12,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The host scan (Cisco Secure Desktop) during the login, for gateways
   that give no session without it
   ([#149](https://github.com/mschabhuettl/openconnect-saml/issues/149)).
-  When the first answer of the gateway names a host scan and
-  `--csd-wrapper` is given, the script runs before the login page opens,
-  called as `openconnect` calls it. Then the program waits until the
-  gateway has taken the result, asks for the login again and sends the
-  token of the scan with the final request. See "Host scan" in
+  When the gateway's answer to the first request names a host scan and
+  `--csd-wrapper` is given, the script runs before anything else, called
+  as `openconnect` calls it. Then the program waits until the gateway has
+  taken the result, sends the first request again and sends the token of
+  the scan with the final request. See "Host scan" in
   `docs/authentication.md`.
 
 ### Changed
 
 - `--csd-wrapper` now runs your script during the login if the gateway
-  names a host scan in its first answer, with `--authenticate` as well.
-  Before, the script was only handed to `openconnect`, which does not run
-  it for a session it is given. It runs as your user, not as root. If you
-  do not want that, leave the option out; a gateway that insists on the
-  scan refused such a login before as well.
+  names a host scan, with `--authenticate` as well. Before, the script
+  was only handed to `openconnect`, which is started with a finished
+  session and has no login left to run it for. It runs as the user the
+  program runs as.
+- **A login that worked can fail now** if you give `--csd-wrapper`, the
+  gateway names a host scan without insisting on it, and the script is
+  missing, cannot be started, takes more than 5 minutes or never hands a
+  result to the gateway: the login then ends, at once or after up to 5
+  minutes, where it went through before because the script never ran.
+  Correct the script, or leave the option out.
 - If the gateway names a host scan and `--csd-wrapper` is not given, one
   line at INFO says so. The login itself is unchanged.
 
@@ -34,10 +39,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The host scan was only tried against a stand-in gateway built from the
   source of `openconnect`, with a stand-in script. No real gateway with a
-  host scan, none of the scripts of `openconnect` and not Cisco's scan
-  program were tried. Whether a gateway wants the scan before the login
-  page, as `openconnect` does it and as it is built here, or after it, is
-  taken from that source and not seen.
+  host scan and not Cisco's scan program were tried, and of the scripts
+  of `openconnect` none in the tests. Whether a gateway wants the scan
+  before the login page, as `openconnect` does it and as it is built
+  here, or after it, is taken from that source and not seen.
+- How `openconnect` treats a redirect while it waits for the gateway (as
+  the end of the wait) is read from its source and built the same way,
+  without following the redirect; no gateway was seen to send one.
+- The tests that start a script for the host scan run on Linux only. On
+  macOS nothing of it was run; on Windows the program does not support it.
 
 ## [0.32.0] – 2026-12-26
 

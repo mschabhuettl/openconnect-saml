@@ -30,6 +30,7 @@ from openconnect_saml.authenticator import (
     Authenticator,
     AuthGroupSelectionError,
     AuthResponseError,
+    HostScanFailed,
     LoginNotCompletedError,
     client_user_agent,
 )
@@ -240,6 +241,9 @@ def _login_and_connect(args, cfg, local, _bail):
     except AuthGroupSelectionError as exc:
         logger.error(str(exc))
         return _bail(3)
+    except HostScanFailed as exc:
+        logger.error(f"The host scan failed: {exc}")
+        return _bail(1)
     except AuthResponseError as exc:
         logger.error(
             f'Required attributes not found in response ("{exc}", '

@@ -7,6 +7,7 @@ login again. This module does the same, with the same arguments and
 variables for the script, so that a script written for openconnect works.
 """
 
+import asyncio
 import base64
 import hashlib
 import os
@@ -17,12 +18,17 @@ from urllib.parse import urlsplit
 
 import attr
 import structlog
+from lxml import objectify
+
+from openconnect_saml.xml_utils import make_safe_parser
 
 logger = structlog.get_logger()
 
 # How long the script may run, and how long the gateway may take after it
 SCRIPT_SECONDS = 300
 WAIT_SECONDS = 300
+# Between two questions to the gateway
+PAUSE = 1
 
 
 class HostScanError(Exception):
@@ -31,27 +37,31 @@ class HostScanError(Exception):
 
 @attr.s
 class HostScan:
-    ticket: str = attr.ib(converter=str)
-    # Not in the repr: error paths log the answer this is part of.
+    # Neither in the repr: the ticket is enough to fetch the token.
+    ticket: str = attr.ib(converter=str, repr=False)
     token: str = attr.ib(converter=str, repr=False)
     base_uri: str = attr.ib(converter=str)
     wait_uri: str = attr.ib(converter=str)
 
 
-def parse_host_scan(xml):
-    """The ``<host-scan>`` of a gateway's answer, or None if it has none
-    or lacks one of the four parts (openconnect wants all four as well)."""
-    nodes = xml.xpath('./*[local-name()="host-scan"]')
-    if not nodes:
-        return None
-    parts = {}
-    for name in ("ticket", "token", "base-uri", "wait-uri"):
-        found = nodes[0].xpath("./*[local-name()=$name]", name=f"host-scan-{name}")
-        text = (found[0].text or "").strip() if found else ""
-        if not text:
+def named_host_scan(content):
+    """The ``<host-scan>`` in a gateway's answer, or None if the answer has
+    none, or one without all of its four parts."""
+    try:
+        xml = objectify.fromstring(content, parser=make_safe_parser(recover=True))
+        nodes = xml.xpath('./*[local-name()="host-scan"]')
+        if not nodes:
             return None
-        parts[name] = text
-    return HostScan(parts["ticket"], parts["token"], parts["base-uri"], parts["wait-uri"])
+        parts = []
+        for name in ("ticket", "token", "base-uri", "wait-uri"):
+            found = nodes[0].xpath("./*[local-name()=$name]", name=f"host-scan-{name}")
+            text = (found[0].text or "").strip() if found else ""
+            if not text:
+                return None
+            parts.append(text)
+        return HostScan(*parts)
+    except Exception:  # noqa: BLE001 - an answer that cannot be read names no scan
+        return None
 
 
 def _address(vpn_url, path):
@@ -62,37 +72,52 @@ def _address(vpn_url, path):
     return f"https://{urlsplit(vpn_url).netloc}{path}"
 
 
-def _server_certificate(session, vpn_url, timeout):
-    """The gateway's certificate (DER) as this session sees it, or None."""
+def _cookie_domain(hostname):
+    """The domain under which the cookie store sends a cookie to *hostname*
+    and its own names only: it keeps a name without a dot with ".local"."""
+    if ":" in hostname:
+        return f"[{hostname}].local"
+    return hostname if "." in hostname else f"{hostname}.local"
+
+
+def server_certificate(session, vpn_url, timeout):
+    """The gateway's certificate (DER) as *session* sees it, or None."""
     try:
-        with session.get(vpn_url, stream=True, timeout=timeout) as response:
+        with session.get(vpn_url, stream=True, timeout=timeout, allow_redirects=False) as response:
             raw = response.raw
             connection = getattr(raw, "connection", None) or getattr(raw, "_connection", None)
-            return connection.sock.getpeercert(binary_form=True)
-    except Exception:
+            sock = getattr(connection, "sock", None)
+            if sock is None:
+                # The gateway closes the connection after its answer; the
+                # answer still holds the socket it came through.
+                sock = raw._fp.fp.raw._sock
+            return sock.getpeercert(binary_form=True)
+    except Exception:  # noqa: BLE001 - the script then runs without it
         return None
 
 
 def _public_key_pin(certificate):
     """The SHA-256 of the certificate's public key in Base64, as openconnect
-    gives it to the script, or None without the package that can read it."""
+    gives it to the script, or None if it cannot be made."""
     try:
         from cryptography import x509
         from cryptography.hazmat.primitives import serialization
-    except ImportError:
+
+        key = x509.load_der_x509_certificate(certificate).public_key()
+        public = key.public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+    except Exception:  # noqa: BLE001 - package missing, or a certificate it cannot read
         return None
-    key = x509.load_der_x509_certificate(certificate).public_key()
-    public = key.public_bytes(
-        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
-    )
     return base64.b64encode(hashlib.sha256(public).digest()).decode("ascii")
 
 
-def run_host_scan(session, vpn_url, scan, script, group="", timeout=30):
+async def run_host_scan(session, vpn_url, scan, script, probe, group="", timeout=30):
     """Run *script* for *scan* and wait until the gateway has the result.
 
     Leaves the cookie ``sdesktop`` in *session*, which the gateway expects
-    in the requests after the scan.
+    in the requests after the scan. *probe* is a session of its own, by
+    which the gateway's certificate is read for the script.
     """
     netloc = urlsplit(vpn_url).netloc
     start_url = _address(vpn_url, scan.base_uri)
@@ -100,27 +125,25 @@ def run_host_scan(session, vpn_url, scan, script, group="", timeout=30):
 
     env = dict(os.environ, CSD_TOKEN=scan.token, CSD_HOSTNAME=netloc)
     md5 = ""
-    certificate = _server_certificate(session, vpn_url, timeout)
-    pin = _public_key_pin(certificate) if certificate else None
+    pin = None
+    certificate = server_certificate(probe, vpn_url, timeout)
     if certificate:
         md5 = hashlib.md5(certificate, usedforsecurity=False).hexdigest().upper()
+        pin = _public_key_pin(certificate)
     if pin:
         env["CSD_SHA256"] = pin
     else:
         # A script of openconnect then checks the certificate the usual way.
         env.pop("CSD_SHA256", None)
         logger.warning(
-            "The host scan script runs without CSD_SHA256: "
-            + (
-                "the 'cryptography' package is not installed."
-                if certificate
-                else "the gateway's certificate could not be read."
-            )
+            "The host scan script runs without CSD_SHA256: the gateway's certificate "
+            "could not be read, or the 'cryptography' package is not installed."
         )
     # As openconnect calls it: the script, an empty name where a program
     # downloaded from the gateway would stand, then the options, in quotes.
+    # A name without a directory is taken from the current one, not from PATH.
     argv = [
-        script,
+        os.path.abspath(script),
         "",
         "-ticket",
         f'"{scan.ticket}"',
@@ -141,14 +164,17 @@ def run_host_scan(session, vpn_url, scan, script, group="", timeout=30):
         done = subprocess.run(
             argv, env=env, stdin=subprocess.DEVNULL, stdout=sys.stderr, timeout=SCRIPT_SECONDS
         )
-    except subprocess.TimeoutExpired as exc:
+    except subprocess.TimeoutExpired:
+        # Not chained: the error it comes from holds the ticket.
         raise HostScanError(
             f"The host scan script {script} did not end within {SCRIPT_SECONDS} seconds."
-        ) from exc
+        ) from None
     except OSError as exc:
         raise HostScanError(
             f"Could not run the host scan script {script}: {exc.strerror or exc}"
-        ) from exc
+        ) from None
+    if done.returncode < 0:
+        raise HostScanError(f"The host scan script {script} was stopped by a signal.")
     if done.returncode:
         # openconnect goes on as well: some scripts end like this and work.
         logger.warning(
@@ -157,18 +183,22 @@ def run_host_scan(session, vpn_url, scan, script, group="", timeout=30):
             status=done.returncode,
         )
 
-    hostname = urlsplit(vpn_url).hostname or ""
-    # A name without a dot is kept by the cookie store with ".local" added.
-    domain = hostname if "." in hostname or ":" in hostname else f"{hostname}.local"
-    session.cookies.set("sdesktop", scan.token, domain=domain, path="/")
+    session.cookies.set(
+        "sdesktop",
+        scan.token,
+        domain=_cookie_domain(urlsplit(vpn_url).hostname or ""),
+        path="/",
+        secure=True,
+    )
     deadline = time.monotonic() + WAIT_SECONDS
     while True:
-        response = session.get(wait_url, timeout=timeout)
+        # Not followed anywhere: the answer of the gateway itself counts.
+        response = session.get(wait_url, timeout=timeout, allow_redirects=False)
         response.raise_for_status()
-        body = response.text
-        if body.startswith("<?xml"):
+        # openconnect takes a redirect here for the end of the wait as well.
+        if response.is_redirect or response.text.startswith("<?xml"):
             return
-        if 'http-equiv="refresh"' not in body.lower():
+        if 'http-equiv="refresh"' not in response.text.lower():
             raise HostScanError(
                 "The gateway gave an unknown answer while it checked the host scan."
             )
@@ -176,4 +206,4 @@ def run_host_scan(session, vpn_url, scan, script, group="", timeout=30):
             raise HostScanError(
                 f"The gateway did not finish checking the host scan within {WAIT_SECONDS} seconds."
             )
-        time.sleep(1)
+        await asyncio.sleep(PAUSE)

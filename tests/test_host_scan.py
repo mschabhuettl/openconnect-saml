@@ -11,16 +11,19 @@ import datetime
 import hashlib
 import http.server
 import json
+import os
 import ssl
 import sys
 import threading
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+import requests
 import structlog
 from lxml import etree
 
-from openconnect_saml.authenticator import AuthenticationError, Authenticator, parse_response
+from openconnect_saml.authenticator import AuthenticationError, Authenticator, HostScanFailed
+from openconnect_saml.host_scan import _cookie_domain, named_host_scan
 
 x509 = pytest.importorskip("cryptography.x509")
 from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
@@ -81,15 +84,29 @@ request = urllib.request.Request(
     headers={{"Cookie": "sdesktop=" + os.environ["CSD_TOKEN"]}},
 )
 urllib.request.urlopen(request, context=ssl._create_unverified_context()).read()
-sys.exit({status})
+{end}
 """
 
 
 class Gateway:
     """Asks for a host scan if *wait* is set, and insists on it if *insists*."""
 
-    def __init__(self, tmp_path, wait=WAIT, insists=True, checks=2, wait_answer=None):
+    def __init__(
+        self,
+        tmp_path,
+        wait=WAIT,
+        insists=True,
+        checks=2,
+        wait_answer=None,
+        wait_status=200,
+        redirects=False,
+        closes=False,
+        holds_back=False,
+        first_error=False,
+    ):
         self.wait, self.insists, self.checks, self.wait_answer = wait, insists, checks, wait_answer
+        self.wait_status, self.redirects, self.closes = wait_status, redirects, closes
+        self.holds_back, self.first_error = holds_back, first_error
         self.seen = []  # (method, path, body, cookie)
         self.scanned = False
         key = ec.generate_private_key(ec.SECP256R1())
@@ -127,11 +144,16 @@ class Gateway:
             def log_message(self, *args):
                 pass
 
-            def _answer(self, body, kind="text/xml"):
+            def _answer(self, body, kind="text/xml", status=200, to=None):
                 data = body.encode()
-                self.send_response(200)
+                self.send_response(status)
                 self.send_header("Content-Type", kind)
                 self.send_header("Content-Length", str(len(data)))
+                if to:
+                    self.send_header("Location", to)
+                if gateway.closes:
+                    self.send_header("Connection", "close")
+                    self.close_connection = True
                 self.end_headers()
                 self.wfile.write(data)
 
@@ -145,7 +167,9 @@ class Gateway:
                 if self.path != WAIT:
                     return self._answer("<html></html>", "text/html")
                 if gateway.wait_answer is not None:
-                    return self._answer(gateway.wait_answer, "text/html")
+                    return self._answer(gateway.wait_answer, "text/html", gateway.wait_status)
+                if gateway.redirects:
+                    return self._answer("", "text/html", 302, f"https://{gateway.netloc}/elsewhere")
                 if f"sdesktop={TOKEN}" in cookie and gateway.scanned and gateway.checks <= 0:
                     return self._answer(
                         '<?xml version="1.0"?><hostscan><status>ok</status></hostscan>'
@@ -162,6 +186,14 @@ class Gateway:
                 xml = etree.fromstring(body)
                 if xml.get("type") == "init":
                     scan = HOST_SCAN % gateway.wait if gateway.wait else ""
+                    if gateway.holds_back and not gateway.scanned:
+                        return self._answer(
+                            REFUSED.replace("</config-auth>", scan + "</config-auth>")
+                        )
+                    if gateway.first_error:
+                        return self._answer(
+                            (LOGIN % scan).replace("<title>", "<error>no</error><title>")
+                        )
                     return self._answer(LOGIN % scan)
                 passed = gateway.scanned and xml.findtext("host-scan-token") == TOKEN
                 if gateway.insists and not passed:
@@ -194,10 +226,13 @@ def gateway(tmp_path, request):
 
 @pytest.fixture
 def script(tmp_path):
-    def make(status=0):
+    if sys.platform == "win32":
+        pytest.skip("the stand-in script cannot be started on Windows")
+
+    def make(end="sys.exit(0)"):
         path = tmp_path / "csd-script"
         record = tmp_path / "called.json"
-        path.write_text(SCRIPT.format(python=sys.executable, record=str(record), status=status))
+        path.write_text(SCRIPT.format(python=sys.executable, record=str(record), end=end))
         path.chmod(0o700)
         return str(path), record
 
@@ -206,7 +241,10 @@ def script(tmp_path):
 
 @pytest.fixture(autouse=True)
 def no_pause():
-    with patch("openconnect_saml.host_scan.time.sleep"):
+    with (
+        patch("openconnect_saml.host_scan.PAUSE", 0),
+        patch("openconnect_saml.host_scan.WAIT_SECONDS", 20),
+    ):
         yield
 
 
@@ -268,18 +306,12 @@ def test_the_scan_runs_before_the_login_and_the_gateway_gives_a_session(gateway,
     out, err = capfd.readouterr()
     assert "a line on standard output" in err and "a line on standard output" not in out
     assert TOKEN not in repr(logs) and TOKEN not in out and TOKEN not in err
-    assert TOKEN not in repr(parse_response(_answer(LOGIN % (HOST_SCAN % WAIT))))
-
-
-def _answer(text):
-    answer = MagicMock()
-    answer.content = text.encode()
-    answer.url = "https://vpn.example.com/"
-    return answer
+    named = named_host_scan((LOGIN % (HOST_SCAN % WAIT)).encode())
+    assert TOKEN not in repr(named) and TICKET not in repr(named)
 
 
 def test_a_script_that_ends_with_an_error_does_not_end_the_login(gateway, script):
-    path, _ = script(status=3)
+    path, _ = script("sys.exit(3)")
     with structlog.testing.capture_logs() as logs:
         assert login(gateway, csd_wrapper=path).session_token == "SESSION"
     assert [line for line in logs if line.get("status") == 3 and line["log_level"] == "warning"]
@@ -351,12 +383,111 @@ def test_a_gateway_that_never_finishes_ends_the_login(gateway, script):
         login(gateway, csd_wrapper=path)
 
 
+@pytest.mark.parametrize("gateway", [{"wait_answer": "", "wait_status": 500}], indirect=True)
+def test_an_error_of_the_gateway_while_waiting_ends_the_login(gateway, script):
+    path, _ = script()
+    with pytest.raises(requests.HTTPError):
+        login(gateway, csd_wrapper=path)
+
+
+@pytest.mark.parametrize("gateway", [{"redirects": True}], indirect=True)
+def test_a_redirect_while_waiting_is_not_followed_and_ends_the_wait(gateway, script):
+    path, _ = script()
+    assert login(gateway, csd_wrapper=path).session_token == "SESSION"
+    assert [path for _, path, _, _ in gateway.seen].count(WAIT) == 1
+    assert not [path for _, path, _, _ in gateway.seen if "elsewhere" in path]
+
+
+@pytest.mark.parametrize("gateway", [{"closes": True}], indirect=True)
+def test_the_certificate_is_read_from_a_gateway_that_closes_each_connection(gateway, script):
+    path, record = script()
+    assert login(gateway, csd_wrapper=path).session_token == "SESSION"
+    assert json.loads(record.read_text())["env"]["CSD_SHA256"] == gateway.pin
+
+
+@pytest.mark.parametrize("gateway", [{"holds_back": True}], indirect=True)
+def test_the_scan_runs_when_the_first_answer_offers_no_login_yet(gateway, script):
+    path, record = script()
+    assert login(gateway, csd_wrapper=path).session_token == "SESSION"
+    assert record.exists()
+
+
+@pytest.mark.parametrize("gateway", [{"first_error": True}], indirect=True)
+def test_the_ticket_and_the_token_are_in_no_error(gateway):
+    with structlog.testing.capture_logs() as logs, pytest.raises(AuthenticationError) as caught:
+        login(gateway)
+    for secret in (TICKET, TOKEN):
+        assert secret not in repr(logs) and secret not in str(caught.value)
+
+
+def test_a_script_that_runs_too_long_ends_the_login_without_naming_the_ticket(gateway, script):
+    path, _ = script("import time; time.sleep(30)")
+    with (
+        patch("openconnect_saml.host_scan.SCRIPT_SECONDS", 2),
+        pytest.raises(HostScanFailed, match="did not end within 2 seconds") as caught,
+    ):
+        login(gateway, csd_wrapper=path)
+    assert caught.value.__cause__ is None and caught.value.__suppress_context__
+    assert not [s for s in gateway.seen if s[1] == WAIT]
+
+
+def test_a_script_stopped_by_a_signal_ends_the_login(gateway, script):
+    path, _ = script("import signal; os.kill(os.getpid(), signal.SIGKILL)")
+    with pytest.raises(HostScanFailed, match="stopped by a signal"):
+        login(gateway, csd_wrapper=path)
+    assert not [s for s in gateway.seen if s[1] == WAIT]
+
+
+def test_a_script_named_without_a_directory_is_taken_from_the_current_one(
+    gateway, script, monkeypatch
+):
+    path, record = script()
+    monkeypatch.chdir(os.path.dirname(path))
+    monkeypatch.setenv("PATH", "/nowhere")
+    assert login(gateway, csd_wrapper=os.path.basename(path)).session_token == "SESSION"
+    assert record.exists()
+
+
+def test_without_the_package_for_it_the_script_gets_no_pin(gateway, script, monkeypatch):
+    path, record = script()
+    monkeypatch.setenv("CSD_SHA256", "left-over")
+    with (
+        patch.dict(sys.modules, {"cryptography": None}),
+        structlog.testing.capture_logs() as logs,
+    ):
+        assert login(gateway, csd_wrapper=path).session_token == "SESSION"
+    called = json.loads(record.read_text())
+    assert "CSD_SHA256" not in called["env"]
+    md5 = hashlib.md5(gateway.certificate).hexdigest().upper()
+    assert f'"{md5}:"' in called["argv"]
+    assert any("without CSD_SHA256" in line["event"] for line in logs)
+
+
+@pytest.mark.parametrize(
+    ("host", "sent_to", "not_sent_to"),
+    [
+        ("vpn.example.com", "https://vpn.example.com/w", "https://example.com/w"),
+        ("vpn", "https://vpn:8443/w", "https://vpn2/w"),
+        ("10.0.0.1", "https://10.0.0.1/w", "https://10.0.0.11/w"),
+        ("2001:db8::1", "https://[2001:db8::1]/w", "https://[2001:db8::2]/w"),
+    ],
+)
+def test_the_cookie_goes_to_the_gateway_only_and_never_without_tls(host, sent_to, not_sent_to):
+    session = requests.Session()
+    session.cookies.set("sdesktop", TOKEN, domain=_cookie_domain(host), path="/", secure=True)
+
+    def cookie(url):
+        return session.prepare_request(requests.Request("GET", url)).headers.get("Cookie")
+
+    assert cookie(sent_to) == f"sdesktop={TOKEN}"
+    assert cookie(not_sent_to) is None
+    assert cookie(sent_to.replace("https://", "http://")) is None
+
+
 @pytest.mark.parametrize("missing", ["ticket", "token", "base-uri", "wait-uri"])
 def test_a_scan_with_a_part_missing_is_none(missing):
-    scan = (
-        (HOST_SCAN % WAIT)
-        .replace(f"<host-scan-{missing}>", "<x>")
-        .replace(f"</host-scan-{missing}>", "</x>")
-    )
-    assert parse_response(_answer(LOGIN % scan)).host_scan is None
-    assert parse_response(_answer(LOGIN % (HOST_SCAN % WAIT))).host_scan.ticket == TICKET
+    scan = (HOST_SCAN % WAIT).replace(f"<host-scan-{missing}>", "<x>")
+    scan = scan.replace(f"</host-scan-{missing}>", "</x>")
+    assert named_host_scan((LOGIN % scan).encode()) is None
+    assert named_host_scan((LOGIN % (HOST_SCAN % WAIT)).encode()).ticket == TICKET
+    assert named_host_scan(b"not xml at all") is None
