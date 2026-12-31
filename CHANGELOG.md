@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.0] – 2026-12-31
+
+Fixes for `--headless`, `--no-totp` and two edges of the command line. Two
+of them change what happens: `--headless` sends a login form differently,
+and `--no-totp` now gives no code. Read "Changed" and the entry on
+`--no-totp` under "Fixed" if you use either.
+
 ### Changed
 
 - `--headless` now sends a login form the way a browser sends it when you
@@ -52,6 +59,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that as well, give the option, or remove the secret
   (`--reset-credentials --user NAME` removes it together with the saved
   password).
+
+### Not verified
+
+- The code of this version was tried at one real gateway before the
+  release, not with the released package, with two logins without a
+  tunnel. `--headless` went through as before, so that gateway's login
+  form passes the new way of sending a form. `--headless --no-totp`
+  ended at the page that asks for the code, with exit code 27, without
+  asking the source of the code and with the password sent once. No
+  secret is stored on that machine, so the fault itself, a stored secret
+  used despite `--no-totp`, was only tried in the tests.
+- How `--headless` sends a form was only tried against pages written for
+  the tests, built after the login forms of Keycloak and others. No
+  identity provider itself was tried.
+- The kill switch was replaced by a stand-in in the tests of Ctrl-C. No
+  firewall rule was set or removed.
+- Nothing of this version was tried on macOS or Windows by a person; the
+  tests run there.
 
 ## [0.33.0] – 2026-12-31
 

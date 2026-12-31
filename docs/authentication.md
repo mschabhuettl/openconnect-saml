@@ -299,6 +299,14 @@ before its release: `--headless` and `--browser qt` with a hidden window,
 both without `--csd-wrapper`, and `--headless` with `--csd-wrapper`, all
 without a tunnel. All three logins went through, and the script was not
 run. That gateway names no host scan, so the scan itself was not tried.
+The released package of 0.33.0 was tried there afterwards with
+`--headless`, without a tunnel, and the login went through.
+
+The code of version 0.34.0 was tried there before its release, without a
+tunnel: `--headless` went through as before, and `--headless --no-totp`
+ended at the page that asks for the code, with no code asked for and the
+password sent once. No secret is stored on that machine, so a stored
+secret that `--no-totp` leaves unused was only tried in the tests.
 
 Not tried at a real gateway:
 
