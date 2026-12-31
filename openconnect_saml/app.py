@@ -713,6 +713,13 @@ def configure_totp_provider(args, cfg, credentials) -> None:
     source = resolve_totp_source(args, credentials)
 
     if source == "none":
+        asked = getattr(args, "totp_source", None) == "none" and not getattr(
+            args, "totp_source_is_saved", False
+        )
+        if getattr(args, "no_totp", False) or asked:
+            # Asked for in this run, not only saved at some time: a secret
+            # that is stored is not used either.
+            credentials.give_no_code()
         credentials.totp_source = "none"
         logger.debug("TOTP prompt disabled (totp_source=none)")
         return
@@ -892,6 +899,9 @@ async def _run(args, cfg):
     if _ensure_totp_secret(credentials, totp_source, credentials and credentials.username):
         if credentials.totp_source == "none":
             args.totp_source = "none"  # do not ask again when reconnecting
+            # An empty answer is not the option: a secret that is stored
+            # by the next login gives codes, as the saved setting does.
+            args.totp_source_is_saved = True
         if not getattr(args, "profile_name", None) or cfg.credentials is None:
             cfg.credentials = credentials
 

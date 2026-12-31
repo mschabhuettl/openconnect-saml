@@ -230,14 +230,14 @@ def _add_connection_args(parser):
             "none",
         ],
         default=None,
-        help="TOTP provider, or 'none' to skip the TOTP prompt entirely",
+        help="TOTP provider, or 'none' to give no one-time code, also not from a stored secret",
     )
     totp_group.add_argument(
         "--no-totp",
         dest="no_totp",
         action="store_true",
         default=False,
-        help="Don't prompt for a TOTP secret (equivalent to --totp-source none)",
+        help="Give no one-time code, also not from a stored secret (--totp-source none)",
     )
     totp_group.add_argument("--2fauth-url", dest="twofauth_url", default=None)
     totp_group.add_argument("--2fauth-token", dest="twofauth_token", default=None)
@@ -1427,6 +1427,7 @@ def _handle_connect(args, parser):
                 args.user = prof.credentials.username
             if not getattr(args, "totp_source", None) and prof.credentials.totp_source:
                 args.totp_source = prof.credentials.totp_source
+                args.totp_source_is_saved = True
 
     if (
         not getattr(args, "profile_path", None)

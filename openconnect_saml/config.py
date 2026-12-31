@@ -348,6 +348,9 @@ class Credentials(ConfigNode):
     _totp_secret = attr.ib(default=None, init=False, repr=False)
     _password = attr.ib(default=None, init=False, repr=False)
     _totp_provider = attr.ib(default=None, init=False, repr=False)
+    # Set for a run with --no-totp or --totp-source none: no code is given,
+    # whatever is stored. The saved setting "none" alone does not set it.
+    _no_code = attr.ib(default=False, init=False, repr=False)
 
     @property
     def password(self):
@@ -373,6 +376,8 @@ class Credentials(ConfigNode):
 
     @property
     def totp(self):
+        if self._no_code:
+            return None
         if self._totp_provider is not None:
             return self._totp_provider.get_totp()
 
@@ -417,6 +422,10 @@ class Credentials(ConfigNode):
             keyring.delete_password(APP_NAME, "totp/" + self.username)
         except keyring.errors.KeyringError:
             logger.info("Cannot delete saved totp secret from keyring.")
+
+    def give_no_code(self):
+        """For this run, give no one-time code to a login."""
+        self._no_code = True
 
     def has_stored_totp_secret(self):
         """True if a non-empty TOTP secret is stored in the keyring."""
