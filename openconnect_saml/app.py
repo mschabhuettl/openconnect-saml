@@ -299,7 +299,14 @@ def _login_and_connect(args, cfg, local, _bail):
     killswitch_enabled = ks_cli_enabled or ks_persisted
     killswitch = None
     if killswitch_enabled:
-        killswitch = _setup_killswitch(args, cfg, selected_profile)
+        try:
+            killswitch = _setup_killswitch(args, cfg, selected_profile)
+        except KeyboardInterrupt:
+            logger.warning(
+                "CTRL-C pressed, exiting. The kill switch may be set up in part: "
+                "remove it with 'openconnect-saml killswitch disable'"
+            )
+            return _bail(130)
 
     # History tracker
     history_enabled = cfg.connection_history and not getattr(args, "no_history", False)

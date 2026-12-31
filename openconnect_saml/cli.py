@@ -1031,7 +1031,6 @@ def _recover_connect_options_from_remainder(args):
     value_flags = {
         "--allowed-hosts": "allowed_hosts",
         "--on-error": "on_error",
-        "--wait": "wait",
     }
     hoisted: list[str] = []
 
@@ -1068,6 +1067,16 @@ def _recover_connect_options_from_remainder(args):
             continue
         if token in bool_flags:
             setattr(args, bool_flags[token], True)
+            hoisted.append(token)
+            i += 1
+            continue
+        if token == "--wait" and i + 1 < len(remainder) and remainder[i + 1].isdigit():
+            args.wait_seconds = int(remainder[i + 1])
+            hoisted.append(f"{token} {remainder[i + 1]}")
+            i += 2
+            continue
+        if token.startswith("--wait=") and token[7:].isdigit():
+            args.wait_seconds = int(token[7:])
             hoisted.append(token)
             i += 1
             continue
