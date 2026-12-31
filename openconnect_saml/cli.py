@@ -1070,15 +1070,15 @@ def _recover_connect_options_from_remainder(args):
             hoisted.append(token)
             i += 1
             continue
-        if token == "--wait" and i + 1 < len(remainder) and remainder[i + 1].isdigit():
-            args.wait_seconds = int(remainder[i + 1])
-            hoisted.append(f"{token} {remainder[i + 1]}")
-            i += 2
-            continue
-        if token.startswith("--wait=") and token[7:].isdigit():
-            args.wait_seconds = int(token[7:])
-            hoisted.append(token)
-            i += 1
+        if token == "--wait" or token.startswith("--wait="):
+            given = [token[7:]] if "=" in token else remainder[i + 1 : i + 2]
+            try:
+                args.wait_seconds = int(given[0])
+            except (IndexError, ValueError):
+                sys.stderr.write("openconnect-saml: error: --wait needs a number of seconds\n")
+                raise SystemExit(2) from None
+            hoisted.append(" ".join(remainder[i : i + (1 if "=" in token else 2)]))
+            i += 1 if "=" in token else 2
             continue
         if token in value_flags and i + 1 < len(remainder):
             setattr(args, value_flags[token], remainder[i + 1])

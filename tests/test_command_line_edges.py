@@ -1,7 +1,7 @@
 """Edges of the command line: options after ``--`` and Ctrl-C before the tunnel."""
 
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from structlog.testing import capture_logs
@@ -37,15 +37,45 @@ def test_wait_before_the_separator_is_unchanged(monkeypatch):
     assert args.openconnect_args == []
 
 
-@pytest.mark.parametrize("wait", [["--wait", "soon"], ["--wait=soon"], ["--wait"]])
-def test_wait_without_a_number_after_the_separator_is_left_alone(monkeypatch, wait):
-    args = parsed(monkeypatch, "--server", "vpn.example.com", "--", *wait)
-    assert args.wait_seconds == 0
-    assert args.openconnect_args == wait
+@pytest.mark.parametrize(
+    "wait", [["--wait", "soon"], ["--wait=30s"], ["--wait="], ["--wait", "\u00b2"], ["--wait"]]
+)
+def test_wait_without_a_number_after_the_separator_is_an_error(monkeypatch, capsys, wait):
+    monkeypatch.setattr(
+        "sys.argv", ["openconnect-saml", "--server", "vpn.example.com", "--", *wait]
+    )
+    with patch.object(app, "run") as run, pytest.raises(SystemExit) as end:
+        cli.main()
+    assert end.value.code == 2
+    assert not run.called
+    assert "--wait needs a number" in capsys.readouterr().err
 
 
-def test_ctrl_c_while_the_kill_switch_is_set_up_ends_without_a_traceback(monkeypatch):
-    monkeypatch.setattr("sys.argv", ["openconnect-saml", "--server", "vpn.example.com"])
+@pytest.mark.parametrize("reconnect", [[], ["--reconnect"]])
+def test_ctrl_c_while_the_kill_switch_is_removed_still_ends_the_run(reconnect):
+    args = cli.create_legacy_argparser().parse_args(
+        ["--server", "vpn.example.com", "--kill-switch", "--no-history", *reconnect]
+    )
+    args.openconnect_args = []
+    args.profile_name = None
+    login = (SimpleNamespace(session_token="t", server_cert_hash="h"), SimpleNamespace(vpn_url="x"))
+    switch = MagicMock()
+    switch.disable.side_effect = KeyboardInterrupt
+    with (
+        patch.object(app, "_login", return_value=login),
+        patch.object(app.config, "save"),
+        patch.object(app, "_setup_killswitch", return_value=switch),
+        patch.object(app, "run_openconnect", return_value=0),
+        patch.object(app, "handle_disconnect") as hook,
+        capture_logs() as logs,
+    ):
+        assert app._login_and_connect(args, app.config.Config(), None, lambda rc: rc) == 0
+    assert switch.disable.called
+    assert hook.called
+    assert any("killswitch disable" in line["event"] for line in logs)
+
+
+def test_ctrl_c_while_the_kill_switch_is_set_up_ends_without_a_traceback():
     args = cli.create_legacy_argparser().parse_args(
         ["--server", "vpn.example.com", "--kill-switch"]
     )

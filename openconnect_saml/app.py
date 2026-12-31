@@ -420,8 +420,12 @@ def _login_and_connect(args, cfg, local, _bail):
             if killswitch and ks_cli_enabled and not ks_persisted:
                 try:
                     killswitch.disable()
-                except Exception as exc:
-                    logger.warning("Could not disable kill-switch on exit", error=str(exc))
+                except (Exception, KeyboardInterrupt) as exc:
+                    logger.warning(
+                        "Could not disable kill-switch on exit: remove it with "
+                        "'openconnect-saml killswitch disable'",
+                        error=str(exc) or type(exc).__name__,
+                    )
             handle_disconnect(cfg.on_disconnect)
 
 
@@ -671,8 +675,12 @@ def _run_with_reconnect(
         ):
             try:
                 killswitch.disable()
-            except Exception as exc:
-                logger.warning("Could not disable kill-switch on exit", error=str(exc))
+            except (Exception, KeyboardInterrupt) as exc:
+                logger.warning(
+                    "Could not disable kill-switch on exit: remove it with "
+                    "'openconnect-saml killswitch disable'",
+                    error=str(exc) or type(exc).__name__,
+                )
 
 
 def configure_logger(logger, level):
