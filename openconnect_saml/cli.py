@@ -1426,6 +1426,7 @@ def _handle_connect(args, parser):
                 args.user = prof.credentials.username
             if not getattr(args, "totp_source", None) and prof.credentials.totp_source:
                 args.totp_source = prof.credentials.totp_source
+                args.totp_source_is_saved = True
 
     if (
         not getattr(args, "profile_path", None)

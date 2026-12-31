@@ -709,6 +709,13 @@ def configure_totp_provider(args, cfg, credentials) -> None:
     source = resolve_totp_source(args, credentials)
 
     if source == "none":
+        asked = getattr(args, "totp_source", None) == "none" and not getattr(
+            args, "totp_source_is_saved", False
+        )
+        if getattr(args, "no_totp", False) or asked:
+            # Asked for in this run, not only saved at some time: a secret
+            # that is stored is not used either.
+            credentials.give_no_code()
         credentials.totp_source = "none"
         logger.debug("TOTP prompt disabled (totp_source=none)")
         return

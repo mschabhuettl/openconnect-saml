@@ -32,6 +32,11 @@ Choose the source with `--totp-source`, or `totp_source` in a profile:
 | `keepassxc` | A KeePassXC database, with `keepassxc-cli` |
 | `none` | No code. `--no-totp` does the same. |
 
+Given on the command line, `none` and `--no-totp` give no code even if a
+secret is stored in the keyring. Saved in the config file or in a profile,
+`none` only stops the question for a secret: a secret that is stored
+still gives codes.
+
 From 0.31.0: the source is asked when a login page has
 a field for the code, and once in a login. The Qt window asks a second
 time only if the code expired before it was sent; Chrome asks again if a
