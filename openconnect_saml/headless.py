@@ -587,11 +587,7 @@ class HeadlessAuthenticator:
 
             method = (form.method or "POST").upper()
 
-            # Collect form fields
-            form_data = {}
-            fields = form.fields
-            for name in fields:
-                form_data[name] = fields[name] or ""
+            form_data = self._fields_to_send(form)
 
             # Fill in credentials
             before = dict(form_data)
@@ -1412,6 +1408,40 @@ class HeadlessAuthenticator:
         more = f" and {len(found) - 40} more" if len(found) > 40 else ""
         return f"On the page: {' '.join(found[:40])}{more}."
 
+    @staticmethod
+    def _fields_to_send(form) -> dict:
+        """The fields of a form as a browser sends them when the form is sent
+        with the Enter key: no field that is switched off, no box or choice
+        that is not ticked, and of the buttons only the first one that sends
+        the form."""
+        fields = form.fields
+        data = {name: fields[name] or "" for name in fields}
+        buttons = []
+        by_name: dict[str, list] = {}
+        for el in form.iter("input", "button", "select", "textarea"):
+            kind = (el.get("type") or "").strip().lower()
+            sends = (el.tag == "input" and kind in ("submit", "image")) or (
+                el.tag == "button" and kind in ("", "submit")
+            )
+            if sends and el.get("disabled") is None:
+                buttons.append(el)
+            name = el.get("name")
+            if name is None:
+                continue
+            left_out = (
+                el.get("disabled") is not None
+                or sends
+                or el.tag == "button"
+                or (kind in ("checkbox", "radio") and el.get("checked") is None)
+            )
+            by_name.setdefault(name, []).append(left_out)
+        for name, left_out in by_name.items():
+            if all(left_out):
+                data.pop(name, None)
+        if buttons and buttons[0].get("name"):
+            data[buttons[0].get("name")] = buttons[0].get("value") or ""
+        return data
+
     def _fill_form(self, form, form_data, doc):
         """Fill form fields with credentials. Returns True if anything was filled."""
         if not self.credentials:
@@ -1423,7 +1453,7 @@ class HeadlessAuthenticator:
 
         # Strategy: look at input types and common field names
         for name, _value in list(form_data.items()):
-            input_el = form.xpath(f'.//input[@name="{name}"]')
+            input_el = form.xpath(".//input[@name=$name]", name=name)
             if not input_el:
                 continue
             el = input_el[0]
