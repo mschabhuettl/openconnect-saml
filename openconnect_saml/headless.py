@@ -13,6 +13,7 @@ Falls back from automatic → callback when the flow can't be automated
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import html
 import re
 import secrets
@@ -1929,6 +1930,12 @@ class HeadlessAuthenticator:
             def do_POST(self):
                 """Handle POST callback (some SAML flows POST the response)."""
                 if not self._is_ours():
+                    # What was sent along is read, or the connection can end
+                    # before the sender has read the answer.
+                    length = self.headers.get("Content-Length", "")
+                    if length.isascii() and length.isdigit():
+                        with contextlib.suppress(OSError):
+                            self.rfile.read(min(int(length), 65536))
                     return
                 content_length = int(self.headers.get("Content-Length", 0))
                 body = self.rfile.read(content_length).decode("utf-8", errors="replace")
