@@ -999,6 +999,7 @@ async def _run(args, cfg):
         strap=strap,
         trust_device=cfg.trust_device,
         stay_signed_in=cfg.stay_signed_in,
+        csd_wrapper=getattr(args, "csd_wrapper", None),
     )
 
     if credentials:
@@ -1096,6 +1097,7 @@ def authenticate_to(
     strap=False,
     trust_device=False,
     stay_signed_in=False,
+    csd_wrapper=None,
 ):
     logger.info("Authenticating to VPN endpoint", name=host.name, address=host.address)
     return Authenticator(
@@ -1117,6 +1119,7 @@ def authenticate_to(
         strap=strap,
         trust_device=trust_device,
         stay_signed_in=stay_signed_in,
+        csd_wrapper=csd_wrapper,
         group_selector=_prompt_for_vpn_group,
     ).authenticate(display_mode)
 

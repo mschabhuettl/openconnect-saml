@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The host scan (Cisco Secure Desktop) during the login, for gateways
+  that give no session without it
+  ([#149](https://github.com/mschabhuettl/openconnect-saml/issues/149)).
+  When the first answer of the gateway names a host scan and
+  `--csd-wrapper` is given, the script runs before the login page opens,
+  called as `openconnect` calls it. Then the program waits until the
+  gateway has taken the result, asks for the login again and sends the
+  token of the scan with the final request. See "Host scan" in
+  `docs/authentication.md`.
+
+### Changed
+
+- `--csd-wrapper` now runs your script during the login if the gateway
+  names a host scan in its first answer, with `--authenticate` as well.
+  Before, the script was only handed to `openconnect`, which does not run
+  it for a session it is given. It runs as your user, not as root. If you
+  do not want that, leave the option out; a gateway that insists on the
+  scan refused such a login before as well.
+- If the gateway names a host scan and `--csd-wrapper` is not given, one
+  line at INFO says so. The login itself is unchanged.
+
+### Not verified
+
+- The host scan was only tried against a stand-in gateway built from the
+  source of `openconnect`, with a stand-in script. No real gateway with a
+  host scan, none of the scripts of `openconnect` and not Cisco's scan
+  program were tried. Whether a gateway wants the scan before the login
+  page, as `openconnect` does it and as it is built here, or after it, is
+  taken from that source and not seen.
+
 ## [0.32.0] – 2026-12-26
 
 Two changes in behaviour, so read "Changed" before you update: the two

@@ -153,6 +153,42 @@ openconnect-saml --server vpn.example.com --cert ~/work.pem --cert-key ~/work.ke
 The files are passed to `openconnect`. In a profile the settings are called
 `cert` and `cert_key`.
 
+## Host scan (Cisco Secure Desktop)
+
+Some gateways give no session before a program has reported on the
+machine. From 0.33.0 the script you give with `--csd-wrapper` runs for
+that during the login, as it does under `openconnect`:
+
+```bash
+openconnect-saml --server vpn.example.com --csd-wrapper ~/bin/csd-post.sh
+```
+
+- When the first answer of the gateway names a host scan, the script runs
+  before the login page opens. Then the program asks the gateway until it
+  has taken the result (at most 5 minutes), asks for the login again, and
+  goes on as usual.
+- The script is called as `openconnect` calls it: an empty first
+  argument, then `-ticket`, `-stub`, `-group`, `-certhash`, `-url` and
+  `-langselen`, with `CSD_TOKEN`, `CSD_HOSTNAME` and `CSD_SHA256` in its
+  environment. The scripts that come with `openconnect` (`csd-post.sh`,
+  `csd-wrapper.sh`) are written for this. What the script reports to the
+  gateway is its own business.
+- It runs as the user who started the program, not as root, and may take 5
+  minutes. What it prints goes to standard error. If it ends with an
+  error, a warning says so and the login goes on, as with `openconnect`.
+- `CSD_SHA256` is only set if the `cryptography` package is installed
+  (`pip install 'openconnect-saml[strap]'`); a warning says when it is
+  missing. The scripts of `openconnect` then check the certificate of the
+  gateway the usual way, which fails for a certificate your system does
+  not trust.
+- The second half of `-certhash`, for a client certificate, stays empty.
+- Without `--csd-wrapper` nothing runs. If the gateway names a host scan,
+  one line says so.
+
+This was only tried against a stand-in gateway built from the source of
+`openconnect`, with a stand-in script: not at a real gateway and not with
+Cisco's scan program.
+
 ## Microsoft Entra ID without a browser
 
 With `--headless`, user name, password and a one-time code from an
