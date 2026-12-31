@@ -16,9 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   page that asked for a code got one. The stored secret is not touched.
   The setting `totp_source = "none"` saved in the config file or in a
   profile is unchanged: it stops the question for a secret, and a secret
-  that is stored still gives a code if the page asks for one. To stop those as well, give the
-  option, or remove the secret (`--reset-credentials --user NAME` removes
-  it together with the saved password).
+  that is stored still gives a code if the page asks for one. To stop
+  that as well, give the option, or remove the secret
+  (`--reset-credentials --user NAME` removes it together with the saved
+  password).
 
 ## [0.32.0] – 2026-12-26
 

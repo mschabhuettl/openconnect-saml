@@ -116,7 +116,8 @@ def logins(tmp_path, monkeypatch, argv, secret_at):
     from openconnect_saml import cli, config
 
     file = tmp_path / "config.toml"
-    file.write_text('[credentials]\nusername = "me"\n')
+    # Another user is saved, so each login builds its own credentials.
+    file.write_text('[credentials]\nusername = "other"\n')
     monkeypatch.setenv("OPENCONNECT_SAML_CONFIG", str(file))
     held = {"secret": None}
     had_code = []
