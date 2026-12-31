@@ -1411,35 +1411,54 @@ class HeadlessAuthenticator:
     @staticmethod
     def _fields_to_send(form) -> dict:
         """The fields of a form as a browser sends them when the form is sent
-        with the Enter key: no field that is switched off, no box or choice
-        that is not ticked, and of the buttons only the first one that sends
-        the form."""
-        fields = form.fields
-        data = {name: fields[name] or "" for name in fields}
-        buttons = []
-        by_name: dict[str, list] = {}
+        with the Enter key: no box or choice that is not ticked, and of the
+        buttons only the first one that sends the form. A name that several
+        fields have gets a list of their values.
+
+        A field or button that is switched off by itself goes out all the
+        same: a page that is read without its scripts shows them as they are
+        before a script switches them on."""
+        data: dict = {}
+        first_button = None
         for el in form.iter("input", "button", "select", "textarea"):
             kind = (el.get("type") or "").strip().lower()
-            sends = (el.tag == "input" and kind in ("submit", "image")) or (
+            if (el.tag == "input" and kind in ("submit", "image")) or (
                 el.tag == "button" and kind in ("", "submit")
-            )
-            if sends and el.get("disabled") is None:
-                buttons.append(el)
-            name = el.get("name")
-            if name is None:
+            ):
+                in_set_off = any(
+                    a.tag == "fieldset" and a.get("disabled") is not None
+                    for a in el.iterancestors()
+                )
+                if first_button is not None or in_set_off:
+                    continue
+                first_button = el
+            elif (
+                el.tag == "button"
+                or (el.tag == "input" and kind in ("button", "reset"))
+                or (
+                    el.tag == "input"
+                    and kind in ("checkbox", "radio")
+                    and el.get("checked") is None
+                )
+            ):
                 continue
-            left_out = (
-                el.get("disabled") is not None
-                or sends
-                or el.tag == "button"
-                or (kind in ("checkbox", "radio") and el.get("checked") is None)
-            )
-            by_name.setdefault(name, []).append(left_out)
-        for name, left_out in by_name.items():
-            if all(left_out):
-                data.pop(name, None)
-        if buttons and buttons[0].get("name"):
-            data[buttons[0].get("name")] = buttons[0].get("value") or ""
+            name = el.get("name")
+            if not name:
+                continue
+            if el.tag == "input" and kind in ("checkbox", "radio"):
+                values = [el.get("value", "on")]
+            elif el.tag in ("input", "button"):
+                values = [el.get("value") or ""]
+            else:
+                value = el.value
+                values = [value or ""] if value is None or isinstance(value, str) else list(value)
+            for value in values:
+                if name not in data:
+                    data[name] = value
+                elif isinstance(data[name], list):
+                    data[name].append(value)
+                else:
+                    data[name] = [data[name], value]
         return data
 
     def _fill_form(self, form, form_data, doc):

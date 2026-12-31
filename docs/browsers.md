@@ -112,8 +112,8 @@ login. If a page asks for one of them again, or would be sent it again by
 a redirect, the login ends there.
 
 From 0.34.0 a form goes out as a browser sends it when you press Enter in
-it: without boxes and choices that are not ticked, without fields the page
-has switched off, and with the first of its buttons only.
+it: without boxes and choices that are not ticked, and with the first of
+its buttons only.
 
 If the login page needs something it cannot do, you can log in in your
 own browser and hand the result over by hand. The program prints three
