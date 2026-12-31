@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.0] – 2026-12-31
+
+Fixes for `--headless`, `--no-totp`, `--wait` and Ctrl-C at the kill
+switch. Two of them change what happens: `--headless` sends a login form
+differently, and `--no-totp` and `--totp-source none` now give no code. Read "Changed" and the entry on
+`--no-totp` under "Fixed" if you use either.
+
 ### Changed
 
 - `--headless` now sends a login form the way a browser sends it when you
@@ -45,13 +52,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   give no one-time code to the login in any of the three ways to log in
   (Qt, Chrome, without a browser). Before, a secret stored in the keyring
   by an earlier login was still used, so a page that asked for a code got
-  one. The stored secret is not touched.
+  one. The stored secret is not touched. If your login relied on that,
+  leave the option out: the stored secret then gives the code as before.
+  With the option, `--headless` ends with exit code 27 at a page that
+  asks for a code.
   The setting `totp_source = "none"` saved in the config file or in a
   profile is unchanged: it stops the question for a secret, and a secret
   that is stored still gives a code if the page asks for one. To stop
   that as well, give the option, or remove the secret
   (`--reset-credentials --user NAME` removes it together with the saved
   password).
+
+### Not verified
+
+- The code of this version was tried at one real gateway before the
+  release, not with the released package, with two logins without a
+  tunnel. `--headless` went through as before, so that gateway's login
+  form passes the new way of sending a form. `--headless --no-totp`
+  ended with exit code 27 at a form the program has no answer to, and
+  the source of the code was not asked. That this was the page for the
+  code, and that the password went out only once, is concluded from the
+  program and from a run against a stand-in page, not seen at the
+  gateway. No secret is stored on that machine, so the fault itself, a
+  stored secret used despite `--no-totp`, was only tried in the tests.
+- Apart from that one login, how `--headless` sends a form was only tried
+  against pages written for the tests, built after the login forms of
+  Keycloak and others. No other identity provider was tried.
+- The kill switch was replaced by a stand-in in the tests of Ctrl-C. No
+  firewall rule was set or removed.
+- Nothing of this version was tried on macOS or Windows by a person. The
+  automatic tests run on Windows without the end-to-end ones; on macOS
+  only those of the local mode run, and none of them covers the changes
+  above.
 
 ## [0.33.0] – 2026-12-31
 
