@@ -500,7 +500,7 @@ def test_a_token_that_cannot_go_into_a_header_is_refused_before_the_script(gatew
 def test_the_preview_of_an_answer_ends_before_a_scan_with_a_prefix_as_well():
     from openconnect_saml.authenticator import _preview
 
-    for tag in ("host-scan", "c:host-scan", "a.b-c:host-scan"):
+    for tag in ("host-scan", "c:host-scan", "a.b-c:host-scan", "a\u00b7b:host-scan"):
         answer = f"<config-auth><auth/><{tag}><x>{TICKET}</x></{tag}></config-auth>"
         assert _preview(answer.encode()) == "<config-auth><auth/>"
     assert _preview(b"<config-auth><auth/></config-auth>") == "<config-auth><auth/></config-auth>"

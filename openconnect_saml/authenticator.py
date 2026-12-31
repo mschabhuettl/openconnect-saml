@@ -607,7 +607,7 @@ def _preview(content):
     """The start of an answer for an error line, without a host scan in
     it: its ticket and token are secrets."""
     text = content[:500].decode("utf-8", errors="replace")
-    return re.split(r"<(?:[\w.-]+:)?host-scan", text, maxsplit=1)[0]
+    return re.split(r"<[^\s<>]*host-scan", text, maxsplit=1)[0]
 
 
 def parse_response(resp):
