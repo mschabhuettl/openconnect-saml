@@ -895,6 +895,9 @@ async def _run(args, cfg):
     if _ensure_totp_secret(credentials, totp_source, credentials and credentials.username):
         if credentials.totp_source == "none":
             args.totp_source = "none"  # do not ask again when reconnecting
+            # An empty answer is not the option: a secret that is stored
+            # by the next login gives codes, as the saved setting does.
+            args.totp_source_is_saved = True
         if not getattr(args, "profile_name", None) or cfg.credentials is None:
             cfg.credentials = credentials
 

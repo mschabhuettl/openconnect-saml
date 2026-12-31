@@ -106,3 +106,54 @@ def test_the_choice_reaches_the_browser_process(stored):
 
 def test_the_choice_is_not_written_to_the_config_file(stored):
     assert configured(no_totp=True).as_dict() == {"username": "me", "totp_source": "none"}
+
+
+def logins(tmp_path, monkeypatch, argv, secret_at):
+    """Two logins of one run, as with --reconnect, through the command
+    line. *secret_at* says for each whether the keyring holds a secret; the
+    question for a secret is answered with nothing. Returns whether each
+    login had a code to give."""
+    from openconnect_saml import cli, config
+
+    file = tmp_path / "config.toml"
+    file.write_text('[credentials]\nusername = "me"\n')
+    monkeypatch.setenv("OPENCONNECT_SAML_CONFIG", str(file))
+    held = {"secret": None}
+    had_code = []
+
+    def get(_app, key):
+        return held["secret"] if key.startswith("totp/") else "password"
+
+    async def login(_profile, _proxy, credentials, *_, **__):
+        had_code.append(is_a_code(credentials.totp))
+        return SimpleNamespace(session_token="t", server_cert_hash="h")
+
+    def run(args):
+        cfg = config.load()
+        for there in secret_at:
+            held["secret"] = SECRET if there else None
+            app._login(args, cfg)
+
+    with (
+        patch("openconnect_saml.config.keyring.get_password", get),
+        patch("openconnect_saml.config.keyring.set_password"),
+        patch.object(app, "authenticate_to", login),
+        patch.object(app, "_read_password", lambda prompt: ""),
+        patch.object(app, "run", run),
+        patch(
+            "sys.argv", ["openconnect-saml", "--server", "vpn.example.com", "--user", "me", *argv]
+        ),
+    ):
+        cli.main()
+    return had_code
+
+
+def test_an_empty_answer_to_the_question_is_not_the_option(tmp_path, monkeypatch):
+    """No secret at the first login and nothing entered; by the second login
+    of the run a secret is stored: it gives a code, as before."""
+    assert logins(tmp_path, monkeypatch, [], [False, True]) == [False, True]
+
+
+def test_the_option_holds_for_every_login_of_a_run(tmp_path, monkeypatch):
+    assert logins(tmp_path, monkeypatch, ["--no-totp"], [True, True]) == [False, False]
+    assert logins(tmp_path, monkeypatch, ["--totp-source", "none"], [False, True]) == [False, False]
