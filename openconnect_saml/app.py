@@ -30,6 +30,7 @@ from openconnect_saml.authenticator import (
     Authenticator,
     AuthGroupSelectionError,
     AuthResponseError,
+    HostScanFailed,
     LoginNotCompletedError,
     client_user_agent,
 )
@@ -240,6 +241,9 @@ def _login_and_connect(args, cfg, local, _bail):
     except AuthGroupSelectionError as exc:
         logger.error(str(exc))
         return _bail(3)
+    except HostScanFailed as exc:
+        logger.error(f"The host scan failed: {exc}")
+        return _bail(1)
     except AuthResponseError as exc:
         logger.error(
             f'Required attributes not found in response ("{exc}", '
@@ -999,6 +1003,7 @@ async def _run(args, cfg):
         strap=strap,
         trust_device=cfg.trust_device,
         stay_signed_in=cfg.stay_signed_in,
+        csd_wrapper=getattr(args, "csd_wrapper", None),
     )
 
     if credentials:
@@ -1096,6 +1101,7 @@ def authenticate_to(
     strap=False,
     trust_device=False,
     stay_signed_in=False,
+    csd_wrapper=None,
 ):
     logger.info("Authenticating to VPN endpoint", name=host.name, address=host.address)
     return Authenticator(
@@ -1117,6 +1123,7 @@ def authenticate_to(
         strap=strap,
         trust_device=trust_device,
         stay_signed_in=stay_signed_in,
+        csd_wrapper=csd_wrapper,
         group_selector=_prompt_for_vpn_group,
     ).authenticate(display_mode)
 

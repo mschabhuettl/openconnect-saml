@@ -419,7 +419,8 @@ def _add_connection_args(parser):
         default=None,
         help=(
             "Path to a CSD wrapper script (Cisco's hostscan / posture "
-            "compliance check). Forwarded to openconnect as --csd-wrapper."
+            "compliance check). Run during the login if the gateway asks "
+            "for the scan there, and forwarded to openconnect as --csd-wrapper."
         ),
     )
     connection_group.add_argument(
