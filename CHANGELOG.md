@@ -39,9 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- An answer of the gateway of a kind the program does not know is shown
-  in the error line without its `<host-scan>` part, which holds a ticket
-  and a token.
+- The error line for an answer of the gateway of a kind the program does
+  not know shows the start of that answer without its `<host-scan>` part.
 
 ### Not verified
 
