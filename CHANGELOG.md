@@ -11,15 +11,91 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `--no-totp` and `--totp-source none`, given on the command line, now
   give no one-time code to the login in any of the three ways to log in
-  (Qt, Chrome, without a browser). Before, a
-  secret stored in the keyring by an earlier login was still used, so a
-  page that asked for a code got one. The stored secret is not touched.
+  (Qt, Chrome, without a browser). Before, a secret stored in the keyring
+  by an earlier login was still used, so a page that asked for a code got
+  one. The stored secret is not touched.
   The setting `totp_source = "none"` saved in the config file or in a
   profile is unchanged: it stops the question for a secret, and a secret
   that is stored still gives a code if the page asks for one. To stop
   that as well, give the option, or remove the secret
   (`--reset-credentials --user NAME` removes it together with the saved
   password).
+
+## [0.33.0] – 2026-12-31
+
+`--csd-wrapper` now does something during the login: if the gateway names
+a host scan (Cisco Secure Desktop), your script runs before the login
+page opens. If you pass that option today, read "Changed" before you
+update. For everybody else the login is unchanged. If you have ever
+posted a log of this program, read "Security" as well.
+
+### Security
+
+- **The ticket and the token of a host scan could be written to the log.**
+  When a gateway gave an answer of a kind the program does not know, the
+  ERROR lines about it showed the first 500 bytes of that answer. If a
+  host scan was named within them, its ticket and its token, as far as
+  they fit, were in those lines, at the default log level. All versions
+  up to 0.32.0 are affected. Both belong to the host scan of a login:
+  with them a scan result is handed to the gateway, and the token is sent
+  with the login. The lines now end before the `<host-scan>` part. If you
+  posted a log with the line "Unexpected response type from VPN server"
+  or "Invalid response type in current state" in it, look whether it
+  shows a `<host-scan>`, and if so, delete the post, or remove that part
+  from it and, on GitHub, from its edit history as well.
+
+### Added
+
+- The host scan (Cisco Secure Desktop) during the login, for gateways
+  that give no session without it
+  ([#149](https://github.com/mschabhuettl/openconnect-saml/issues/149)).
+  When the gateway's answer to the first request names a host scan and
+  `--csd-wrapper` is given, the script runs before the login page opens,
+  called as `openconnect` calls it. Then the program waits until the
+  gateway has taken the result, sends the first request again and sends
+  the token of the scan with the final request. See "Host scan" in
+  `docs/authentication.md`.
+
+### Changed
+
+- `--csd-wrapper` now runs your script during the login if the gateway
+  names a host scan, with `--authenticate` as well. Before, the script
+  was only handed to `openconnect`, which is started with a finished
+  session and has no login left to run it for. It runs as the user the
+  program runs as.
+- **A login that worked can fail now** if you give `--csd-wrapper`, the
+  gateway names a host scan without insisting on it, and the script is
+  missing, cannot be started, is stopped by a signal, takes more than 5
+  minutes or never hands a result to the gateway, or if the gateway
+  names the scan in a way the program refuses, cannot be reached while it
+  checks the result, answers then with an error or in a way the program
+  does not know, or refuses the login because of what the script
+  reported. The login then ends, at once or after up to about 10 minutes,
+  where it went through before because the script never ran. Correct the
+  script, or leave the option out.
+- If the gateway names a host scan and `--csd-wrapper` is not given, one
+  line at INFO says so. The login itself is unchanged.
+
+### Not verified
+
+- The code of this version was tried at one real gateway before the
+  release, not with the released package: `--headless` and `--browser qt`
+  with a hidden window, without `--csd-wrapper`, went through as before,
+  and `--headless` with `--csd-wrapper` went through without the script
+  being run, all without a tunnel. That gateway names no host scan, so
+  the scan itself was not tried there.
+- The host scan was only tried against a stand-in gateway built from the
+  source of `openconnect`, with a stand-in script. Neither a real gateway
+  with a host scan, nor Cisco's scan program, nor the scripts of
+  `openconnect` were tried. Whether a gateway wants the scan
+  before the login page, as `openconnect` does it and as it is built
+  here, or after it, is taken from that source and not seen.
+- How `openconnect` treats a redirect while it waits for the gateway (as
+  the end of the wait) is read from its source and built the same way,
+  without following the redirect; no gateway was seen to send one.
+- The tests that start a script for the host scan run on Linux only. On
+  macOS nothing of it was run; on Windows it is not supported and not
+  tried.
 
 ## [0.32.0] – 2026-12-26
 

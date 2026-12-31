@@ -161,6 +161,60 @@ openconnect-saml --server vpn.example.com --cert ~/work.pem --cert-key ~/work.ke
 The files are passed to `openconnect`. In a profile the settings are called
 `cert` and `cert_key`.
 
+## Host scan (Cisco Secure Desktop)
+
+Some gateways give no session before a program has reported on the
+machine. From 0.33.0 the script you give with `--csd-wrapper` runs for
+that during the login, as it does under `openconnect`:
+
+```bash
+openconnect-saml --server vpn.example.com --csd-wrapper ~/bin/csd-post.sh
+```
+
+- When the gateway's answer to the first request names a host scan, the
+  script runs before the login page opens, also if that answer offers no
+  login yet. If the gateway asks for a choice of group first, the script
+  runs after it, also if no group could be chosen. It runs once in a
+  login. Then the program asks the
+  gateway until it has taken the result (at most 5 minutes), sends the
+  first request again, and goes on as usual.
+- The script is called as `openconnect` calls it: an empty first
+  argument, then `-ticket`, `-stub`, `-group`, `-certhash`, `-url` and
+  `-langselen`, with `CSD_TOKEN`, `CSD_HOSTNAME` and `CSD_SHA256` in its
+  environment. The scripts that come with `openconnect` (`csd-post.sh`,
+  `csd-wrapper.sh`) are written for this. What the script reports to the
+  gateway is its own business.
+- `CSD_HOSTNAME` is the gateway the login ends up at after redirects,
+  with the port if its address has one. The second half of `-certhash`, for a client certificate,
+  stays empty.
+- The script runs as the user the program runs as, with the whole
+  environment of the program, and may take 5 minutes. A name without a
+  directory is taken from the current directory. What it prints goes to
+  standard error.
+- If the script ends with an error, a warning says so and the login goes
+  on, as with `openconnect`. If it cannot be started, takes too long or is
+  stopped by a signal, or the gateway does not take the result in time
+  or gives an answer that is not known, the login ends with exit code 1.
+  If the gateway answers with an HTTP error or cannot be reached while
+  the program waits, the exit code is 4.
+  With `--reconnect`, a later login that ends this way is tried again
+  like any other.
+- `CSD_SHA256` is only set if the `cryptography` package is installed
+  (`pip install 'openconnect-saml[strap]'`) and the certificate of the
+  gateway could be read; a warning says when it is missing. The scripts of
+  `openconnect` then check the certificate of the gateway the usual way,
+  which fails for a certificate your system does not trust.
+- Not supported and not tried on Windows; `openconnect` does not run the
+  script there either.
+- Without `--csd-wrapper` nothing runs. If the gateway names a host scan,
+  one line says so.
+- The ticket and the token of the scan are secrets and are left out of
+  what the program prints.
+
+This was only tried against a stand-in gateway built from the source of
+`openconnect`, with a stand-in script: not at a real gateway and not with
+Cisco's scan program.
+
 ## Microsoft Entra ID without a browser
 
 With `--headless`, user name, password and a one-time code from an
@@ -240,9 +294,16 @@ a hidden window and a tunnel with `--socks`, and `--browser qt` with a
 hidden window, without a tunnel. Both logins went through. That gateway's
 login has no "Stay signed in?", so the new answer to it was not tried.
 
+The code of version 0.33.0, which added the host scan, was tried there
+before its release: `--headless` and `--browser qt` with a hidden window,
+both without `--csd-wrapper`, and `--headless` with `--csd-wrapper`, all
+without a tunnel. All three logins went through, and the script was not
+run. That gateway names no host scan, so the scan itself was not tried.
+
 Not tried at a real gateway:
 
 - a login page of Microsoft, in any of the three ways
+- a host scan (Cisco Secure Desktop)
 - a tunnel without `--socks`, and a tunnel after a login with `--headless`
   or `--browser qt`
 - `--browser chrome` with a shown window

@@ -1,4 +1,5 @@
 import base64
+import re
 import socket
 import ssl
 import sys
@@ -10,6 +11,11 @@ import requests.adapters
 import structlog
 from lxml import etree, objectify
 
+from openconnect_saml.host_scan import (
+    HostScanError,
+    named_host_scan,
+    run_host_scan,
+)
 from openconnect_saml.saml_authenticator import authenticate_in_browser
 from openconnect_saml.xml_utils import make_safe_parser
 
@@ -108,8 +114,14 @@ class Authenticator:
         group_selector=None,
         trust_device=False,
         stay_signed_in=False,
+        csd_wrapper=None,
     ):
         self.host = host
+        self.csd_wrapper = csd_wrapper
+        # The host scan a gateway's answer to an init request named, and
+        # whether the script for it has run
+        self._named_scan = None
+        self._scanned = False
         # Optional callback ``(groups, selected, requested) -> str | None``
         # used when the gateway answers with a group-selection form and the
         # requested --authgroup is not one of the offered groups.
@@ -155,21 +167,43 @@ class Authenticator:
     async def authenticate(self, display_mode):
         self._detect_authentication_target_url()
 
-        response = self._start_authentication()
-
-        # Handle client-cert-request by retrying without cert (#164)
-        no_cert = False
-        if isinstance(response, CertRequestResponse):
-            no_cert = True
-            response = self._start_authentication(no_cert=True)
-
-        response = self._resolve_group_selection(response, no_cert=no_cert)
+        try:
+            response = self._request_login()
+        except (AuthResponseError, AuthGroupSelectionError) as exc:
+            # The gateway may hold the login back until it has the scan.
+            if not self._scan_due():
+                raise
+            logger.debug("No login offered before the host scan", reason=str(exc))
+            response = None
+        host_scan_token = None
+        if self._scan_due():
+            scan = self._named_scan
+            try:
+                with create_probe_session(
+                    self.proxy, ssl_legacy=self.ssl_legacy, verify_tls=self.verify_tls
+                ) as probe:
+                    await run_host_scan(
+                        self.session,
+                        self.host.vpn_url,
+                        scan,
+                        self.csd_wrapper,
+                        probe,
+                        group=self.auth_group,
+                        timeout=self.timeout,
+                    )
+            except HostScanError as exc:
+                raise HostScanFailed(str(exc)) from None
+            self._scanned = True
+            host_scan_token = scan.token
+            # As openconnect does: ask again, to see what the gateway
+            # offers now that it has the scan.
+            response = self._request_login()
 
         if not isinstance(response, AuthRequestResponse):
             extra = {}
             if isinstance(response, UnexpectedResponse):
                 extra["response_type"] = response.response_type
-                extra["raw_preview"] = response.raw_content[:500].decode("utf-8", errors="replace")
+                extra["raw_preview"] = _preview(response.raw_content)
             logger.error(
                 "Could not start authentication. Invalid response type in current state. "
                 "If this happens after 2FA, your server may use an unsupported auth flow",
@@ -190,12 +224,12 @@ class Authenticator:
 
         sso_token = await self._authenticate_in_browser(auth_request_response, display_mode)
 
-        response = self._complete_authentication(auth_request_response, sso_token)
+        response = self._complete_authentication(auth_request_response, sso_token, host_scan_token)
         if not isinstance(response, AuthCompleteResponse):
             extra = {}
             if isinstance(response, UnexpectedResponse):
                 extra["response_type"] = response.response_type
-                extra["raw_preview"] = response.raw_content[:500].decode("utf-8", errors="replace")
+                extra["raw_preview"] = _preview(response.raw_content)
             logger.error(
                 "Could not finish authentication. Invalid response type in current state. "
                 "If this happens after 2FA, your server may use an unsupported auth flow",
@@ -211,6 +245,20 @@ class Authenticator:
                 f"openconnect_strapkey={self._strap_private_key}; webvpn={response.session_token}"
             )
         return response
+
+    def _scan_due(self):
+        return bool(self._named_scan and self.csd_wrapper and not self._scanned)
+
+    def _request_login(self):
+        response = self._start_authentication()
+
+        # Handle client-cert-request by retrying without cert (#164)
+        no_cert = False
+        if isinstance(response, CertRequestResponse):
+            no_cert = True
+            response = self._start_authentication(no_cert=True)
+
+        return self._resolve_group_selection(response, no_cert=no_cert)
 
     def _detect_authentication_target_url(self):
         # Follow possible redirects in a GET request
@@ -308,6 +356,13 @@ class Authenticator:
             status=response.status_code,
             response_bytes=len(response.content),
         )
+        named = named_host_scan(response.content)
+        if named and not self._named_scan and not self.csd_wrapper:
+            logger.info(
+                "The gateway offers a host scan (Cisco Secure Desktop). If it refuses "
+                "the login, give a script for the scan with --csd-wrapper."
+            )
+        self._named_scan = named or self._named_scan
         return parse_response(response)
 
     async def _authenticate_in_browser(self, auth_request_response, display_mode):
@@ -361,9 +416,14 @@ class Authenticator:
             window_height=self.window_height,
         )
 
-    def _complete_authentication(self, auth_request_response, sso_token):
+    def _complete_authentication(self, auth_request_response, sso_token, host_scan_token=None):
         request = _create_auth_finish_request(
-            self.host, auth_request_response, sso_token, self.version, client_os=self.client_os
+            self.host,
+            auth_request_response,
+            sso_token,
+            self.version,
+            client_os=self.client_os,
+            host_scan_token=host_scan_token,
         )
         # The finish request embeds the SSO token and the finish response
         # carries the VPN *session token* - logging either verbatim at DEBUG
@@ -388,6 +448,10 @@ class LoginNotCompletedError(AuthenticationError):
 
 class AuthResponseError(AuthenticationError):
     pass
+
+
+class HostScanFailed(AuthenticationError):
+    """The host scan the gateway asked for did not go through."""
 
 
 class AuthGroupSelectionError(AuthenticationError):
@@ -539,6 +603,13 @@ def _create_auth_init_request(host, url, version, no_cert=False, group=None, cli
     return etree.tostring(root, pretty_print=True, xml_declaration=True, encoding="UTF-8")
 
 
+def _preview(content):
+    """The start of an answer for an error line, without a host scan in
+    it: its ticket and token are secrets."""
+    text = content[:500].decode("utf-8", errors="replace")
+    return re.split(r"<[^\s<>]*host-scan", text, maxsplit=1)[0]
+
+
 def parse_response(resp):
     resp.raise_for_status()
     try:
@@ -553,7 +624,7 @@ def parse_response(resp):
         return parse_auth_complete_response(xml)
     else:
         # #121: Better error for unexpected response types after 2FA
-        raw_preview = resp.content[:500].decode("utf-8", errors="replace")
+        raw_preview = _preview(resp.content)
         logger.error(
             "Unexpected response type from VPN server",
             response_type=t,
@@ -750,7 +821,9 @@ class AuthCompleteResponse:
     server_cert_hash = attr.ib(converter=str)
 
 
-def _create_auth_finish_request(host, auth_info, sso_token, version, client_os=None):
+def _create_auth_finish_request(
+    host, auth_info, sso_token, version, client_os=None, host_scan_token=None
+):
     hostname = socket.gethostname()
 
     ConfigAuth = getattr(E, "config-auth")
@@ -770,4 +843,6 @@ def _create_auth_finish_request(host, auth_info, sso_token, version, client_os=N
         auth_info.opaque,
         Auth(SsoToken(sso_token)),
     )
+    if host_scan_token:
+        root.append(getattr(E, "host-scan-token")(host_scan_token))
     return etree.tostring(root, pretty_print=True, xml_declaration=True, encoding="UTF-8")
