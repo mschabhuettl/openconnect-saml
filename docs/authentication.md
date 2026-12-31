@@ -304,9 +304,9 @@ The released package of 0.33.0 was tried there afterwards with
 
 The code of version 0.34.0 was tried there before its release, without a
 tunnel: `--headless` went through as before, and `--headless --no-totp`
-ended at the page that asks for the code, with no code asked for and the
-password sent once. No secret is stored on that machine, so a stored
-secret that `--no-totp` leaves unused was only tried in the tests.
+ended with exit code 27 at a form the program has no answer to, without
+asking the source of the code. No secret is stored on that machine, so a
+stored secret that `--no-totp` leaves unused was only tried in the tests.
 
 Not tried at a real gateway:
 
