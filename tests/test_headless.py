@@ -596,6 +596,203 @@ def _form(inside):
     )
 
 
+class TestWhatAFormSends:
+    """A form goes out as a browser sends it when the Enter key sends it."""
+
+    URL = "https://login.example.com/login"
+    DONE = _page("https://vpn.example.com/final", "<html><body>done</body></html>")
+
+    def _sent(self, auth, inside):
+        form = LOGIN_FORM.replace("</form>", inside + "</form>")
+        with (
+            patch.object(auth.session, "get", return_value=_page(self.URL, form)),
+            patch.object(auth.session, "post", side_effect=[self.DONE]) as post,
+            patch.object(auth, "_extract_token", return_value="token"),
+        ):
+            assert (
+                auth._auto_authenticate(self.URL, "https://vpn.example.com/final", "t") == "token"
+            )
+        sent = dict(post.call_args.kwargs["data"])
+        assert sent.pop("username") == "testuser@example.com"
+        assert sent.pop("passwd") == "testpass123"
+        return sent
+
+    @pytest.mark.parametrize(
+        ("inside", "sent"),
+        [
+            pytest.param('<input type="submit" value="Login">', {}, id="button without a name"),
+            pytest.param(
+                '<input type="checkbox" name="rememberMe" value="on">',
+                {},
+                id="box that is not ticked",
+            ),
+            pytest.param(
+                '<input type="checkbox" name="rememberMe" value="on" checked>',
+                {"rememberMe": "on"},
+                id="box that is ticked",
+            ),
+            pytest.param(
+                '<input type="radio" name="r" value="a"><input type="radio" name="r" value="b">',
+                {},
+                id="choice with nothing chosen",
+            ),
+            pytest.param(
+                '<input type="radio" name="r" value="a"><input type="radio" name="r" value="b" checked>',
+                {"r": "b"},
+                id="choice with one chosen",
+            ),
+            pytest.param(
+                '<input type="submit" name="login" value="Login">',
+                {"login": "Login"},
+                id="one button with a name",
+            ),
+            pytest.param(
+                '<input type="submit" name="login" value="Login">'
+                '<input type="submit" name="cancel" value="Cancel">',
+                {"login": "Login"},
+                id="two buttons: the first",
+            ),
+            pytest.param(
+                '<button name="login" value="go">Login</button>'
+                '<button type="submit" name="cancel" value="c">Cancel</button>',
+                {"login": "go"},
+                id="two button elements: the first",
+            ),
+            pytest.param(
+                '<button type="button" name="help" value="h">?</button>'
+                '<input type="submit" name="login" value="Login">',
+                {"login": "Login"},
+                id="a button that does not send is not the first",
+            ),
+            pytest.param(
+                '<input type="submit" name="login" value="Login" disabled>'
+                '<input type="submit" name="cancel" value="Cancel">',
+                {"login": "Login"},
+                id="a first button that a script switches on is still the first",
+            ),
+            pytest.param(
+                '<fieldset disabled><button name="cancel" value="1" disabled>C</button></fieldset>'
+                '<button name="login" value="1">L</button>',
+                {"login": "1"},
+                id="a button in a set that is switched off is not the first",
+            ),
+            pytest.param(
+                '<input type="submit" name="login" value="Login">'
+                '<input type="button" name="cancel" value="c"><input type="reset" name="clear">'
+                '<button type="button" name="b" value="1">b</button>'
+                '<button type="reset" name="r" value="1">r</button>',
+                {"login": "Login"},
+                id="buttons that do not send a form never go out",
+            ),
+            pytest.param(
+                '<input type="hidden" name="action" value="login">'
+                '<button name="action" value="go">Go</button>',
+                {"action": ["login", "go"]},
+                id="a button and a field with one name both go out",
+            ),
+            pytest.param(
+                '<input type="image" name="go" value="1" src="x.png">'
+                '<input type="submit" name="cancel" value="Cancel">',
+                {"go": "1"},
+                id="a picture that sends the form counts as a button",
+            ),
+            pytest.param(
+                '<input type="submit" value="Login"><input type="submit" name="cancel" value="Cancel">',
+                {},
+                id="first button without a name: none",
+            ),
+            pytest.param(
+                '<input type="text" name="dis" value="d" disabled>'
+                '<select name="sel" disabled><option value="1">1</option></select>',
+                {"dis": "d", "sel": "1"},
+                id="fields that a script switches on go out as before",
+            ),
+            pytest.param(
+                '<input type="hidden" name="domain" value="CORP">'
+                '<select name="domain" disabled><option value="LOCAL">L</option></select>'
+                '<input type="hidden" name="terms" value="1">'
+                '<input type="checkbox" name="terms" value="1" checked disabled>'
+                '<fieldset disabled><input name="org" value="shown"></fieldset>'
+                '<input type="hidden" name="org" value="sent">',
+                {"domain": "CORP", "terms": "1", "org": "sent"},
+                id="a field switched off beside one of its name that is not",
+            ),
+            pytest.param(
+                '<select name="realm" disabled><option value="staff">s</option></select>'
+                '<select name="realm" disabled><option value="guest">g</option></select>',
+                {"realm": "staff"},
+                id="of fields with one name that are all switched off, the first",
+            ),
+            pytest.param(
+                '<fieldset disabled><input name="org" value="o">'
+                '<input type="submit" name="login" value="Login"></fieldset>',
+                {"org": "o", "login": "Login"},
+                id="a form that is switched off as a whole keeps its button",
+            ),
+            pytest.param(
+                '<input type="hidden" name="h" value="1"><input type="hidden" name="h" value="2">'
+                '<input type="hidden" name="h" value="3">'
+                '<input type="checkbox" name="empty" value="" checked>'
+                '<input type=" Submit " name="login" value="Login">',
+                {"h": ["1", "2", "3"], "empty": "", "login": "Login"},
+                id="three fields with one name, a box with an empty value",
+            ),
+            pytest.param(
+                '<input type="checkbox" name="c" value="true">'
+                '<input type="hidden" name="c" value="false">',
+                {"c": "false"},
+                id="box not ticked, with a hidden field of its name",
+            ),
+            pytest.param(
+                '<input type="hidden" name="c" value="false">'
+                '<input type="checkbox" name="c" value="true" checked>',
+                {"c": ["false", "true"]},
+                id="box ticked, with a hidden field of its name",
+            ),
+            pytest.param(
+                '<input type="checkbox" name="c" value="1" checked>'
+                '<input type="checkbox" name="c" value="2">'
+                '<input type="checkbox" name="c" value="3" checked>'
+                '<input type="checkbox" name="plain" checked>',
+                {"c": ["1", "3"], "plain": "on"},
+                id="several boxes with one name, and one without a value",
+            ),
+            pytest.param(
+                '<select name="m" multiple><option value="1" selected>1</option>'
+                '<option value="2">2</option><option value="3" selected>3</option></select>'
+                '<select name="none"></select><input name="">',
+                {"m": ["1", "3"], "none": ""},
+                id="lists with several choices and with none",
+            ),
+            pytest.param(
+                '<input type="hidden" name="state" value="s"><select name="s">'
+                '<option value="1">1</option><option value="2" selected>2</option></select>'
+                '<textarea name="t">text</textarea>',
+                {"state": "s", "s": "2", "t": "text"},
+                id="hidden field, list and text stay",
+            ),
+            pytest.param(
+                """<input type="hidden" name='we"ird' value="q">"""
+                """<input type="hidden" name="a'b&quot;c" value="r">""",
+                {'we"ird': "q", "a'b\"c": "r"},
+                id="names with quotes in them",
+            ),
+            pytest.param(
+                """<input type="hidden" name='x" or @type="password' value="s">""",
+                {'x" or @type="password': "s"},
+                id="a name written to find another field gets no password",
+            ),
+            pytest.param(
+                """<input type="password" name='p"w'>""",
+                {'p"w': "testpass123"},
+                id="a password field with a quote in its name is filled",
+            ),
+        ],
+    )
+    def test_fields(self, headless_auth, inside, sent):
+        assert self._sent(headless_auth, inside) == sent
+
+
 class TestFormsThatAsk:
     """A form that asks something the program has no answer for is not sent."""
 

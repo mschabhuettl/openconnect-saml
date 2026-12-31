@@ -587,11 +587,7 @@ class HeadlessAuthenticator:
 
             method = (form.method or "POST").upper()
 
-            # Collect form fields
-            form_data = {}
-            fields = form.fields
-            for name in fields:
-                form_data[name] = fields[name] or ""
+            form_data = self._fields_to_send(form)
 
             # Fill in credentials
             before = dict(form_data)
@@ -1412,6 +1408,72 @@ class HeadlessAuthenticator:
         more = f" and {len(found) - 40} more" if len(found) > 40 else ""
         return f"On the page: {' '.join(found[:40])}{more}."
 
+    @classmethod
+    def _fields_to_send(cls, form) -> dict:
+        """The fields of a form as a browser sends them when the form is sent
+        with the Enter key: no box or choice that is not ticked, and of the
+        buttons only the first one that sends the form. A name that several
+        fields have gets a list of their values.
+
+        A page that is read without its scripts shows its fields as they are
+        before a script switches them on. So a field that is switched off
+        goes out all the same, but only the first of its name and not beside
+        one that is switched on, and a button that is switched off can be
+        the first."""
+        found = []  # (name, values, switched off)
+        buttons = []
+        for el in form.iter("input", "button", "select", "textarea"):
+            kind = (el.get("type") or "").strip().lower()
+            if (el.tag == "input" and kind in ("submit", "image")) or (
+                el.tag == "button" and kind in ("", "submit")
+            ):
+                buttons.append(el)
+                continue
+            name = el.get("name")
+            if (
+                not name
+                or el.tag == "button"
+                or (el.tag == "input" and kind in ("button", "reset"))
+                or (
+                    el.tag == "input"
+                    and kind in ("checkbox", "radio")
+                    and el.get("checked") is None
+                )
+            ):
+                continue
+            if el.tag == "input" and kind in ("checkbox", "radio"):
+                values = [el.get("value", "on")]
+            elif el.tag == "input":
+                values = [el.get("value") or ""]
+            else:
+                value = el.value
+                values = [value or ""] if value is None or isinstance(value, str) else list(value)
+            found.append((name, values, cls._disabled(el)))
+        # The first button outside a set that is switched off, or else the first.
+        first = [
+            b
+            for b in buttons
+            if not any(
+                a.tag == "fieldset" and a.get("disabled") is not None for a in b.iterancestors()
+            )
+        ][:1]
+        for button in first or buttons[:1]:
+            if button.get("name"):
+                found.append((button.get("name"), [button.get("value") or ""], False))
+        on = {name for name, _values, off in found if not off}
+        data: dict = {}
+        for name, values, off in found:
+            if off and (name in on or name in data):
+                continue
+            for value in values:
+                if name not in data:
+                    data[name] = value
+                elif isinstance(data[name], list):
+                    data[name].append(value)
+                else:
+                    data[name] = [data[name], value]
+        return data
+
     def _fill_form(self, form, form_data, doc):
         """Fill form fields with credentials. Returns True if anything was filled."""
         if not self.credentials:
@@ -1423,7 +1485,7 @@ class HeadlessAuthenticator:
 
         # Strategy: look at input types and common field names
         for name, _value in list(form_data.items()):
-            input_el = form.xpath(f'.//input[@name="{name}"]')
+            input_el = form.xpath(".//input[@name=$name]", name=name)
             if not input_el:
                 continue
             el = input_el[0]

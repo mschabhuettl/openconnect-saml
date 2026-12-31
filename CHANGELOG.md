@@ -7,8 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `--headless` now sends a login form the way a browser sends it when you
+  press Enter in it. A box or a choice that is not ticked is not sent
+  (before, it went out with an empty value, which some servers take for
+  ticked). Of the buttons only the first one that sends the form goes
+  out, with its name and value, as a `<button>` too (before, every
+  `<input>` button with a name went out, "Cancel" beside "Login", and a
+  `<button>` never). Fields that share a name all go out, not only the
+  first, except where the program fills in the user name, the password
+  or the code: that goes out once. A field that the page has switched
+  off still goes out, as before (the first of its name), unless a field
+  of its name that is not switched off goes out; a button that is
+  switched off counts as the first button too. The scripted login at
+  Microsoft Entra is not touched by this.
+  If a login with `--headless` that worked stops after the update, for
+  example at a form whose first button is not the one to log in with,
+  `--browser qt` and `--browser chrome` are not affected; please report
+  it.
+
 ### Fixed
 
+- `--headless` could not log in at a form with a field whose name has a
+  quotation mark in it: it gave up on the page with "Invalid predicate".
+  A name written for it could also get the password put into a field of
+  that name.
 - `--no-totp` and `--totp-source none`, given on the command line, now
   give no one-time code to the login in any of the three ways to log in
   (Qt, Chrome, without a browser). Before, a secret stored in the keyring
