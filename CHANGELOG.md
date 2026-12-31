@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `--wait` after the `--` separator was reported as moved back but had no
+  effect. It now sets the wait, as it does before the separator.
+- Ctrl-C while the kill switch is set up after the login (for example at
+  the question for the sudo password) ended with a Python traceback. It
+  now ends with exit code 130 and says how to remove a kill switch that
+  is set up in part.
 - `--no-totp` and `--totp-source none`, given on the command line, now
   give no one-time code to the login in any of the three ways to log in
   (Qt, Chrome, without a browser). Before, a secret stored in the keyring
