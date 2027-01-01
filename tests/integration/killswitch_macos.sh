@@ -22,8 +22,10 @@ reach() {
 }
 
 sw_vers
-echo "before: allowed server $(reach "$ALLOWED"), other address $(reach "$OTHER")"
-sudo pfctl -si 2>&1 | head -1
+before_allowed=$(reach "$ALLOWED")
+before_other=$(reach "$OTHER")
+echo "before: allowed server $before_allowed, other address $before_other"
+sudo pfctl -si 2>/dev/null | head -1
 
 # Whatever happens below, the rules go away after a minute.
 (sleep 60; sudo pfctl -a "$ANCHOR" -F all) >/dev/null 2>&1 &
@@ -32,7 +34,8 @@ watchdog=$!
 {
     echo "--- killswitch enable"
     openconnect-saml killswitch enable --server "$ALLOWED"
-    echo "exit code of enable: $?"
+    enable_rc=$?
+    echo "exit code of enable: $enable_rc"
     echo "--- killswitch status"
     openconnect-saml killswitch status
     echo "exit code of status: $?"
@@ -57,7 +60,13 @@ kill "$watchdog" 2>/dev/null
 cat "$LOG"
 echo "after: allowed server $(reach "$ALLOWED"), other address $(reach "$OTHER")"
 
-if [ "$during_allowed" = reached ] && [ "$during_other" = "not reached" ]; then
+if [ "$before_allowed" != reached ] || [ "$before_other" != reached ]; then
+    echo "RESULT: no answer, an address was not reachable before the test"
+    exit 1
+elif [ "$enable_rc" -ne 0 ]; then
+    echo "RESULT: enable failed, see its message above"
+    exit 1
+elif [ "$during_allowed" = reached ] && [ "$during_other" = "not reached" ]; then
     echo "RESULT: the kill switch blocks"
 else
     echo "RESULT: the kill switch does NOT block as it says"
