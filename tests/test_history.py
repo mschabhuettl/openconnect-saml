@@ -235,6 +235,14 @@ def test_clear_history(tmp_state_home):
     assert history.clear_history() is False
 
 
+def test_clear_history_takes_the_older_entries_along(tmp_state_home):
+    older = history.history_path().with_suffix(".jsonl.old")
+    older.parent.mkdir(parents=True, exist_ok=True)
+    older.write_text("{}\n")
+    assert history.clear_history() is True
+    assert not older.exists()
+
+
 def test_history_file_permissions(tmp_state_home):
     history.log_event("connected", "vpn.example.com")
     path = history.history_path()
