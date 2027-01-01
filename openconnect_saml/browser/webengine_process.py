@@ -53,8 +53,10 @@ logger = structlog.get_logger("webengine")
 def _show_and_end(kind, exc, trace):
     """An error nobody caught ends the window, as it does with no hook set:
     shown like every other line, and then the end PyQt gives it."""
-    show_uncaught(kind, exc, trace)
-    os.abort()
+    try:
+        show_uncaught(kind, exc, trace)
+    finally:
+        os.abort()
 
 
 def configure_webengine_logger(level):
