@@ -308,6 +308,10 @@ ended with exit code 27 at a form the program has no answer to, without
 asking the source of the code. No secret is stored on that machine, so a
 stored secret that `--no-totp` leaves unused was only tried in the tests.
 
+The security fix of version 0.34.1 was tried there before its release,
+without a tunnel: one login with `--headless` and `--log-level DEBUG`
+went through as before, and no address in its log had a query.
+
 Not tried at a real gateway:
 
 - a login page of Microsoft, in any of the three ways
