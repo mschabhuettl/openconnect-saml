@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import platform
 import socket
 import subprocess
@@ -9,6 +10,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from openconnect_saml import killswitch
 from openconnect_saml.killswitch import (
     CHAIN_NAME,
     KillSwitch,
@@ -688,70 +690,496 @@ class TestEnableThatFails:
         assert tables.rules == {"iptables": None, "ip6tables": before}
 
 
-class TestPfThatFails:
-    """The same for pf. Only with answers made up here: not tried on a Mac."""
+PF_NOISE = "No ALTQ support in kernel\nALTQ related functions disabled\n"
+PF_REFERENCE = 'anchor "openconnect-saml-killswitch" all'
+# What a Mac has loaded: main rule set and translation rules.
+PF_MAIN = ['scrub-anchor "com.apple/*" all fragment reassemble', 'anchor "com.apple/*" all']
+PF_NAT = ['nat-anchor "com.apple/*" all', 'rdr-anchor "com.apple/*" all']
 
-    @pytest.fixture
-    def pf(self):
-        """Gives the answers in turn, the last one again and again."""
-        answers, calls = [], []
 
-        def run(command, **_):
-            calls.append(command)
-            return answers.pop(0) if len(answers) > 1 else answers[0]
+class FakePf:
+    """Answers like pfctl, and keeps the loaded rules, whether pf is on, and
+    who asked for that. How pfctl behaves is taken from its manual and from
+    what was seen on macOS: see tests/integration/killswitch_macos.sh."""
 
-        with (
-            patch("openconnect_saml.killswitch.platform.system", return_value="Darwin"),
-            patch("openconnect_saml.killswitch.shutil.which", lambda tool, path=None: tool),
-            patch("openconnect_saml.killswitch.subprocess.run", run),
-        ):
-            yield MagicMock(answers=answers, calls=calls)
+    def __init__(self):
+        self.main = list(PF_MAIN)
+        self.nat = list(PF_NAT)
+        self.anchor = []
+        self.on_by_hand = False
+        self.tokens = []
+        self.given = 1000
+        self.calls = []
+        # Called with each command. What it returns, if anything, is the answer.
+        self.refuse = lambda command: None
+
+    @property
+    def on(self):
+        return self.on_by_hand or bool(self.tokens)
+
+    def everything(self):
+        return list(self.main), list(self.nat), list(self.anchor), self.on
+
+    def changes(self):
+        """The commands that were more than a question or a check."""
+        asks = ("-sr", "-sn", "-si", "-n")
+        return [command for command in self.calls if not any(ask in command for ask in asks)]
+
+    def run(self, command, input=None, **_):
+        command = command[command.index("pfctl") + 1 :]
+        self.calls.append(command)
+        answer = self.refuse(command) or self._answer(list(command), input)
+        answer.stderr = PF_NOISE + answer.stderr
+        return answer
+
+    def _answer(self, command, text):
+        anchor = command[:2] == ["-a", "openconnect-saml-killswitch"]
+        if anchor:
+            command = command[2:]
+        if command == ["-si"]:
+            state = "Enabled" if self.on else "Disabled"
+            return _mk(0, f"Status: {state} for 0 days 00:00:01      Debug: Urgent\n")
+        if command == ["-sr"]:
+            return _mk(0, "".join(f"{line}\n" for line in (self.anchor if anchor else self.main)))
+        if command == ["-sn"]:
+            return _mk(0, "".join(f"{line}\n" for line in self.nat))
+        if command == ["-E"]:
+            self.given += 1
+            self.tokens.append(str(self.given))
+            return _mk(0, "", f"pf enabled\nToken : {self.given}\n")
+        if command[0] == "-X":
+            if command[1] not in self.tokens:
+                return _mk(1, "", "pfctl: pf not enabled or token invalid")
+            self.tokens.remove(command[1])
+            return _mk(0, "", "disable request successful")
+        if anchor and command == ["-F", "rules"]:
+            self.anchor = []
+            return _mk(0, "", "rules cleared")
+        if command[-2:] == ["-f", "-"]:
+            return self._load(command[:-2], text, anchor)
+        raise AssertionError(f"not known to the stand-in: pfctl {command}")
+
+    def _load(self, options, text, anchor):
+        lines = [line for line in text.splitlines() if line and not line.startswith("#")]
+        known = ("scrub", "nat", "rdr", "anchor", "pass", "block", "set")
+        for number, line in enumerate(lines, 1):
+            if not line.startswith(known):
+                return _mk(1, "", f"stdin:{number}: syntax error")
+        if "-n" in options:
+            return _mk(0)
+        rules = [line for line in lines if not line.startswith(("nat", "rdr", "set"))]
+        if anchor:
+            self.anchor = rules
+            return _mk(0)
+        # Without -R or -N, everything that is not in the text is gone.
+        if "-R" not in options:
+            self.nat = [line for line in lines if line.startswith(("nat", "rdr"))]
+        if "-N" not in options:
+            self.main = rules
+        return _mk(0, "", "pfctl: Use of -f option, could result in flushing of rules")
+
+
+@pytest.fixture
+def pf():
+    fake = FakePf()
+    with (
+        patch("openconnect_saml.killswitch.platform.system", return_value="Darwin"),
+        patch("openconnect_saml.killswitch.shutil.which", lambda tool, path=None: tool),
+        patch("openconnect_saml.killswitch.subprocess.run", fake.run),
+    ):
+        yield fake
+
+
+def _pf_command(action, capsys):
+    args = MagicMock(
+        killswitch_action=action, server="192.0.2.1", ks_sudo="sudo", ks_allow_dns=[], ks_port=443
+    )
+    capsys.readouterr()
+    code = handle_killswitch_command(args)
+    return code, capsys.readouterr().out
+
+
+class TestPfQuestions:
+    """What is said about pf. The answers are made up here."""
 
     def test_status_is_unknown_when_the_question_fails(self, pf, capsys):
-        pf.answers.append(_mk(1, "", "pfctl: /dev/pf: Permission denied"))
-        args = MagicMock(killswitch_action="status", ks_sudo="sudo", ks_no_ipv6=False)
-        assert handle_killswitch_command(args) == 28
-        out = capsys.readouterr().out
+        pf.refuse = lambda command: _mk(1, "", "pfctl: /dev/pf: Permission denied")
+        code, out = _pf_command("status", capsys)
+        assert code == 28
         assert "Kill-switch: unknown  (pf)" in out
         assert "Permission denied" in out
+        assert "ALTQ" not in out
 
     def test_is_active_raises_when_the_question_fails(self, pf):
-        pf.answers.append(_mk(1, "", "sudo: a password is required"))
+        pf.refuse = lambda command: _mk(1, "", "sudo: a password is required")
         with pytest.raises(KillSwitchError, match="find out"):
             _switch().is_active()
 
     @pytest.mark.parametrize("code", [1, 2, -9])
     def test_a_failure_without_a_text_is_not_off(self, pf, code):
-        pf.answers.append(_mk(code))
-        with pytest.raises(KillSwitchError, match=f"exit {code}"):
+        # The two lines about ALTQ come with every answer and say nothing.
+        pf.refuse = lambda command: _mk(code)
+        with pytest.raises(KillSwitchError, match=f"exit {code}.*no message"):
             _switch().status()
 
-    def test_no_anchor_is_inactive(self, pf):
-        pf.answers.append(_mk(1, "", "pfctl: Anchor or Ruleset does not exist."))
+    @pytest.mark.parametrize("question", ["-sr", "-si"])
+    def test_one_question_that_fails_is_enough(self, pf, question):
+        _switch().enable()
+        pf.refuse = lambda command: _mk(1, "", "pfctl: not today") if question in command else None
+        with pytest.raises(KillSwitchError, match="find out.*not today"):
+            _switch().status()
+
+    def test_an_error_with_exit_code_0_is_not_an_empty_rule_set(self, pf):
+        pf.refuse = lambda command: _mk(0, "", "pfctl: DIOCGETRULES: Device busy")
+        with pytest.raises(KillSwitchError, match="Device busy"):
+            _switch().status()
+
+    def test_a_status_line_that_is_not_known_is_unknown(self, pf):
+        _switch().enable()
+        pf.refuse = lambda command: _mk(0, "what?") if "-si" in command else None
+        with pytest.raises(KillSwitchError, match="find out"):
+            _switch().status()
+
+    @pytest.mark.parametrize("code", [0, 1])
+    def test_no_anchor_is_inactive(self, pf, code):
+        pf.refuse = lambda command: (
+            _mk(code, "", "pfctl: Anchor or Ruleset does not exist.") if "-a" in command else None
+        )
         assert _switch().is_active() is False
-        assert _switch().status()["active"] is False
+        assert _switch().status()["state"] == "off"
         _switch().disable()
 
     def test_disable_fails_when_the_question_fails(self, pf):
-        pf.answers.append(_mk(1, "", "sudo: a password is required"))
+        pf.refuse = lambda command: _mk(1, "", "sudo: a password is required")
         with pytest.raises(KillSwitchError, match="find out"):
             _switch().disable()
         _switch().disable(silent=True)
 
-    def test_disable_fails_when_the_rules_stay(self, pf):
-        rules = _mk(0, "block return-icmp out all\n")
-        pf.answers.extend([rules, _mk(1, "", "pfctl: Operation not permitted"), rules])
+    def test_doctor_asks_pf(self, pf):
+        from openconnect_saml import doctor
+
+        with patch("openconnect_saml.doctor.platform.system", return_value="Darwin"):
+            assert doctor._check_killswitch_state().message == "inactive"
+            _switch().enable()
+            assert "ACTIVE" in doctor._check_killswitch_state().message
+            pf.main = list(PF_MAIN)
+            assert "NOT blocked" in doctor._check_killswitch_state().message
+
+
+class TestPfInUse:
+    """pf uses an anchor only when the main rule set refers to it."""
+
+    def test_enable_puts_the_rules_in_use(self, pf, capsys):
+        code, _ = _pf_command("enable", capsys)
+        assert code == 0
+        # Before the anchor of the system: a rule there could let traffic through.
+        assert pf.main == [PF_MAIN[0], PF_REFERENCE, PF_MAIN[1]]
+        assert pf.nat == PF_NAT
+        assert pf.on
+        assert "block return-icmp out quick all" in pf.anchor
+        assert _switch().is_active() is True
+        code, out = _pf_command("status", capsys)
+        assert code == 0
+        assert "Kill-switch: ACTIVE  (pf)" in out
+
+    def test_nothing_is_in_use_before_all_of_it_is_there(self, pf):
+        _switch().enable()
+        loads = [command for command in pf.changes() if command[-2:] == ["-f", "-"]]
+        assert ["-a" in command for command in loads] == [True, False]
+        assert pf.changes()[-1] == ["-E"]
+
+    def test_a_tunnel_with_a_high_number_is_let_through(self, pf):
+        # macOS has some utun interfaces of its own, and the VPN gets the next.
+        _switch().enable()
+        for number in range(16):
+            assert f"pass out quick on utun{number} all keep state" in pf.anchor
+
+    def test_an_empty_main_rule_set(self, pf):
+        pf.main, pf.nat = [], []
+        _switch().enable()
+        assert pf.main == [PF_REFERENCE]
+        _switch().disable()
+        assert pf.main == []
+
+    def test_a_rule_of_another_program_does_not_come_first(self, pf):
+        pf.main = [PF_MAIN[0], "pass out quick all flags S/SA keep state"]
+        _switch().enable()
+        assert pf.main.index(PF_REFERENCE) == 1
+
+    @pytest.mark.parametrize("broken", ["no reference", "pf is off", "no rule that blocks"])
+    def test_rules_that_are_not_in_use(self, pf, capsys, broken):
+        _switch().enable()
+        if broken == "no reference":
+            pf.main = list(PF_MAIN)
+        elif broken == "pf is off":
+            pf.tokens = []
+        else:
+            pf.anchor = ["pass out quick on lo0 all flags S/SA keep state"]
+        assert _switch().is_active() is False
+        code, out = _pf_command("status", capsys)
+        assert code == 30
+        assert "Kill-switch: NOT IN USE  (pf)" in out
+        assert "traffic is NOT blocked" in out
+
+    @pytest.mark.parametrize("on_before", [False, True])
+    def test_disable_brings_everything_back(self, pf, capsys, on_before):
+        pf.on_by_hand = on_before
+        before = pf.everything()
+        _switch().enable()
+        code, out = _pf_command("disable", capsys)
+        assert code == 0
+        assert pf.everything() == before
+        assert pf.tokens == []
+        assert "left on" not in out
+        assert _switch().status()["state"] == "off"
+
+    def test_disable_keeps_what_others_changed_meanwhile(self, pf):
+        _switch().enable()
+        pf.main.append("block drop in proto tcp from any to any port = 23")
+        pf.tokens.append("7")
+        _switch().disable()
+        assert pf.main == [*PF_MAIN, "block drop in proto tcp from any to any port = 23"]
+        assert pf.on
+
+    def test_disable_when_the_state_before_is_not_known(self, pf, capsys):
+        _switch().enable()
+        killswitch._pf_token_file().unlink()
+        code, out = _pf_command("disable", capsys)
+        assert code == 0
+        assert pf.on
+        assert "left on" in out
+        assert pf.main == PF_MAIN
+        assert pf.anchor == []
+
+    def test_disable_after_an_older_version(self, pf, capsys):
+        # Rules in the anchor, no reference, and pf switched on for good.
+        pf.anchor, pf.on_by_hand = ["block return-icmp out all"], True
+        code, out = _pf_command("disable", capsys)
+        assert code == 0
+        assert pf.anchor == []
+        assert "left on" in out
+
+    def test_disable_after_a_restart(self, pf, capsys):
+        _switch().enable()
+        pf.main, pf.anchor, pf.tokens = list(PF_MAIN), [], []
+        code, out = _pf_command("disable", capsys)
+        assert code == 0
+        assert "left on" not in out
+        assert not killswitch._pf_token_file().exists()
+
+    def test_disable_twice(self, pf):
+        _switch().enable()
+        _switch().disable()
+        pf.calls.clear()
+        _switch().disable()
+        assert pf.changes() == []
+
+    @pytest.mark.parametrize("part", ["reference", "anchor"])
+    def test_disable_fails_when_something_stays(self, pf, part):
+        _switch().enable()
+        pf.refuse = lambda command: (
+            _mk(1, "", "pfctl: Operation not permitted")
+            if command[-2:] == (["-f", "-"] if part == "reference" else ["-F", "rules"])
+            else None
+        )
         with pytest.raises(KillSwitchError, match="could not be removed.*not permitted"):
             _switch().disable()
+        # The other part is removed all the same, so traffic is not blocked.
+        assert _switch().status()["state"] == "unused"
+        assert not pf.anchor if part == "reference" else pf.main == PF_MAIN
 
-    def test_disable_checks_that_the_rules_are_gone(self, pf):
-        pf.answers.extend([_mk(0, "block return-icmp out all\n"), _mk(0), _mk(0)])
+    def test_disable_fails_when_it_only_looked_as_if_it_worked(self, pf):
+        _switch().enable()
+        pf.refuse = lambda command: _mk(0) if "-F" in command else None
+        with pytest.raises(KillSwitchError, match="could not be removed"):
+            _switch().disable()
+
+    def test_a_refresh_keeps_one_token_and_one_reference(self, pf):
+        before = pf.everything()
+        _switch().enable()
+        _switch(server_host="192.0.2.2").enable()
+        assert pf.main.count(PF_REFERENCE) == 1
+        assert len(pf.tokens) == 1
+        assert any("192.0.2.2" in rule for rule in pf.anchor)
+        assert not any("192.0.2.1 " in rule for rule in pf.anchor)
         _switch().disable()
-        assert [command[-2:] for command in pf.calls] == [
-            ["openconnect-saml-killswitch", "-sr"],
-            ["-F", "all"],
-            ["openconnect-saml-killswitch", "-sr"],
-        ]
+        assert pf.everything() == before
+
+    def test_a_refresh_repairs_what_is_not_in_use(self, pf):
+        _switch().enable()
+        pf.main, pf.tokens = list(PF_MAIN), []
+        _switch().enable()
+        assert _switch().status()["state"] == "on"
+
+
+class TestPfEnableThatFails:
+    def _fails(self, pf, text, **settings):
+        before = pf.everything()
+        with pytest.raises(KillSwitchError, match=text) as error:
+            _switch(**settings).enable()
+        assert pf.everything() == before
+        return str(error.value)
+
+    def test_a_rule_set_that_cannot_be_read(self, pf):
+        pf.refuse = lambda command: _mk(1, "", "pfctl: not today") if command == ["-sr"] else None
+        self._fails(pf, "not today")
+        assert pf.changes() == []
+
+    def test_a_rule_set_that_cannot_be_loaded_again(self, pf):
+        pf.main.append("something that -sr shows and -f does not take")
+        self._fails(pf, "Nothing was changed.*syntax error")
+        assert pf.changes() == []
+
+    def test_a_name_that_is_not_found(self, pf):
+        with patch(
+            "openconnect_saml.killswitch.socket.getaddrinfo",
+            side_effect=socket.gaierror("no such name"),
+        ):
+            self._fails(pf, "Cannot resolve", server_host="vpn.example.com")
+        assert pf.changes() == []
+
+    @pytest.mark.parametrize("refresh", [False, True])
+    @pytest.mark.parametrize("step", ["anchor", "main", "switch on"])
+    def test_a_step_that_fails(self, pf, step, refresh):
+        if refresh:
+            _switch(server_host="192.0.2.9").enable()
+            pf.main = list(PF_MAIN)
+        failed = []
+
+        def once(command):
+            wanted = {
+                "anchor": command[0] == "-a" and command[2:] == ["-R", "-f", "-"],
+                "main": command == ["-R", "-f", "-"],
+                "switch on": command == ["-E"],
+            }[step]
+            if wanted and not failed:
+                failed.append(command)
+                return _mk(1, "", "pfctl: not today")
+            return None
+
+        pf.refuse = once
+        tokens = list(pf.tokens)
+        text = self._fails(pf, "not today")
+        assert failed
+        assert pf.tokens == tokens
+        assert ("No rules were left behind" in text) is not refresh
+        assert ("there before are back" in text) is refresh
+
+    def test_a_token_that_is_not_shown(self, pf):
+        def no_token(command):
+            if command == ["-E"]:
+                pf.on_by_hand = True
+                return _mk(0, "", "pf enabled")
+            if command == ["-d"]:
+                pf.on_by_hand = False
+                return _mk(0)
+            return None
+
+        pf.refuse = no_token
+        self._fails(pf, "Token")
+
+    def test_rules_that_come_back_changed(self, pf):
+        def lose_one(command):
+            if command == ["-R", "-f", "-"] and not pf.refused:
+                pf.refused = True
+                pf.main = [PF_REFERENCE]
+                return _mk(0)
+            return None
+
+        pf.refused = False
+        pf.refuse = lose_one
+        self._fails(pf, "main rule set")
+
+    def test_translation_rules_that_are_gone_are_put_back(self, pf):
+        def lose_them(command):
+            if command == ["-R", "-f", "-"]:
+                pf.nat = []
+            return None
+
+        pf.refuse = lose_them
+        self._fails(pf, "translation")
+
+    def test_it_says_when_the_rules_could_not_be_removed_again(self, pf):
+        pf.refuse = lambda command: (
+            _mk(1, "", "pfctl: not today") if command == ["-E"] or "-F" in command else None
+        )
+        with pytest.raises(KillSwitchError, match="could not be removed again"):
+            _switch().enable()
+
+    @pytest.mark.parametrize("number", range(1, 4))
+    @pytest.mark.parametrize("refresh", [False, True])
+    def test_ctrl_c(self, pf, number, refresh):
+        if refresh:
+            _switch(server_host="192.0.2.9").enable()
+            pf.main = list(PF_MAIN)
+        before = pf.everything(), list(pf.tokens)
+        pf.calls.clear()
+
+        def stop(command):
+            if len(pf.changes()) == number and pf.changes()[-1] is command:
+                raise KeyboardInterrupt
+
+        pf.refuse = stop
+        with pytest.raises(KeyboardInterrupt):
+            _switch().enable()
+        assert (pf.everything(), pf.tokens) == before
+
+
+    def test_connect_makes_no_connection_then(self, pf):
+        from openconnect_saml import app
+        from openconnect_saml.config import Config
+
+        pf.refuse = lambda command: _mk(1, "", "pfctl: not today") if command == ["-E"] else None
+        args = MagicMock(
+            profile_name=None, ks_allow_dns=[], ks_port=443, ks_sudo="sudo", kill_switch=True
+        )
+        host = MagicMock(vpn_url="https://192.0.2.1")
+        bailed = []
+        with (
+            patch.object(app, "_login", return_value=(MagicMock(), host)),
+            patch.object(app.config, "save"),
+            patch.object(app, "run_openconnect") as tunnel,
+        ):
+            args.authenticate = None
+            app._login_and_connect(args, Config(), None, bailed.append)
+        assert bailed == [29]
+        assert not tunnel.called
+        assert pf.main == PF_MAIN
+
+
+class TestPfToken:
+    def test_it_is_for_the_user_only(self, pf):
+        _switch().enable()
+        file = killswitch._pf_token_file()
+        assert file.read_text().strip() == pf.tokens[0]
+        if os.name == "posix":
+            assert file.stat().st_mode & 0o777 == 0o600
+
+    def test_a_file_with_something_else_is_not_used(self, pf, capsys):
+        _switch().enable()
+        killswitch._pf_token_file().write_text("-d")
+        code, out = _pf_command("disable", capsys)
+        assert code == 0
+        assert ["-X", "-d"] not in pf.calls
+        assert "left on" in out
+
+    @pytest.mark.skipif(os.name != "posix", reason="Owners of files")
+    def test_with_sudo_the_folder_stays_the_users(self, pf, tmp_path, monkeypatch):
+        monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "a" / "b"))
+        owner = (tmp_path.stat().st_uid, tmp_path.stat().st_gid)
+        given = {}
+        with (
+            patch("openconnect_saml.killswitch.os.geteuid", return_value=0),
+            patch(
+                "openconnect_saml.killswitch.os.chown",
+                lambda path, user, group: given.update({str(path): (user, group)}),
+            ),
+        ):
+            _switch().enable()
+        file = killswitch._pf_token_file()
+        assert given == {
+            str(path): owner for path in (tmp_path / "a", tmp_path / "a" / "b", file.parent, file)
+        }
 
 
 class TestChainThatBlocksNothing:

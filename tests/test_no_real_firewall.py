@@ -73,4 +73,6 @@ def test_doctor_as_a_program_of_its_own_asks_the_stand_in(tmp_path):
         text=True,
     )
     line = next(line for line in result.stdout.splitlines() if "Kill-switch state" in line)
-    assert any(text in line for text in ("kept from", "not installed", "Linux only")), line
+    assert any(text in line for text in ("kept from", "not installed", "Linux and macOS only")), (
+        line
+    )

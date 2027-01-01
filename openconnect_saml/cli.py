@@ -876,7 +876,7 @@ def create_argparser():
 
     # killswitch
     ks_parser = subparsers.add_parser(
-        "killswitch", help="Manage the traffic kill-switch (Linux only)"
+        "killswitch", help="Manage the traffic kill-switch (Linux; experimental on macOS)"
     )
     ks_sub = ks_parser.add_subparsers(dest="killswitch_action")
     ks_enable = ks_sub.add_parser("enable", help="Enable kill-switch")

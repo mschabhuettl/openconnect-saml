@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **On macOS the kill switch said that it was on, but blocked nothing.**
+  `killswitch enable`, `--kill-switch` and `[kill_switch]` loaded the
+  rules into an anchor of pf, but the main rule set never referred to
+  this anchor, so pf did not use it. All traffic could still leave the
+  Mac outside the VPN while the program said "enabled" and "ACTIVE". All
+  versions from 0.9.0 to 0.34.2 are affected, on macOS only. Linux is not
+  affected.
+  The kill switch now adds the reference to the main rule set that is
+  loaded, and `disable` takes it out again. `/etc/pf.conf` is not changed.
+  `enable` fails if pf does not use the rules afterwards, and
+  `killswitch status`, `doctor` and `openconnect-saml status` say "ACTIVE"
+  only if pf is on, refers to the rules and has one that blocks.
+  `disable` also left pf switched on. It now switches it off again if it
+  was off before, and says so if that is not known.
+  What to do: update. Until then, do not rely on the kill switch on macOS.
+  If you used it, run `openconnect-saml killswitch disable` once after the
+  update; pf stays on then, and `sudo pfctl -d` switches it off.
+  Not verified: TO BE FILLED AFTER THE RUN ON MACOS.
+
 ### Changed
 
 - **No connection without the kill switch that was asked for.** With
@@ -80,8 +101,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`[profiles.NAME.kill_switch]`) was ignored. It is now used.
 - On macOS (`pf`) `killswitch status` and `killswitch disable` had the
   same faults: "inactive" when `pfctl` could not be asked, and "disabled"
-  when the rules stayed. They are corrected in the same way. This was
-  changed by reading the code only and not tried on a Mac.
+  when the rules stayed. They are corrected in the same way, and `doctor`
+  now also shows the kill switch on macOS.
 - The kill switch ended with "iptables command not found" when
   `iptables` was installed but its folder (mostly `/usr/sbin`) was not on
   the `PATH`, as for a normal user on Debian. `iptables` and `ip6tables`

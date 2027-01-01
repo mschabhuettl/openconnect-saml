@@ -5,9 +5,10 @@ Two platform-specific backends share a common ``KillSwitch`` API:
 - **Linux (iptables)** - production-quality. Creates a dedicated
   ``OPENCONNECT_SAML_KILLSWITCH`` chain jumped to from ``OUTPUT``,
   with optional ip6tables mirror.
-- **macOS (pf)** - *experimental*. Loads a self-contained pf anchor
-  (``openconnect-saml-killswitch``) via ``pfctl -a``. Doesn't touch
-  ``/etc/pf.conf``; rules disappear cleanly on disable.
+- **macOS (pf)** - *experimental*. Loads its rules into a pf anchor
+  (``openconnect-saml-killswitch``) and puts a reference to it into the
+  main rule set that is loaded: without one, pf does not use an anchor.
+  Doesn't touch ``/etc/pf.conf``; disable takes both out again.
 
 Other platforms still raise ``KillSwitchNotSupported``.
 
@@ -26,11 +27,13 @@ from __future__ import annotations
 import ipaddress
 import os
 import platform
+import re
 import shlex
 import shutil
 import socket
 import subprocess  # nosec
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import urlparse
 
 import structlog
@@ -45,6 +48,10 @@ _SBIN = "/usr/local/sbin:/usr/sbin:/sbin"
 PF_ANCHOR_NAME = "openconnect-saml-killswitch"
 # What pfctl says when the anchor is not there.
 _NO_ANCHOR = ("does not exist", "DIOCGETRULES: Invalid argument")
+# What pfctl says on macOS with every call.
+_PF_NOISE = ("No ALTQ support in kernel", "ALTQ related functions disabled")
+# How the main rule set refers to our anchor, as ``pfctl -sr`` shows it.
+PF_REFERENCE = f'anchor "{PF_ANCHOR_NAME}" all'
 # The exit code of ``killswitch status`` when it could not find out.
 EXIT_UNKNOWN = 28
 # The exit code of a connection that was asked for with a kill switch, when
@@ -56,7 +63,8 @@ DEFAULT_VPN_PORT = 443
 DEFAULT_VPN_INTERFACES = ("tun+", "utun+", "ppp+")
 # pf interface globs - pf doesn't allow the iptables-style ``+`` wildcard,
 # so we enumerate plausible tunnel device names explicitly.
-DEFAULT_PF_TUNNEL_INTERFACES = ("utun0", "utun1", "utun2", "utun3", "utun4", "utun5")
+# macOS has some of its own, and the VPN gets the next free number.
+DEFAULT_PF_TUNNEL_INTERFACES = tuple(f"utun{number}" for number in range(16))
 
 
 class KillSwitchError(Exception):
@@ -142,6 +150,42 @@ def _tool_path() -> str:
 
 def _find_tool(tool: str) -> str | None:
     return shutil.which(tool, path=_tool_path())
+
+
+def _pf_token_file() -> Path:
+    """Where the token is kept that gives back what ``pfctl -E`` switched on."""
+    base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+    return Path(base) / "openconnect-saml" / "pf-token"
+
+
+def _read_pf_token() -> str | None:
+    try:
+        token = _pf_token_file().read_text().strip()
+    except (OSError, ValueError):
+        return None
+    return token if re.fullmatch(r"[0-9]+", token) else None
+
+
+def _write_pf_token(token: str | None) -> None:
+    file = _pf_token_file()
+    if token is None:
+        file.unlink(missing_ok=True)
+        return
+    new = [path for path in (file, *file.parents) if not path.exists()]
+    file.parent.mkdir(parents=True, exist_ok=True)
+    with open(os.open(file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as out:
+        out.write(f"{token}\n")
+    if new and os.name == "posix" and os.geteuid() == 0:
+        # sudo can keep the home of the user, who must still be able to write there.
+        owner = new[-1].parent.stat()
+        for path in new:
+            os.chown(path, owner.st_uid, owner.st_gid)
+
+
+def _said(stderr: str) -> str:
+    """The error text of a command, without what pfctl says every time."""
+    lines = [line for line in stderr.splitlines() if line.strip() not in _PF_NOISE]
+    return "\n".join(lines).strip()
 
 
 def _resolve_server_ips(host: str) -> list[str]:
@@ -299,6 +343,9 @@ class KillSwitch:
                     self._remove_chain(tool)
             except (KillSwitchError, OSError) as exc:
                 failed.append(str(exc))
+        return self._state_after_undo(failed, bool(before), "unused" not in states)
+
+    def _state_after_undo(self, failed: list[str], before: bool, in_use: bool) -> str:
         reasons = "; ".join(failed)
         if failed and before:
             return (
@@ -311,7 +358,7 @@ class KillSwitch:
                 "blocked now: remove them with 'openconnect-saml killswitch disable'."
             )
         if before:
-            if "unused" in states:
+            if not in_use:
                 return (
                     "The rules that were there before are back, but not all of the "
                     "traffic is blocked."
@@ -362,7 +409,7 @@ class KillSwitch:
         return [self._sudo, *(["-n"] if quiet else []), *cmd]
 
     def _cannot_tell(self, cmd: list[str], result: subprocess.CompletedProcess) -> KillSwitchError:
-        said = result.stderr.strip() or "no message"
+        said = _said(result.stderr) or "no message"
         if not self.config.prompt and said.startswith(("sudo:", "doas:")):
             said += (
                 " (not asked for a password here, and one may be needed: "
@@ -373,11 +420,14 @@ class KillSwitch:
             f"failed (exit {result.returncode}): {said}"
         )
 
-    def _run(self, cmd: list[str], check: bool = True) -> subprocess.CompletedProcess:
+    def _run(
+        self, cmd: list[str], check: bool = True, stdin: str | None = None
+    ) -> subprocess.CompletedProcess:
         full_cmd = self._full_command(cmd)
         logger.debug("Kill-switch running command", cmd=full_cmd)
         result = subprocess.run(  # nosec
             full_cmd,
+            input=stdin,
             capture_output=True,
             text=True,
             check=False,
@@ -386,7 +436,7 @@ class KillSwitch:
         if check and result.returncode != 0:
             raise KillSwitchError(
                 f"Command {' '.join(full_cmd)} failed "
-                f"(exit {result.returncode}): {result.stderr.strip()}"
+                f"(exit {result.returncode}): {_said(result.stderr)}"
             )
         return result
 
@@ -576,7 +626,7 @@ class KillSwitch:
     # pf backend (macOS) - experimental
 
     def _ensure_pfctl_available(self) -> None:
-        if not shutil.which("pfctl"):
+        if not _find_tool("pfctl"):
             raise KillSwitchError(
                 "pfctl command not found. macOS ships pf by default - check your "
                 "PATH or run /sbin/pfctl directly."
@@ -609,8 +659,9 @@ class KillSwitch:
         if self.config.allow_lan:
             for lan in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"):
                 lines.append(f"pass out quick to {lan} keep state")
-        # Default-deny
+        # Default-deny. With "quick", so that no rule after our anchor decides.
         lines.append("block return-icmp out all")
+        lines.append("block return-icmp out quick all")
         return "\n".join(lines) + "\n"
 
     def _pf_enable(self) -> None:
@@ -631,67 +682,206 @@ class KillSwitch:
 
         rules = self._pf_render_rules(server_ips=server_ips)
 
-        # Make sure pf itself is enabled - pf is off by default on macOS.
-        self._run(["pfctl", "-e"], check=False)
-
-        # Load our anchor with the rules. ``pfctl -a anchor -f -`` reads from stdin.
-        full_cmd = self._full_command(["pfctl", "-a", PF_ANCHOR_NAME, "-f", "-"])
-        result = subprocess.run(  # nosec
-            full_cmd,
-            input=rules,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if result.returncode != 0:
+        # What is there, to put it back if a step fails. All that is loaded
+        # below is checked first: until then nothing is changed.
+        main_before = self._pf_main_rules()
+        rules_before = self._pf_rules()
+        was_on = self._pf_is_on()
+        token_before = _read_pf_token()
+        main = self._pf_with_reference(main_before)
+        try:
+            self._pf_load(rules, "-n", anchor=True)
+            self._pf_load("\n".join(main), "-n")
+            if rules_before:
+                self._pf_load("\n".join(rules_before), "-n", anchor=True)
+        except KillSwitchError as exc:
             raise KillSwitchError(
-                f"pfctl failed to load anchor '{PF_ANCHOR_NAME}' "
-                f"(exit {result.returncode}): {result.stderr.strip()}"
-            )
+                f"pf would not take the rules. Nothing was changed. {exc}"
+            ) from exc
+
+        token = None
+        try:
+            self._pf_load(rules, anchor=True)
+            if main != main_before:
+                self._pf_load_main(main)
+            token = self._pf_switch_on()
+            _write_pf_token(token)
+            state, _ = self._pf_state()
+            if state != "on":
+                raise KillSwitchError("pf does not use the rules that were loaded")
+        except KeyboardInterrupt:
+            undone = self._pf_undo_enable(main_before, rules_before, was_on, token, token_before)
+            logger.warning(f"CTRL-C pressed. {undone}")
+            raise
+        except (KillSwitchError, OSError) as exc:
+            undone = self._pf_undo_enable(main_before, rules_before, was_on, token, token_before)
+            raise KillSwitchError(f"{str(exc).rstrip('.')}. {undone}") from exc
+        if token_before:
+            # That of the refreshed kill switch. Only now, so that pf stays on.
+            self._run(["pfctl", "-X", token_before], check=False)
 
         logger.info("Kill-switch enabled", anchor=PF_ANCHOR_NAME, backend="pf")
 
+    def _pf_undo_enable(
+        self,
+        main: list[str],
+        rules: list[str],
+        was_on: bool,
+        token: str | None,
+        token_before: str | None,
+    ) -> str:
+        """As ``_undo_enable``, for pf."""
+
+        def load_main():
+            if self._pf_main_rules() != main:
+                self._pf_load_main(main)
+
+        def load_rules():
+            if rules:
+                self._pf_load("\n".join(rules), anchor=True)
+            elif self._pf_rules():
+                self._run(["pfctl", "-a", PF_ANCHOR_NAME, "-F", "rules"])
+
+        def switch_off():
+            if token:
+                self._run(["pfctl", "-X", token])
+            elif not was_on and self._pf_is_on():
+                self._run(["pfctl", "-d"])
+            _write_pf_token(token_before)
+
+        failed = []
+        for step in (load_main, load_rules, switch_off):
+            try:
+                step()
+            except (KillSwitchError, OSError) as exc:
+                failed.append(str(exc))
+        before = bool(rules) or PF_REFERENCE in main
+        in_use = self._pf_in_use(main, rules) and was_on
+        return self._state_after_undo(failed, before, in_use)
+
+    def _pf_switch_on(self) -> str:
+        """Switch pf on and return the token that gives this back. pf stays on
+        for others that asked for it, before or after."""
+        result = self._run(["pfctl", "-E"])
+        found = re.search(r"Token\s*:\s*([0-9]+)", f"{result.stdout}\n{result.stderr}")
+        if not found:
+            raise KillSwitchError("pfctl -E showed no Token, so pf could not be switched off again")
+        return found.group(1)
+
     def _pf_disable(self, silent: bool = False) -> None:
         self._ensure_pfctl_available()
-
-        if not self._pf_rules(strict=not silent):
+        try:
+            self._pf_remove()
+        except KillSwitchError:
             if not silent:
-                logger.info("Kill-switch was not active")
+                raise
+
+    def _pf_remove(self) -> None:
+        token = _read_pf_token()
+        main = self._pf_main_rules()
+        if not self._pf_rules() and PF_REFERENCE not in main and not token:
+            logger.info("Kill-switch was not active")
             return
 
-        # Flush all rules from our anchor - leaves the empty anchor entry behind,
-        # which is harmless. The anchor naturally goes away on reboot.
-        result = self._run(["pfctl", "-a", PF_ANCHOR_NAME, "-F", "all"], check=False)
+        failed = []
+        if PF_REFERENCE in main:
+            try:
+                self._pf_load_main([line for line in main if line != PF_REFERENCE])
+            except KillSwitchError as exc:
+                failed.append(str(exc))
+        # Leaves the empty anchor behind, which is harmless.
+        result = self._run(["pfctl", "-a", PF_ANCHOR_NAME, "-F", "rules"], check=False)
+        if result.returncode != 0:
+            failed.append(f"pfctl -F rules: {_said(result.stderr)}")
+        if self._pf_rules() or PF_REFERENCE in self._pf_main_rules():
+            reasons = "; ".join(failed) or "pfctl reported no error"
+            raise KillSwitchError(f"The kill switch could not be removed: {reasons}")
 
-        if not silent:
-            if self._pf_rules(strict=True):
-                raise KillSwitchError(
-                    f"The kill switch could not be removed: pfctl -a {PF_ANCHOR_NAME} -F all "
-                    f"left its rules (exit {result.returncode}): {result.stderr.strip()}"
-                )
-            logger.info("Kill-switch disabled", anchor=PF_ANCHOR_NAME)
+        given_back = token and self._run(["pfctl", "-X", token], check=False).returncode == 0
+        _write_pf_token(None)
+        if not given_back and self._pf_is_on():
+            logger.warning(
+                "pf was left on: it is not known whether it was on before the kill switch. "
+                "To switch it off: sudo pfctl -d"
+            )
+        logger.info("Kill-switch disabled", anchor=PF_ANCHOR_NAME)
 
     def _pf_is_active(self) -> bool:
-        # Check whether our anchor has any rules loaded.
-        return bool(self._pf_rules(strict=True))
+        return self._pf_state()[0] == "on"
 
-    def _pf_rules(self, strict: bool) -> list[str]:
-        """The rules in our anchor. With ``strict`` a failure that does not say
-        that there is no anchor is an error."""
-        question = ["pfctl", "-a", PF_ANCHOR_NAME, "-sr"]
-        result = self._run(question, check=False)
-        if result.returncode == 0:
-            return [line for line in result.stdout.splitlines() if line.strip()]
-        if strict and not any(no in result.stderr for no in _NO_ANCHOR):
-            raise self._cannot_tell(self._full_command(question), result)
-        return []
+    def _pf_state(self) -> tuple[str, list[str]]:
+        """``on``, ``off`` or ``unused`` as in ``_chain_state``, and our rules."""
+        rules = self._pf_rules()
+        main = self._pf_main_rules()
+        if not rules and PF_REFERENCE not in main:
+            return "off", rules
+        return "on" if self._pf_in_use(main, rules) and self._pf_is_on() else "unused", rules
+
+    def _pf_in_use(self, main: list[str], rules: list[str]) -> bool:
+        return PF_REFERENCE in main and any(rule.startswith("block ") for rule in rules)
+
+    def _pf_ask(self, *question: str) -> subprocess.CompletedProcess:
+        """Ask pfctl. An error also if it says one and ends with 0."""
+        cmd = ["pfctl", *question]
+        result = self._run(cmd, check=False)
+        says_error = any(line.startswith("pfctl:") for line in _said(result.stderr).splitlines())
+        if result.returncode != 0 or says_error:
+            raise self._cannot_tell(self._full_command(cmd), result)
+        return result
+
+    def _pf_is_on(self) -> bool:
+        result = self._pf_ask("-si")
+        found = re.search(r"^Status: (Enabled|Disabled)", result.stdout, re.MULTILINE)
+        if not found:
+            raise self._cannot_tell(self._full_command(["pfctl", "-si"]), result)
+        return found.group(1) == "Enabled"
+
+    def _pf_rules(self) -> list[str]:
+        """The rules in our anchor."""
+        try:
+            return self._pf_ask("-a", PF_ANCHOR_NAME, "-sr").stdout.splitlines()
+        except KillSwitchError as exc:
+            if any(no in str(exc) for no in _NO_ANCHOR):
+                return []
+            raise
+
+    def _pf_main_rules(self) -> list[str]:
+        """The filter rules of the main rule set, and those for scrub."""
+        lines = self._pf_ask("-sr").stdout.splitlines()
+        return [PF_REFERENCE if line == PF_REFERENCE[: -len(" all")] else line for line in lines]
+
+    def _pf_with_reference(self, main: list[str]) -> list[str]:
+        """The reference goes before all other filter rules: a "quick" rule in
+        the anchor of the system or of another program would decide before
+        ours. Rules for scrub must come first in pf."""
+        rest = [line for line in main if line != PF_REFERENCE]
+        scrubs = 0
+        while scrubs < len(rest) and rest[scrubs].startswith(("scrub", "no scrub")):
+            scrubs += 1
+        return [*rest[:scrubs], PF_REFERENCE, *rest[scrubs:]]
+
+    def _pf_load(self, rules: str, *options: str, anchor: bool = False) -> None:
+        """Load filter rules from a text. With ``-R`` pfctl leaves everything
+        else alone: the translation rules and the options."""
+        where = ["-a", PF_ANCHOR_NAME] if anchor else []
+        self._run(["pfctl", *where, *options, "-R", "-f", "-"], stdin=f"{rules}\n")
+
+    def _pf_load_main(self, rules: list[str]) -> None:
+        """Load the main rule set, and make sure that nothing else changed."""
+        translation = self._pf_ask("-sn").stdout
+        self._pf_load("\n".join(rules))
+        if self._pf_ask("-sn").stdout != translation:
+            self._run(["pfctl", "-N", "-f", "-"], stdin=translation)
+            raise KillSwitchError("pf lost its translation rules. They were loaded again")
+        if self._pf_main_rules() != rules:
+            raise KillSwitchError("pf did not take the main rule set as it was given")
 
     def _pf_status(self) -> dict:
-        rules = self._pf_rules(strict=True)
+        state, rules = self._pf_state()
         return {
             "backend": "pf",
-            "state": "on" if rules else "off",
-            "active": bool(rules),
+            "state": state,
+            "active": state == "on",
             "anchor": PF_ANCHOR_NAME,
             "rules": rules,
         }
@@ -709,7 +899,7 @@ _CHAIN = {"on": "yes", "off": "no", "unused": "there, but not in use", "unknown"
 # What is wrong in the two states between on and off, for all that show it.
 NOT_BLOCKING = {
     "partly": "only partly on: some of the traffic is NOT blocked",
-    "unused": "chain there, but not in use: traffic is NOT blocked",
+    "unused": "rules there, but not in use: traffic is NOT blocked",
 }
 
 

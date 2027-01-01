@@ -24,7 +24,8 @@ In a profile the settings are called `routes` and `no_routes`.
 ## Kill-switch
 
 Blocks traffic that would leave the machine outside the VPN, until it is
-switched off. Linux uses iptables. macOS uses pf and is experimental.
+switched off. Linux uses iptables. macOS uses pf and is experimental, see
+[below](#kill-switch-on-macos).
 
 ```bash
 # For one connection
@@ -73,6 +74,23 @@ not find out whether the kill switch is on, for example without the rights
 to ask. It says "NOT IN USE" or "PARTLY ON" and ends with exit code 30 if
 rules are there but do not block all of the traffic, for example because
 another program flushed the firewall. Disable it then and enable it again.
+
+### Kill-switch on macOS
+
+While it is on, the kill-switch changes the rules that pf has loaded. It puts
+its own rules into the anchor `openconnect-saml-killswitch`, adds a line that
+refers to this anchor to the main rule set, before the other filter rules, and
+switches pf on. `/etc/pf.conf` is never changed. `killswitch disable` takes
+both out again and gives back what was switched on, so pf is off again if
+nothing else needs it. If it is not known any more whether pf was on before,
+it stays on, and the program says so.
+
+- `sudo pfctl -f /etc/pf.conf`, or another program that loads the main rule
+  set, removes the line. Traffic is then not blocked any more, and
+  `killswitch status` says "NOT IN USE". Enable the kill-switch again.
+- After a restart of the Mac the kill-switch is off.
+- Tunnels up to `utun15` are let through. The VPN server must have an IPv4
+  address.
 
 ## Proxy
 

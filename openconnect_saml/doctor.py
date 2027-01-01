@@ -630,12 +630,13 @@ def _check_stopped_units() -> list[CheckResult]:
 
 
 def _check_killswitch_state() -> CheckResult:
-    """Check whether the kill-switch is currently active (Linux only)."""
-    if platform.system() != "Linux":
+    """Check whether the kill-switch is currently active (Linux and macOS)."""
+    tool = {"Linux": "iptables", "Darwin": "pfctl"}.get(platform.system())
+    if not tool:
         return CheckResult(
             "Kill-switch state",
             STATUS_SKIP,
-            "Linux only",
+            "Linux and macOS only",
         )
     from openconnect_saml.killswitch import (
         NOT_BLOCKING,
@@ -645,11 +646,11 @@ def _check_killswitch_state() -> CheckResult:
         _find_tool,
     )
 
-    if not _find_tool("iptables"):
+    if not _find_tool(tool):
         return CheckResult(
             "Kill-switch state",
             STATUS_SKIP,
-            "iptables not installed",
+            f"{tool} not installed",
         )
     try:
         ks = KillSwitch(KillSwitchConfig(prompt=False))
