@@ -51,8 +51,9 @@ password, read "Security".
   address encoded: `%2F` for `/`, `%23` for `#`, `%3F` for `?`, `%5C`
   for `\`, and also `%40` for `@`, `%5B` for `[`, `%5D` for `]`. If
   your proxy address has no such sign in its user name or password, and
-  none that only looks like one, and does not start with `socks://`, you
-  need to do nothing more. Otherwise look at every log, traceback and
+  none that only looks like one, and does not start with `socks://`,
+  and the `@` before the host is not written as `%40`, you need to do
+  nothing more. Otherwise look at every log, traceback and
   output of `doctor` that you posted or that others can read, for
   "Failed to parse:", "connect to proxy", "netloc", "SOCKS version" and
   "does not appear to be an IPv4". If a part of the password
@@ -60,7 +61,9 @@ password, read "Security".
   delete the post, or remove that part from it and, on GitHub, from its
   edit history as well. If the password holds an `@` and after it a
   `/`, `#`, `?` or `\`, a part of it may have been sent in a name
-  lookup: change it in any case.
+  lookup: change it in any case. Do so as well if the `@` before the
+  host was written as `%40`: then the whole login may have been looked
+  up and shown.
 
 ### Fixed
 
@@ -77,8 +80,10 @@ password, read "Security".
 - After that run two things changed in the texts of errors, and the
   message about `--proxy` got a sign more: an error about a network
   given with `--route` names it again, and the address in an error
-  about the version of a SOCKS proxy is not shown. They were tried in
-  the tests only.
+  about the version of a SOCKS proxy is not shown. `--proxy` now also
+  refuses an address with a `%` in the name of the host, but for the
+  zone of an IPv6 address, or with an `@` written as `%40` after the
+  host. They were tried in the tests only.
 - The check of `--proxy` and the error texts were only tried in the
   tests and by hand on one Linux machine, with addresses that lead
   nowhere and against a stand-in proxy on the same machine. No real
@@ -99,8 +104,8 @@ password, read "Security".
 - Write the `:` and the `@` that separate user name, password and host
   as they are. An address given with `--proxy` in which that `@` is
   written as `%40` is refused like the others; in a proxy variable the
-  whole login is then taken for the name of the proxy, looked up and
-  shown.
+  whole login can then be taken for the name of the proxy, looked up
+  and shown.
 - What you give to openconnect after `--`, such as `-- --proxy ...`, is
   not checked. openconnect gets the address of the proxy, login
   included, on its command line, where other users of the machine may
