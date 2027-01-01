@@ -106,3 +106,39 @@ def test_ctrl_c_while_the_kill_switch_is_set_up_ends_without_a_traceback():
     assert bailed == [130]
     assert not tunnel.called
     assert "killswitch disable" in logs[-1]["event"]
+
+
+@pytest.mark.parametrize(
+    "proxy",
+    [
+        "http://me:S3CR/3T@proxy.example.com:3128",
+        "http://me:S3CR#3T@proxy.example.com:3128",
+        "http://me:S3CR?3T@proxy.example.com:3128",
+        "http://me:S3CR3T@proxy.example.com:port",
+        "socks://me:S3CR3T@proxy.example.com:1080",
+    ],
+)
+def test_proxy_that_cannot_be_read_ends_before_anything_is_sent(monkeypatch, capsys, proxy):
+    monkeypatch.setattr(
+        "sys.argv", ["openconnect-saml", "--server", "vpn.example.com", "--proxy", proxy]
+    )
+    with patch.object(app, "run", MagicMock()) as run, pytest.raises(SystemExit) as end:
+        cli.main()
+    assert end.value.code == 2 and not run.called
+    shown = capsys.readouterr()
+    assert "--proxy" in shown.err and "S3CR" not in shown.err + shown.out
+
+
+@pytest.mark.parametrize(
+    "proxy",
+    [
+        "http://me:S3CR3T@proxy.example.com:3128",
+        "http://me:S3CR%2F3T@proxy.example.com:3128",
+        "proxy.example.com:3128",
+        "http://[::1]:3128",
+        "socks5://me:S3CR3T@proxy.example.com:1080",
+        "socks5h://proxy.example.com",
+    ],
+)
+def test_proxy_that_can_be_read_goes_on_as_it_is(monkeypatch, proxy):
+    assert parsed(monkeypatch, "--server", "vpn.example.com", "--proxy", proxy).proxy == proxy

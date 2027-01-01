@@ -7,6 +7,9 @@ import os
 import sys
 
 import structlog
+from requests.utils import prepend_scheme_if_needed
+from urllib3.exceptions import LocationParseError
+from urllib3.util import parse_url
 
 import openconnect_saml
 from openconnect_saml import __version__, app, config
@@ -1389,9 +1392,30 @@ def _handle_run_command(args):
     return rc
 
 
+def _check_proxy(args):
+    """End with a usage error if the address given with ``--proxy`` cannot
+    be read. The address is not shown: it can hold a password."""
+    proxy = getattr(args, "proxy", None)
+    if not proxy:
+        return
+    try:
+        scheme = parse_url(prepend_scheme_if_needed(proxy, "http")).scheme
+    except LocationParseError:
+        problem = (
+            "cannot be read. Write a / # ? or @ in its user name or password as %2F %23 %3F or %40"
+        )
+    else:
+        if scheme != "socks":
+            return
+        problem = "starts with socks://, which names no version. Write socks5:// or socks4://"
+    sys.stderr.write(f"openconnect-saml: error: the address given with --proxy {problem}\n")
+    raise SystemExit(2)
+
+
 def _handle_connect(args, parser):
     """Handle the 'connect' subcommand or legacy invocation."""
     _recover_connect_options_from_remainder(args)
+    _check_proxy(args)
     if args.browser and args.browser == "headless":
         args.headless = True
     if getattr(args, "auth_only", False) and not args.authenticate:

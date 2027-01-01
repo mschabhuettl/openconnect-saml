@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- An address given with `--proxy` that cannot be read now ends the
+  program at once with exit code 2 and a message that says how to write
+  it: a `/`, `#`, `?` or `@` in the user name or password has to be
+  encoded (`%2F`, `%23`, `%3F`, `%40`). Before, the login was started
+  and failed at its first request. An address that starts with
+  `socks://` ended in a traceback; the message now says to write
+  `socks5://` or `socks4://`.
+
 ## [0.34.1] – 2027-01-01
 
 A security fix for what the program writes to its log, to the connection
