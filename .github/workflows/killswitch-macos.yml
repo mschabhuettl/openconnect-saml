@@ -1,0 +1,38 @@
+name: Kill switch on macOS
+
+# Shows what the kill switch does on macOS with the real pf: which rules are
+# loaded, whether pf is on, and whether a connection to an address that is
+# not the allowed server really fails.
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pf:
+    name: Kill switch with real pf
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install from source
+        run: pip install .
+
+      - name: Enable, look, disable
+        run: bash tests/integration/killswitch_macos.sh
+
+      - name: Switch off whatever is left
+        if: always()
+        run: |
+          sudo pfctl -a openconnect-saml-killswitch -F all || true
+          sudo pfctl -sr || true
