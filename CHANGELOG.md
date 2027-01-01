@@ -96,14 +96,11 @@ password, read "Security".
   in a traceback or an error line; the address is not shown in it,
   except what follows a line break in it. Write these signs encoded
   there as well, and `socks5://` instead of `socks://`.
-- If the `@` before the host is itself written as `%40`, a wrong
-  `--proxy` is not always recognised. If the `:` is encoded too
-  (`http://user%3Apassword%40proxy`), the whole login is taken for the
-  name of the proxy, looked up and shown. In
-  `http://user:12/rest%40proxy` this happens with the user name and the
-  digits, in `http://user:a@b/c%40proxy` with the `b`, and in
-  `http://us/er:password%40proxy` with the `us`. Write the `:` and the
-  `@` that separate user name, password and host as they are.
+- Write the `:` and the `@` that separate user name, password and host
+  as they are. An address given with `--proxy` in which that `@` is
+  written as `%40` is refused like the others; in a proxy variable the
+  whole login is then taken for the name of the proxy, looked up and
+  shown.
 - What you give to openconnect after `--`, such as `-- --proxy ...`, is
   not checked. openconnect gets the address of the proxy, login
   included, on its command line, where other users of the machine may
