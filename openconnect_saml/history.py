@@ -213,15 +213,19 @@ def _timestamp_after(ts: str | None, cutoff: datetime) -> bool:
 
 
 def clear_history() -> bool:
-    """Delete the history file. Returns True if it existed, False otherwise."""
+    """Delete the history file and the older entries kept beside it.
+
+    Returns True if anything was deleted, False otherwise."""
     path = history_path()
-    try:
-        if path.exists():
-            path.unlink()
-            return True
-    except OSError as exc:
-        logger.warning("Cannot clear history", error=str(exc))
-    return False
+    cleared = False
+    for file in (path, path.with_suffix(".jsonl.old")):
+        try:
+            if file.exists():
+                file.unlink()
+                cleared = True
+        except OSError as exc:
+            logger.warning("Cannot clear history", error=str(exc))
+    return cleared
 
 
 # Connection tracker - used by app.py to emit start/end events

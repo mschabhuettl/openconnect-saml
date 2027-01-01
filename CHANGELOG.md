@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `openconnect-saml history clear` also deletes `history.jsonl.old`, the
+  file with older entries that is kept beside the history once it has
+  grown beyond 512 KB. Before, that file stayed.
+
 ## [0.34.1] – 2027-01-01
 
 A security fix for what the program writes to its log, to the connection

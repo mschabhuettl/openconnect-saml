@@ -310,7 +310,9 @@ stored secret that `--no-totp` leaves unused was only tried in the tests.
 
 The security fix of version 0.34.1 was tried there before its release,
 without a tunnel: one login with `--headless` and `--log-level DEBUG`
-went through as before, and no address in its log had a query.
+went through as before, and no address in its log had a query. The
+released package of 0.34.1 was tried there afterwards with `--headless`,
+without a tunnel, and the login went through.
 
 Not tried at a real gateway:
 
