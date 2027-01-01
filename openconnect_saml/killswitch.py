@@ -26,6 +26,7 @@ from __future__ import annotations
 import ipaddress
 import os
 import platform
+import shlex
 import shutil
 import socket
 import subprocess  # nosec
@@ -217,11 +218,33 @@ class KillSwitch:
 
     def _iptables_enable(self) -> None:
         self._ensure_iptables_available()
+        if self.config.ipv6 and not _find_tool("ip6tables"):
+            raise KillSwitchError(
+                "ip6tables command not found, no rules were changed. Install it "
+                "(mostly in the package 'iptables'), or use --ks-no-ipv6: IPv6 "
+                "traffic is then not blocked."
+            )
 
-        if self._chain_exists("iptables"):
+        # The rules that are there, to put them back if a step fails.
+        tools = ["iptables", "ip6tables"] if self.config.ipv6 else ["iptables"]
+        before = {}
+        for tool in tools:
+            if self._chain_exists(tool, strict=True):
+                before[tool] = self._run([tool, "-S", CHAIN_NAME]).stdout.splitlines()
+
+        if before:
             logger.info("Kill-switch already active - refreshing rules")
             self._iptables_disable(silent=True)
 
+        try:
+            self._iptables_install()
+        except KillSwitchError as exc:
+            state = self._undo_enable(tools, before)
+            raise KillSwitchError(f"{str(exc).rstrip('.')}. {state}") from exc
+
+        logger.info("Kill-switch enabled", chain=CHAIN_NAME)
+
+    def _iptables_install(self) -> None:
         server_ips: list[str] = []
         if self.config.server_host:
             try:
@@ -239,7 +262,32 @@ class KillSwitch:
         if self.config.ipv6:
             self._install_chain("ip6tables", server_ips=[ip for ip in server_ips if _is_ipv6(ip)])
 
-        logger.info("Kill-switch enabled", chain=CHAIN_NAME)
+    def _undo_enable(self, tools: list[str], before: dict[str, list[str]]) -> str:
+        """After an ``enable`` that failed: put the rules back that were there
+        before it, remove the others, and say how things are now."""
+        failed = []
+        for tool in tools:
+            try:
+                if tool in before:
+                    self._restore_chain(tool, before[tool])
+                elif self._chain_exists(tool, strict=True):
+                    self._remove_chain(tool)
+            except KillSwitchError as exc:
+                failed.append(str(exc))
+        reasons = "; ".join(failed)
+        if failed and before:
+            return (
+                "The kill switch that was on before could not be put back: "
+                f"{reasons}. Traffic outside the VPN may not be blocked now."
+            )
+        if failed:
+            return (
+                f"Some rules could not be removed again: {reasons}. Traffic may be "
+                "blocked now: remove them with 'openconnect-saml killswitch disable'."
+            )
+        if before:
+            return "The kill switch that was on before is on again, with its old rules."
+        return "No rules were left behind."
 
     def _iptables_disable(self, silent: bool = False) -> None:
         self._ensure_iptables_available()
@@ -439,6 +487,16 @@ class KillSwitch:
 
         # Insert jump from OUTPUT to our chain (at top so it runs first).
         # Check if already present; if not, insert at position 1.
+        self._run([tool, "-D", "OUTPUT", "-j", CHAIN_NAME], check=False)
+        self._run([tool, "-I", "OUTPUT", "1", "-j", CHAIN_NAME])
+
+    def _restore_chain(self, tool: str, rules: list[str]) -> None:
+        """Put back a chain from what ``-S`` said about it."""
+        self._run([tool, "-N", CHAIN_NAME], check=False)
+        self._run([tool, "-F", CHAIN_NAME])
+        for rule in rules:
+            if rule.startswith("-A "):
+                self._run([tool, *shlex.split(rule)])
         self._run([tool, "-D", "OUTPUT", "-j", CHAIN_NAME], check=False)
         self._run([tool, "-I", "OUTPUT", "1", "-j", CHAIN_NAME])
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import platform
+import socket
 import subprocess
 from unittest.mock import MagicMock, patch
 
@@ -546,3 +547,122 @@ class TestStatusThatCouldNotAsk:
             code, out = self._status(capsys)
         assert code == 0
         assert "Kill-switch: inactive" in out
+
+
+def _changes(tables):
+    """The commands that were more than a question."""
+    return [command for command in tables.calls if command[1] not in ("-nL", "-S")]
+
+
+class TestEnableThatFails:
+    """A failed ``enable`` leaves the rules as they were before it."""
+
+    def _without_ip6tables(self):
+        return patch(
+            "openconnect_saml.killswitch.shutil.which",
+            lambda tool, path=None: None if tool == "ip6tables" else tool,
+        )
+
+    def _refuse(self, tool, word):
+        return lambda command: (
+            _mk(4, "", "not today") if command[0] == tool and word in command else None
+        )
+
+    def test_without_ip6tables_it_fails_before_the_first_rule(self, tables):
+        with (
+            self._without_ip6tables(),
+            pytest.raises(KillSwitchError, match="ip6tables command not found.*--ks-no-ipv6"),
+        ):
+            _switch().enable()
+        assert _changes(tables) == []
+
+    def test_without_ip6tables_a_kill_switch_that_is_on_stays(self, tables):
+        _switch(ipv6=False).enable()
+        tables.calls.clear()
+        with self._without_ip6tables(), pytest.raises(KillSwitchError):
+            _switch().enable()
+        assert _changes(tables) == []
+
+    def test_without_ip6tables_and_without_ipv6_it_works(self, tables):
+        with self._without_ip6tables():
+            _switch(ipv6=False).enable()
+        assert tables.jumps == {"iptables": 1, "ip6tables": 0}
+
+    def test_it_fails_before_the_first_rule_when_it_cannot_ask(self, tables):
+        tables.refuse = lambda command: _mk(1, "", NO_PASSWORD)
+        with pytest.raises(KillSwitchError, match=NO_PASSWORD):
+            _switch().enable()
+        assert _changes(tables) == []
+
+    @pytest.mark.parametrize("word", ["-F", "conntrack", "REJECT", "-I"])
+    def test_a_step_that_fails_leaves_no_rules(self, tables, word):
+        refused = []
+
+        def once(command):
+            if command[0] == "ip6tables" and word in command and not refused:
+                refused.append(command)
+                return _mk(4, "", "not today")
+            return None
+
+        tables.refuse = once
+        with pytest.raises(KillSwitchError, match="not today.*No rules were left behind"):
+            _switch().enable()
+        assert tables.rules == {"iptables": None, "ip6tables": None}
+        assert tables.jumps == {"iptables": 0, "ip6tables": 0}
+
+    def test_it_says_when_the_rules_could_not_be_removed_again(self, tables):
+        def refuse(command):
+            if command[0] == "ip6tables" and "REJECT" in command:
+                return _mk(4, "", "not today")
+            return _mk(4, "", "busy") if command[:2] == ["iptables", "-X"] else None
+
+        tables.refuse = refuse
+        with pytest.raises(KillSwitchError, match="not today.*busy.*killswitch disable"):
+            _switch().enable()
+        # The other one is removed all the same.
+        assert tables.rules["ip6tables"] is None
+
+    @pytest.mark.parametrize("tool", ["iptables", "ip6tables"])
+    def test_a_refresh_that_fails_puts_the_old_rules_back(self, tables, tool):
+        _switch(dns_servers=["192.0.2.53", "2001:db8::53"]).enable()
+        before = {name: list(rules) for name, rules in tables.rules.items()}
+        # Only a rule for the new resolver is refused, so the old ones go in again.
+        tables.refuse = self._refuse(tool, "2001:db8::54" if tool == "ip6tables" else "192.0.2.54")
+        with pytest.raises(KillSwitchError, match="not today.*was on before is on again"):
+            _switch(dns_servers=["192.0.2.54", "2001:db8::54"]).enable()
+        assert tables.rules == before
+        assert tables.jumps == {"iptables": 1, "ip6tables": 1}
+
+    def test_a_refresh_without_the_address_of_the_server_puts_the_old_rules_back(self, tables):
+        _switch().enable()
+        before = {name: list(rules) for name, rules in tables.rules.items()}
+        with (
+            patch(
+                "openconnect_saml.killswitch.socket.getaddrinfo",
+                side_effect=socket.gaierror("no such name"),
+            ),
+            pytest.raises(KillSwitchError, match="Cannot resolve.*was on before is on again"),
+        ):
+            _switch(server_host="vpn.example.com").enable()
+        assert tables.rules == before
+        assert tables.jumps == {"iptables": 1, "ip6tables": 1}
+
+    def test_it_says_when_the_old_rules_could_not_be_put_back(self, tables):
+        _switch().enable()
+        tables.refuse = lambda command: _mk(4, "", "not today") if "REJECT" in command else None
+        with pytest.raises(KillSwitchError, match="may not be blocked now"):
+            _switch().enable()
+
+    def test_a_refresh_keeps_what_was_only_there_for_ipv6(self, tables):
+        _switch().enable()
+        tables.rules["iptables"], tables.jumps["iptables"] = None, 0
+        before = list(tables.rules["ip6tables"])
+        with (
+            patch(
+                "openconnect_saml.killswitch.socket.getaddrinfo",
+                side_effect=socket.gaierror("no such name"),
+            ),
+            pytest.raises(KillSwitchError, match="is on again"),
+        ):
+            _switch(server_host="vpn.example.com").enable()
+        assert tables.rules == {"iptables": None, "ip6tables": before}

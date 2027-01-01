@@ -33,6 +33,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `openconnect-saml status` the kill switch is "unknown" then, and `null`
   with `--json`. `doctor` also said "iptables not installed" when only
   its folder was not on the `PATH`.
+- Switching the kill switch on without `ip6tables` put in the rules for
+  IPv4 and then failed, so the traffic stayed blocked after an error.
+  Without `sudo` and `doas` it ended in a traceback. It now fails before
+  the first rule, and the message names `--ks-no-ipv6`. If a later step
+  fails, the rules that were put in are removed again. If the kill switch
+  was on before, its old rules are put back, and the message says so, or
+  that it did not work. `connect --kill-switch` still goes on without a
+  kill switch after such an error, as after any other one: before, the
+  rules for IPv4 could stay in place then.
 - The kill switch ended with "iptables command not found" when
   `iptables` was installed but its folder (mostly `/usr/sbin`) was not on
   the `PATH`, as for a normal user on Debian. `iptables` and `ip6tables`

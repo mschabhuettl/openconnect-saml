@@ -58,6 +58,10 @@ If the network is still blocked after a crash, run
 `sudo openconnect-saml killswitch disable`. It ends with an error if the
 rules could not be removed.
 
+Without `ip6tables`, or on a system without IPv6, the kill-switch needs
+`--ks-no-ipv6`. If it cannot be switched on, no rules are left behind. If it
+was on before, its old rules are put back.
+
 `killswitch status` says "unknown" and ends with exit code 28 if it could
 not find out whether the kill switch is on, for example without the rights
 to ask.
