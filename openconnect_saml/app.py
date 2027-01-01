@@ -232,6 +232,9 @@ def _login_and_connect(args, cfg, local, _bail):
         logger.error(f"Request error: {exc}")
         return _bail(4)
     except ValueError as e:
+        # The program's own ones carry a message and an exit code.
+        if len(e.args) != 2:
+            raise
         msg, retval = e.args
         logger.error(msg)
         return _bail(retval)

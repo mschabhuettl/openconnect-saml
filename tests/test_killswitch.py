@@ -242,3 +242,34 @@ class TestChainExistsMissingBinary:
             ks = KillSwitch(KillSwitchConfig(sudo=""))
             # is_active() calls _chain_exists(); should not crash
             assert ks.is_active() is False
+
+
+class TestDisableThatCouldNotAsk:
+    """``disable`` must not say the kill switch is off when it could not
+    find out whether it is on."""
+
+    def _answer(self, returncode, stderr):
+        return patch(
+            "openconnect_saml.killswitch.subprocess.run",
+            return_value=MagicMock(returncode=returncode, stdout="", stderr=stderr),
+        )
+
+    @patch("openconnect_saml.killswitch.shutil.which", return_value="/usr/sbin/iptables")
+    @patch("openconnect_saml.killswitch.platform.system", return_value="Linux")
+    @pytest.mark.parametrize(
+        "stderr",
+        [
+            "sudo: a password is required",
+            "iptables v1.8.11 (nf_tables): Could not fetch rule set generation id: "
+            "Permission denied (you must be root)",
+        ],
+    )
+    def test_disable_fails_when_the_question_fails(self, _system, _which, stderr):
+        with self._answer(1, stderr), pytest.raises(KillSwitchError, match="find out"):
+            KillSwitch(KillSwitchConfig(sudo="sudo")).disable()
+
+    @patch("openconnect_saml.killswitch.shutil.which", return_value="/usr/sbin/iptables")
+    @patch("openconnect_saml.killswitch.platform.system", return_value="Linux")
+    def test_disable_is_quiet_when_there_is_no_chain(self, _system, _which):
+        with self._answer(1, "iptables: No chain/target/match by that name."):
+            KillSwitch(KillSwitchConfig(sudo="sudo")).disable()

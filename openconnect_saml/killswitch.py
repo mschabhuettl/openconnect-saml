@@ -221,7 +221,7 @@ class KillSwitch:
         for tool in ("iptables", "ip6tables" if self.config.ipv6 else None):
             if not tool:
                 continue
-            if self._chain_exists(tool):
+            if self._chain_exists(tool, strict=True):
                 self._remove_chain(tool)
                 removed = True
 
@@ -255,7 +255,10 @@ class KillSwitch:
             )
         return result
 
-    def _chain_exists(self, tool: str) -> bool:
+    def _chain_exists(self, tool: str, strict: bool = False) -> bool:
+        """Whether the chain is there. With ``strict`` an answer that is
+        neither "yes" nor "no such chain", and says why, is an error and not
+        a "no"."""
         full_cmd = ([self._sudo] if self._sudo else []) + [tool, "-nL", CHAIN_NAME]
         try:
             result = subprocess.run(  # nosec
@@ -267,6 +270,12 @@ class KillSwitch:
         except FileNotFoundError:
             # iptables / ip6tables not installed on this system
             return False
+        said = result.stderr.strip()
+        if strict and result.returncode != 0 and said and "No chain" not in said:
+            raise KillSwitchError(
+                f"Could not find out whether the kill switch is on: {' '.join(full_cmd)} "
+                f"failed (exit {result.returncode}): {said}"
+            )
         return result.returncode == 0
 
     def _list_chain_rules(self, tool: str) -> list[str]:
