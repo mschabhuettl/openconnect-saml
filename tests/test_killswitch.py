@@ -9,6 +9,7 @@ import subprocess
 from unittest.mock import MagicMock, patch
 
 import pytest
+from structlog.testing import capture_logs
 
 from openconnect_saml import killswitch
 from openconnect_saml.killswitch import (
@@ -383,7 +384,7 @@ class FakeTables:
         self.refuse = lambda command: None
 
     def run(self, command, **_):
-        command = command[command.index("sudo") + 1 :] if "sudo" in command else command
+        command = command[min(command.index(tool) for tool in self.rules if tool in command) :]
         self.calls.append(command)
         return self.refuse(command) or self._answer(*command)
 
@@ -529,10 +530,12 @@ class TestStatusThatCouldNotAsk:
             _mk(1, "", NO_PASSWORD) if command[0] == "ip6tables" else None
         )
         code, out = self._status(capsys)
-        assert code == 0
-        assert "Kill-switch: ACTIVE" in out
-        assert "IPv4 chain: yes" in out
-        assert "IPv6 chain: unknown" in out
+        # Whether IPv6 traffic is blocked is not known, so it is not "ACTIVE".
+        assert code == 28
+        assert "Kill-switch: unknown" in out
+        assert "ACTIVE" not in out
+        assert "IPv4 traffic is blocked" in out
+        assert NO_PASSWORD in out
 
     def test_no_ipv4_chain_and_no_answer_about_ipv6_is_unknown(self, tables, capsys):
         tables.refuse = lambda command: (
@@ -1163,7 +1166,6 @@ class TestPfEnableThatFails:
         assert not tunnel.called
         assert pf.main == PF_MAIN
 
-
     def test_pf_that_stays_off(self, pf):
         pf.refuse = lambda command: {
             "-E": _mk(0, "", "pf enabled\nToken : 5"),
@@ -1178,9 +1180,7 @@ class TestPfEnableThatFails:
         assert pf.changes() == []
 
     @pytest.mark.parametrize("action", ["enable", "disable"])
-    def test_an_error_names_a_way_out_that_needs_none_of_the_failed_steps(
-        self, pf, capsys, action
-    ):
+    def test_an_error_names_a_way_out_that_needs_none_of_the_failed_steps(self, pf, capsys, action):
         if action == "disable":
             _switch().enable()
         pf.refuse = lambda command: (
@@ -1325,6 +1325,129 @@ class TestChainThatBlocksNothing:
         code, out = self._status(capsys)
         assert code == 28
         assert "not today" in out
+
+
+class TestOnlyIPv4:
+    """Without rules for IPv6 it is on, as asked for, and says what is open."""
+
+    def test_status_says_so(self, tables, capsys):
+        _switch(ipv6=False).enable()
+        status = _switch().status()
+        assert (status["state"], status["active"]) == ("ipv4", True)
+        args = MagicMock(killswitch_action="status", ks_sudo="sudo", ks_no_ipv6=False)
+        assert handle_killswitch_command(args) == 0
+        assert "ACTIVE for IPv4, IPv6 is not blocked" in capsys.readouterr().out
+
+    def test_the_others_say_so(self, tables):
+        from openconnect_saml import doctor, tui
+
+        _switch(ipv6=False).enable()
+        assert "ACTIVE for IPv4, IPv6 is not blocked" in doctor._check_killswitch_state().message
+        state = tui._killswitch_state()
+        assert tui._check_killswitch_active(state) is True
+        text = tui._killswitch_text({"kill_switch": True, "kill_switch_state": state})
+        assert text == "ACTIVE for IPv4, IPv6 is not blocked"
+
+    @pytest.mark.parametrize("no_ipv6", [True, False])
+    def test_enable_says_so(self, tables, capsys, no_ipv6):
+        args = MagicMock(
+            killswitch_action="enable",
+            server="192.0.2.1",
+            ks_port=443,
+            ks_sudo="sudo",
+            ks_allow_dns=[],
+            ks_no_ipv6=no_ipv6,
+        )
+        assert handle_killswitch_command(args) == 0
+        out = capsys.readouterr().out
+        assert ("All non-VPN traffic will be blocked" in out) is not no_ipv6
+        assert ("IPv6 traffic is not blocked" in out) is no_ipv6
+
+    def test_on_macos_ipv6_is_blocked_all_the_same(self, pf, capsys):
+        args = MagicMock(
+            killswitch_action="enable",
+            server="192.0.2.1",
+            ks_port=443,
+            ks_sudo="sudo",
+            ks_allow_dns=[],
+            ks_no_ipv6=True,
+        )
+        assert handle_killswitch_command(args) == 0
+        assert "All non-VPN traffic will be blocked" in capsys.readouterr().out
+        assert _switch().status()["state"] == "on"
+
+
+class TestNameOfTheServer:
+    """The name is looked up before anything is changed."""
+
+    BAD = pytest.mark.parametrize("server", ["vpn..example.com", "https://[::1"])
+
+    @BAD
+    def test_a_malformed_name_is_an_error_with_a_message(self, tables, capsys, server):
+        args = MagicMock(
+            killswitch_action="enable",
+            server=server,
+            ks_port=443,
+            ks_sudo="sudo",
+            ks_allow_dns=[],
+            ks_no_ipv6=False,
+        )
+        assert handle_killswitch_command(args) == 1
+        out = capsys.readouterr().out
+        assert "Error: Cannot resolve VPN server" in out
+        assert server in out
+
+    @BAD
+    def test_a_refresh_with_one_changes_nothing(self, tables, server):
+        _switch().enable()
+        tables.calls.clear()
+        with pytest.raises(KillSwitchError, match="were there before are back, and in use"):
+            _switch(server_host=server).enable()
+        assert _changes(tables) == []
+
+    @BAD
+    def test_the_same_for_pf(self, pf, server):
+        _switch().enable()
+        pf.calls.clear()
+        with pytest.raises(KillSwitchError, match="Cannot resolve"):
+            _switch(server_host=server).enable()
+        assert pf.changes() == []
+
+    @pytest.mark.parametrize("error", [socket.gaierror("no such name"), KeyboardInterrupt])
+    def test_the_rules_stay_while_the_name_is_looked_up(self, tables, error):
+        _switch().enable()
+        tables.calls.clear()
+        with (
+            patch("openconnect_saml.killswitch.socket.getaddrinfo", side_effect=error),
+            pytest.raises((KillSwitchError, KeyboardInterrupt)),
+        ):
+            _switch(server_host="vpn.example.com").enable()
+        assert _changes(tables) == []
+
+
+class TestQuestions:
+    """Questions are asked often, as by ``status --watch``."""
+
+    def test_they_are_few(self, tables):
+        _switch().status()
+        assert len(tables.calls) == 2
+        _switch().enable()
+        tables.calls.clear()
+        assert _switch().status()["rules"]
+        assert len(tables.calls) == 4
+
+    @pytest.mark.parametrize("system", ["tables", "pf"])
+    def test_they_are_not_in_the_log(self, system, request):
+        request.getfixturevalue(system)
+        _switch().enable()
+        with capture_logs() as logs:
+            _switch().status()
+        assert logs == []
+
+    def test_changes_are_in_the_log(self, tables):
+        with capture_logs() as logs:
+            _switch().enable()
+        assert ["sudo", "iptables", "-N", CHAIN_NAME] in [entry.get("cmd") for entry in logs]
 
 
 class TestFailureWithoutText:

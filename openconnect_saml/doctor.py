@@ -640,6 +640,7 @@ def _check_killswitch_state() -> CheckResult:
         )
     from openconnect_saml.killswitch import (
         NOT_BLOCKING,
+        ONLY_IPV4,
         KillSwitch,
         KillSwitchConfig,
         KillSwitchError,
@@ -662,11 +663,11 @@ def _check_killswitch_state() -> CheckResult:
                 NOT_BLOCKING[state],
                 hint="Run: sudo openconnect-saml killswitch disable, then enable it again",
             )
-        if state == "on":
+        if state in ("on", "ipv4"):
             return CheckResult(
                 "Kill-switch state",
                 STATUS_WARN,
-                "ACTIVE - non-VPN traffic is being blocked",
+                "ACTIVE - non-VPN traffic is being blocked" if state == "on" else ONLY_IPV4,
                 hint="Disable with: sudo openconnect-saml killswitch disable",
             )
         return CheckResult("Kill-switch state", STATUS_OK, "inactive")

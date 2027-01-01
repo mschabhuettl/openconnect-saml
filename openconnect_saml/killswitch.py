@@ -205,11 +205,11 @@ def _resolve_server_ips(host: str) -> list[str]:
 
     Returns a list of unique IP strings (both v4 and v6 when available).
     """
-    parsed = urlparse(host if "://" in host else f"https://{host}")
-    hostname = parsed.hostname or host
+    hostname = host
     try:
+        hostname = urlparse(host if "://" in host else f"https://{host}").hostname or host
         infos = socket.getaddrinfo(hostname, None)
-    except socket.gaierror as exc:
+    except (OSError, ValueError) as exc:  # ValueError: a malformed name
         raise KillSwitchError(
             f"Cannot resolve VPN server '{hostname}': {exc}. "
             "Configure --ks-allow-dns to permit DNS before enabling."
@@ -261,34 +261,39 @@ class KillSwitch:
         """Return a dict describing the current kill-switch state. Raises
         ``KillSwitchError`` when that could not be found out.
 
-        ``state`` is ``on``, ``off``, ``unused`` (rules are there, but block
-        nothing) or ``partly`` (only one of IPv4 and IPv6 is blocked, and not
-        because there are no rules for IPv6, as with ``--ks-no-ipv6``)."""
+        ``state`` is ``on``, ``ipv4`` (on, without rules for IPv6, as with
+        ``--ks-no-ipv6``), ``off``, ``unused`` (rules are there, but block
+        nothing) or ``partly`` (only one of IPv4 and IPv6 is blocked in any
+        other way)."""
         _platform_check()
         if _backend_name() == "pf":
             return self._pf_status()
-        ipv4 = self._chain_state("iptables")
+        ipv4, rules = self._chain_state("iptables")
         ipv6 = "off"
         if self.config.ipv6:
             try:
-                ipv6 = self._chain_state("ip6tables")
-            except KillSwitchError:
+                ipv6, _ = self._chain_state("ip6tables")
+            except KillSwitchError as exc:
                 if ipv4 == "off":
                     raise
+                if ipv4 == "on":
+                    raise KillSwitchError(f"IPv4 traffic is blocked. For IPv6: {exc}") from exc
                 ipv6 = "unknown"
-        if "on" in (ipv4, ipv6):
-            state = "on" if ipv4 == "on" and ipv6 != "unused" else "partly"
+        if (ipv4, ipv6) == ("on", "off"):
+            state = "ipv4"
+        elif "on" in (ipv4, ipv6):
+            state = "on" if ipv4 == ipv6 else "partly"
         else:
             state = "unused" if "unused" in (ipv4, ipv6) else "off"
         status = {
             "backend": "iptables",
             "state": state,
-            "active": state == "on",
+            "active": state in ("on", "ipv4"),
             "ipv4_chain": ipv4,
             "ipv6_chain": ipv6,
         }
         if ipv4 != "off":
-            status["rules"] = self._list_chain_rules("iptables")
+            status["rules"] = rules
         return status
 
     # iptables backend (Linux)
@@ -306,14 +311,23 @@ class KillSwitch:
         tools = ["iptables", "ip6tables"] if self.config.ipv6 else ["iptables"]
         before = {}
         for tool in tools:
-            if self._chain_exists(tool, strict=True):
-                before[tool] = self._run([tool, "-S", CHAIN_NAME]).stdout.splitlines()
+            rules = self._chain_rules(tool, strict=True)
+            if rules is not None:
+                before[tool] = rules
+
+        # Before the first change: a refresh leaves the rules in place while
+        # the name is looked up, and if that fails.
+        try:
+            server_ips = self._server_ips()
+        except KillSwitchError as exc:
+            state = self._undo_enable(tools, before, changed=False)
+            raise KillSwitchError(f"{str(exc).rstrip('.')}. {state}") from exc
 
         try:
             if before:
                 logger.info("Kill-switch already active - refreshing rules")
                 self._iptables_disable(silent=True)
-            self._iptables_install()
+            self._iptables_install(server_ips)
         except KeyboardInterrupt:
             logger.warning(f"CTRL-C pressed. {self._undo_enable(tools, before)}")
             raise
@@ -323,7 +337,7 @@ class KillSwitch:
 
         logger.info("Kill-switch enabled", chain=CHAIN_NAME)
 
-    def _iptables_install(self) -> None:
+    def _server_ips(self) -> list[str]:
         server_ips: list[str] = []
         if self.config.server_host:
             try:
@@ -336,12 +350,16 @@ class KillSwitch:
             except KillSwitchError as exc:
                 logger.error("Cannot resolve VPN server for kill-switch", error=str(exc))
                 raise
+        return server_ips
 
+    def _iptables_install(self, server_ips: list[str]) -> None:
         self._install_chain("iptables", server_ips=[ip for ip in server_ips if not _is_ipv6(ip)])
         if self.config.ipv6:
             self._install_chain("ip6tables", server_ips=[ip for ip in server_ips if _is_ipv6(ip)])
 
-    def _undo_enable(self, tools: list[str], before: dict[str, list[str]]) -> str:
+    def _undo_enable(
+        self, tools: list[str], before: dict[str, list[str]], changed: bool = True
+    ) -> str:
         """After an ``enable`` that failed: put the rules back that were there
         before it, remove the others, and say how things are now."""
         failed = []
@@ -349,9 +367,10 @@ class KillSwitch:
         for tool in tools:
             try:
                 if tool in before:
-                    self._restore_chain(tool, before[tool])
-                    states.append(self._chain_state(tool))
-                elif self._chain_exists(tool, strict=True):
+                    if changed:
+                        self._restore_chain(tool, before[tool])
+                    states.append(self._chain_state(tool)[0])
+                elif changed and self._chain_exists(tool, strict=True):
                     self._remove_chain(tool)
             except (KillSwitchError, OSError) as exc:
                 failed.append(str(exc))
@@ -433,10 +452,15 @@ class KillSwitch:
         )
 
     def _run(
-        self, cmd: list[str], check: bool = True, stdin: str | None = None
+        self,
+        cmd: list[str],
+        check: bool = True,
+        stdin: str | None = None,
+        question: bool = False,
     ) -> subprocess.CompletedProcess:
         full_cmd = self._full_command(cmd)
-        logger.debug("Kill-switch running command", cmd=full_cmd)
+        if not question:
+            logger.debug("Kill-switch running command", cmd=full_cmd)
         result = subprocess.run(  # nosec
             full_cmd,
             input=stdin,
@@ -453,48 +477,39 @@ class KillSwitch:
         return result
 
     def _chain_exists(self, tool: str, strict: bool = False) -> bool:
-        """Whether the chain is there. With ``strict`` an answer that is
-        neither "yes" nor "no such chain" is an error and not a "no". Exit
-        code 1 without a text is a "no", and a tool that is not installed has
-        no chain."""
-        full_cmd = self._full_command([tool, "-nL", CHAIN_NAME])
+        return self._chain_rules(tool, strict) is not None
+
+    def _chain_rules(self, tool: str, strict: bool = False) -> list[str] | None:
+        """The rules of the chain, or None without it. With ``strict`` an
+        answer that is neither "yes" nor "no such chain" is an error and not
+        a "no". Exit code 1 without a text is a "no", and a tool that is not
+        installed has no chain."""
+        cmd = [tool, "-S", CHAIN_NAME]
         try:
-            result = subprocess.run(  # nosec
-                full_cmd,
-                capture_output=True,
-                text=True,
-                check=False,
-                env={**os.environ, "PATH": _tool_path()},
-            )
+            result = self._run(cmd, check=False, question=True)
         except FileNotFoundError:
             # iptables / ip6tables not installed on this system
-            return False
+            return None
         said = result.stderr.strip()
         no_chain = any(no in said for no in _NO_CHAIN) or (result.returncode == 1 and not said)
         if strict and result.returncode != 0 and not no_chain and _find_tool(tool):
-            raise self._cannot_tell(full_cmd, result)
-        return result.returncode == 0
+            raise self._cannot_tell(self._full_command(cmd), result)
+        return result.stdout.splitlines() if result.returncode == 0 else None
 
-    def _chain_state(self, tool: str) -> str:
+    def _chain_state(self, tool: str) -> tuple[str, list[str]]:
         """``off`` without the chain, ``on`` when it blocks, and ``unused``
-        when nothing comes to it or nothing in it blocks."""
-        if not self._chain_exists(tool, strict=True):
-            return "off"
+        when nothing comes to it or nothing in it blocks, and its rules."""
+        rules = self._chain_rules(tool, strict=True)
+        if rules is None:
+            return "off", []
         try:
-            output = self._run([tool, "-S", "OUTPUT"]).stdout.splitlines()
-            rules = self._run([tool, "-S", CHAIN_NAME]).stdout
+            output = self._run([tool, "-S", "OUTPUT"], question=True).stdout.splitlines()
         except KillSwitchError as exc:
             raise KillSwitchError(
                 f"Could not find out whether the kill switch is on: {exc}"
             ) from exc
-        blocks = "-j REJECT" in rules or "-j DROP" in rules
-        return "on" if blocks and f"-A OUTPUT -j {CHAIN_NAME}" in output else "unused"
-
-    def _list_chain_rules(self, tool: str) -> list[str]:
-        result = self._run([tool, "-S", CHAIN_NAME], check=False)
-        if result.returncode != 0:
-            return []
-        return [line for line in result.stdout.splitlines() if line.strip()]
+        blocks = any("-j REJECT" in rule or "-j DROP" in rule for rule in rules)
+        return "on" if blocks and f"-A OUTPUT -j {CHAIN_NAME}" in output else "unused", rules
 
     def _install_chain(self, tool: str, server_ips: list[str]) -> None:
         """Create the kill-switch chain and install rules."""
@@ -681,24 +696,13 @@ class KillSwitch:
     def _pf_enable(self) -> None:
         self._ensure_pfctl_available()
 
-        server_ips: list[str] = []
-        if self.config.server_host:
-            try:
-                server_ips = _resolve_server_ips(self.config.server_host)
-                logger.info(
-                    "Resolved VPN server for kill-switch",
-                    host=self.config.server_host,
-                    ips=server_ips,
-                )
-            except KillSwitchError as exc:
-                logger.error("Cannot resolve VPN server for kill-switch", error=str(exc))
-                raise
-            if all(_is_ipv6(ip) for ip in server_ips):
-                raise KillSwitchError(
-                    f"The VPN server {self.config.server_host} has no IPv4 address. On macOS the "
-                    "kill switch blocks all IPv6 traffic outside the VPN, also that to the "
-                    "server. Nothing was changed."
-                )
+        server_ips = self._server_ips()
+        if self.config.server_host and all(_is_ipv6(ip) for ip in server_ips):
+            raise KillSwitchError(
+                f"The VPN server {self.config.server_host} has no IPv4 address. On macOS the "
+                "kill switch blocks all IPv6 traffic outside the VPN, also that to the "
+                "server. Nothing was changed."
+            )
 
         rules = self._pf_render_rules(server_ips=server_ips)
 
@@ -852,7 +856,7 @@ class KillSwitch:
     def _pf_ask(self, *question: str) -> subprocess.CompletedProcess:
         """Ask pfctl. An error also if it says one and ends with 0."""
         cmd = ["pfctl", *question]
-        result = self._run(cmd, check=False)
+        result = self._run(cmd, check=False, question=True)
         says_error = any(line.startswith("pfctl:") for line in _said(result.stderr).splitlines())
         if result.returncode != 0 or says_error:
             raise self._cannot_tell(self._full_command(cmd), result)
@@ -918,8 +922,10 @@ class KillSwitch:
 
 # CLI handlers
 
+ONLY_IPV4 = "ACTIVE for IPv4, IPv6 is not blocked"
 _HEADLINES = {
     "on": "ACTIVE",
+    "ipv4": ONLY_IPV4,
     "partly": "PARTLY ON",
     "unused": "NOT IN USE",
     "off": "inactive",
@@ -965,7 +971,11 @@ def handle_killswitch_command(args) -> int:
                 return 1
             ks.enable()
             print("✓ Kill-switch enabled.")
-            print("  All non-VPN traffic will be blocked until the tunnel is up.")
+            if config.ipv6 or _backend_name() == "pf":
+                print("  All non-VPN traffic will be blocked until the tunnel is up.")
+            else:
+                print("  Non-VPN traffic over IPv4 will be blocked until the tunnel is up.")
+                print("  IPv6 traffic is not blocked (--ks-no-ipv6).")
             print("  Disable with: openconnect-saml killswitch disable")
             return 0
         elif action == "disable":

@@ -235,6 +235,13 @@ def test_rules_that_block_nothing_are_not_active(capsys, empty, broken):
     assert _rules() == empty
 
 
+def test_only_the_rules_for_ipv4_are_there(capsys):
+    _switch(ipv6=False).enable()
+    code, out = _status(capsys)
+    assert code == 0
+    assert "Kill-switch: ACTIVE for IPv4, IPv6 is not blocked" in out
+
+
 def test_only_the_rules_for_ipv6_are_left(capsys):
     _switch().enable()
     _switch(ipv6=False).disable()

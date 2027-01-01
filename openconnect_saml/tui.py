@@ -189,16 +189,17 @@ def _killswitch_state() -> str:
 def _check_killswitch_active(state: str | None = None) -> bool | None:
     """Whether the kill switch is on, and None when that is not known."""
     state = state or _killswitch_state()
-    return None if state == "unknown" else state == "on"
+    return None if state == "unknown" else state in ("on", "ipv4")
 
 
 def _killswitch_text(status) -> str | None:
     """What is shown about the kill switch, if there is something to say."""
-    from openconnect_saml.killswitch import NOT_BLOCKING
+    from openconnect_saml.killswitch import NOT_BLOCKING, ONLY_IPV4
 
     state = status.get("kill_switch_state") or ("on" if status.get("kill_switch") else "off")
     return {
         "on": "ACTIVE - non-VPN traffic is blocked",
+        "ipv4": ONLY_IPV4,
         "unknown": "unknown - could not find out",
         **NOT_BLOCKING,
     }.get(state)
