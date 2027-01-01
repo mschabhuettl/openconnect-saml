@@ -112,6 +112,8 @@ def test_ctrl_c_while_the_kill_switch_is_set_up_ends_without_a_traceback():
     "proxy",
     [
         "http://me:S3CR/3T@proxy.example.com:3128",
+        "http://me:S3CR\\3T@proxy.example.com:3128",
+        "http://CORP\\me:S3CR3T@proxy.example.com:3128",
         "http://me:S3CR#3T@proxy.example.com:3128",
         "http://me:S3CR?3T@proxy.example.com:3128",
         "http://me:S3CR3T@proxy.example.com:port",

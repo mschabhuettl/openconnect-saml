@@ -67,8 +67,8 @@ _REQUEST = re.compile(
 
 # An error about an address that could not be read quotes a part of it,
 # which can be a part of the login in it.
-_UNREAD = re.compile(r"(Failed to parse: |netloc )[^\n\x1b]*")
-_NO_HOST = " does not appear to be an IPv4"
+_UNREAD = re.compile(r"(Failed to parse: |netloc |SOCKS version from )[^\n\x1b]*")
+_NO_HOST = " does not appear to be an IPv4 or IPv6 address"
 _UNREAD_HOST = re.compile(rf"['\"][^\n\x1b]*['\"](?={_NO_HOST})")
 
 
