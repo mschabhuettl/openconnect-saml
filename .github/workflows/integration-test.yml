@@ -113,7 +113,11 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Build the test gateway
-        run: docker build -t local-gateway tests/local_gateway
+        # The first registry refuses pulls at times ("toomanyrequests"):
+        # then the same image from Docker Hub.
+        run: |
+          docker build -t local-gateway tests/local_gateway ||
+            docker build --build-arg BASE=debian:13-slim -t local-gateway tests/local_gateway
 
       - name: Run the tests
         run: docker run --rm --privileged -v "$PWD:/src:ro" local-gateway
