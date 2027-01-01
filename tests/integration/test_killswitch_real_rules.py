@@ -205,3 +205,41 @@ def test_a_refresh_that_fails_half_way_puts_the_old_rules_back(own_tools):
     with pytest.raises(KillSwitchError, match="not today.*is on again"):
         _switch(dns_servers=["192.0.2.54", "2001:db8::54"]).enable()
     assert _rules() == before
+
+
+def _status(capsys):
+    capsys.readouterr()
+    code = _command("status")
+    return code, capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        [("-F",)],  # what another program does that flushes the firewall
+        [("-D", "OUTPUT", "-j", CHAIN_NAME)],
+        [("-F", CHAIN_NAME)],
+    ],
+    ids=["all flushed", "no jump", "empty chain"],
+)
+def test_rules_that_block_nothing_are_not_active(capsys, empty, broken):
+    _switch().enable()
+    for name in TOOLS:
+        for command in broken:
+            _tool(name, *command)
+    code, out = _status(capsys)
+    assert code == killswitch.EXIT_NOT_BLOCKING
+    assert "Kill-switch: NOT IN USE" in out
+    assert "ACTIVE" not in out
+    _switch().disable()
+    assert _rules() == empty
+
+
+def test_only_the_rules_for_ipv6_are_left(capsys):
+    _switch().enable()
+    _switch(ipv6=False).disable()
+    code, out = _status(capsys)
+    assert code == killswitch.EXIT_NOT_BLOCKING
+    assert "Kill-switch: PARTLY ON" in out
+    assert "IPv4 chain: no" in out
+    assert "IPv6 chain: yes" in out

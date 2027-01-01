@@ -100,6 +100,7 @@ clicked, without the values.
 | 26 | A port for `--socks` or `--forward` cannot be opened |
 | 27 | The login was refused, or it was not completed after the password was sent |
 | 28 | `killswitch status` could not find out whether the kill-switch is on |
+| 30 | `killswitch status`: the rules are there, but not all of the traffic is blocked |
 | 130 | Stopped with Ctrl-C during the first login |
 
 Once the tunnel has started, the exit code of `openconnect` is returned.

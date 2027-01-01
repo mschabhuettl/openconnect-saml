@@ -64,7 +64,9 @@ was on before, its old rules are put back.
 
 `killswitch status` says "unknown" and ends with exit code 28 if it could
 not find out whether the kill switch is on, for example without the rights
-to ask.
+to ask. It says "NOT IN USE" or "PARTLY ON" and ends with exit code 30 if
+rules are there but do not block all of the traffic, for example because
+another program flushed the firewall. Disable it then and enable it again.
 
 ## Proxy
 

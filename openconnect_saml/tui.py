@@ -168,26 +168,40 @@ def _get_reconnect_count():
     return 0
 
 
-def _check_killswitch_active() -> bool | None:
-    """Best-effort: ask killswitch.is_active() without raising on platforms
-    that don't support it. Returns None when it could not find out, and False
-    on any other error."""
+def _killswitch_state() -> str:
+    """The ``state`` of the kill switch, as in ``KillSwitch.status``, or
+    ``unknown`` when it could not be found out. Never raises."""
     try:
         from openconnect_saml.killswitch import (
             KillSwitch,
             KillSwitchConfig,
-            KillSwitchError,
             KillSwitchNotSupported,
         )
 
         try:
-            return KillSwitch(KillSwitchConfig()).is_active()
+            return KillSwitch(KillSwitchConfig()).status()["state"]
         except KillSwitchNotSupported:
-            return False
-        except KillSwitchError:
-            return None
+            return "off"
     except Exception:  # noqa: BLE001
-        return False
+        return "unknown"
+
+
+def _check_killswitch_active(state: str | None = None) -> bool | None:
+    """Whether the kill switch is on, and None when that is not known."""
+    state = state or _killswitch_state()
+    return None if state == "unknown" else state == "on"
+
+
+def _killswitch_text(status) -> str | None:
+    """What is shown about the kill switch, if there is something to say."""
+    from openconnect_saml.killswitch import NOT_BLOCKING
+
+    state = status.get("kill_switch_state") or ("on" if status.get("kill_switch") else "off")
+    return {
+        "on": "ACTIVE - non-VPN traffic is blocked",
+        "unknown": "unknown - could not find out",
+        **NOT_BLOCKING,
+    }.get(state)
 
 
 def _collect_status_for_pid(
@@ -196,6 +210,7 @@ def _collect_status_for_pid(
     """Build a status dict for a single openconnect pid."""
     # Local mode has no interface. One that exists belongs to another VPN.
     iface = None if local else _get_vpn_interface()
+    kill_switch = _killswitch_state()
     status = {
         "connected": True,
         "pid": pid,
@@ -208,7 +223,8 @@ def _collect_status_for_pid(
         "reconnects": _get_reconnect_count(),
         "profile": profile or "default",
         "user": user or "N/A",
-        "kill_switch": _check_killswitch_active(),
+        "kill_switch": _check_killswitch_active(kill_switch),
+        "kill_switch_state": kill_switch,
         **(local or {}),
     }
 
@@ -336,10 +352,8 @@ def _print_status_plain(status):
     print(f"  Reconnects:   {status['reconnects']}")
     for label, text in _port_rows(status):
         print(f"  {label + ':':<14}{text}")
-    if status.get("kill_switch"):
-        print("  Kill-switch:  ACTIVE - non-VPN traffic is blocked")
-    elif status.get("kill_switch", False) is None:
-        print("  Kill-switch:  unknown - could not find out")
+    if text := _killswitch_text(status):
+        print(f"  Kill-switch:  {text}")
 
 
 def _print_status_rich(status):
@@ -380,10 +394,8 @@ def _print_status_rich(status):
     table.add_row("Reconnects", str(status["reconnects"]))
     for label, text in _port_rows(status):
         table.add_row(label, text)
-    if status.get("kill_switch"):
-        table.add_row("Kill-switch", "[bold red]ACTIVE - non-VPN traffic is blocked[/]")
-    elif status.get("kill_switch", False) is None:
-        table.add_row("Kill-switch", "unknown - could not find out")
+    if text := _killswitch_text(status):
+        table.add_row("Kill-switch", f"[bold red]{text}[/]")
 
     console.print(table)
 

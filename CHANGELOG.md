@@ -29,9 +29,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   says "unknown" with the reason, and ends with the new exit code 28.
   `doctor` showed the same as "inactive" and now shows a warning with the
   reason, so it ends with exit code 2 where it ended with 0 before. In
-  `openconnect-saml status` the kill switch is "unknown" then, and `null`
-  with `--json`. `doctor` also said "iptables not installed" when only
+  `openconnect-saml status` the kill switch is "unknown" then, and
+  `kill_switch` is `null` with `--json`. `doctor` also said "iptables not installed" when only
   its folder was not on the `PATH`.
+- `killswitch status`, `doctor` and `openconnect-saml status` said that
+  the kill switch was active as soon as its chain was there, also when
+  nothing was blocked because another program had removed the jump from
+  `OUTPUT` or had emptied the chain. They now say "not in use" and that
+  the traffic is not blocked. When only the rules for IPv6 were left, or
+  only one of two chains was in use, they said "inactive" or "ACTIVE".
+  They now say "partly on". In both cases `killswitch status` ends with
+  the new exit code 30. With `--ks-no-ipv6` it is "ACTIVE" as before.
+  `status --json` has the new field `kill_switch_state`: `on`, `partly`,
+  `unused`, `off` or `unknown`; `kill_switch` is `true` only for `on`.
 - Switching the kill switch on without `ip6tables` put in the rules for
   IPv4 and then failed, so the traffic stayed blocked after an error.
   Without `sudo` and `doas` it ended in a traceback. It now fails before

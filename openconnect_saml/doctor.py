@@ -614,6 +614,7 @@ def _check_killswitch_state() -> CheckResult:
             "Linux only",
         )
     from openconnect_saml.killswitch import (
+        NOT_BLOCKING,
         KillSwitch,
         KillSwitchConfig,
         KillSwitchError,
@@ -628,7 +629,15 @@ def _check_killswitch_state() -> CheckResult:
         )
     try:
         ks = KillSwitch(KillSwitchConfig())
-        if ks.is_active():
+        state = ks.status()["state"]
+        if state in NOT_BLOCKING:
+            return CheckResult(
+                "Kill-switch state",
+                STATUS_WARN,
+                NOT_BLOCKING[state],
+                hint="Run: sudo openconnect-saml killswitch disable, then enable it again",
+            )
+        if state == "on":
             return CheckResult(
                 "Kill-switch state",
                 STATUS_WARN,

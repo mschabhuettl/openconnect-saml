@@ -47,6 +47,8 @@ PF_ANCHOR_NAME = "openconnect-saml-killswitch"
 _NO_ANCHOR = ("does not exist", "DIOCGETRULES: Invalid argument")
 # The exit code of ``killswitch status`` when it could not find out.
 EXIT_UNKNOWN = 28
+# And when rules are there, but not all of the traffic is blocked.
+EXIT_NOT_BLOCKING = 30
 DEFAULT_VPN_PORT = 443
 DEFAULT_VPN_INTERFACES = ("tun+", "utun+", "ppp+")
 # pf interface globs - pf doesn't allow the iptables-style ``+`` wildcard,
@@ -185,7 +187,8 @@ class KillSwitch:
 
     def is_active(self) -> bool:
         """Check whether the kill-switch is currently installed. Raises
-        ``KillSwitchError`` when that could not be found out."""
+        ``KillSwitchError`` when that could not be found out. Whether the
+        rules are also in use is in ``status``."""
         _platform_check()
         if _backend_name() == "pf":
             return self._pf_is_active()
@@ -193,28 +196,37 @@ class KillSwitch:
 
     def status(self) -> dict:
         """Return a dict describing the current kill-switch state. Raises
-        ``KillSwitchError`` when that could not be found out."""
+        ``KillSwitchError`` when that could not be found out.
+
+        ``state`` is ``on``, ``off``, ``unused`` (rules are there, but block
+        nothing) or ``partly`` (only one of IPv4 and IPv6 is blocked, and not
+        because there are no rules for IPv6, as with ``--ks-no-ipv6``)."""
         _platform_check()
         if _backend_name() == "pf":
             return self._pf_status()
-        active = self.is_active()
-        ipv6_chain: bool | None = False
+        ipv4 = self._chain_state("iptables")
+        ipv6 = "off"
         if self.config.ipv6:
             try:
-                ipv6_chain = self._chain_exists("ip6tables", strict=True)
+                ipv6 = self._chain_state("ip6tables")
             except KillSwitchError:
-                if not active:
+                if ipv4 == "off":
                     raise
-                ipv6_chain = None
-        state = {
+                ipv6 = "unknown"
+        if "on" in (ipv4, ipv6):
+            state = "on" if ipv4 == "on" and ipv6 != "unused" else "partly"
+        else:
+            state = "unused" if "unused" in (ipv4, ipv6) else "off"
+        status = {
             "backend": "iptables",
-            "active": active,
-            "ipv4_chain": active,
-            "ipv6_chain": ipv6_chain,
+            "state": state,
+            "active": state == "on",
+            "ipv4_chain": ipv4,
+            "ipv6_chain": ipv6,
         }
-        if state["active"]:
-            state["rules"] = self._list_chain_rules("iptables")
-        return state
+        if ipv4 != "off":
+            status["rules"] = self._list_chain_rules("iptables")
+        return status
 
     # iptables backend (Linux)
 
@@ -373,6 +385,21 @@ class KillSwitch:
                 f"failed (exit {result.returncode}): {said}"
             )
         return result.returncode == 0
+
+    def _chain_state(self, tool: str) -> str:
+        """``off`` without the chain, ``on`` when it blocks, and ``unused``
+        when nothing comes to it or nothing in it blocks."""
+        if not self._chain_exists(tool, strict=True):
+            return "off"
+        try:
+            output = self._run([tool, "-S", "OUTPUT"]).stdout.splitlines()
+            rules = self._run([tool, "-S", CHAIN_NAME]).stdout
+        except KillSwitchError as exc:
+            raise KillSwitchError(
+                f"Could not find out whether the kill switch is on: {exc}"
+            ) from exc
+        blocks = "-j REJECT" in rules or "-j DROP" in rules
+        return "on" if blocks and f"-A OUTPUT -j {CHAIN_NAME}" in output else "unused"
 
     def _list_chain_rules(self, tool: str) -> list[str]:
         result = self._run([tool, "-S", CHAIN_NAME], check=False)
@@ -644,6 +671,7 @@ class KillSwitch:
         rules = self._pf_rules(strict=True)
         return {
             "backend": "pf",
+            "state": "on" if rules else "off",
             "active": bool(rules),
             "anchor": PF_ANCHOR_NAME,
             "rules": rules,
@@ -651,6 +679,19 @@ class KillSwitch:
 
 
 # CLI handlers
+
+_HEADLINES = {
+    "on": "ACTIVE",
+    "partly": "PARTLY ON",
+    "unused": "NOT IN USE",
+    "off": "inactive",
+}
+_CHAIN = {"on": "yes", "off": "no", "unused": "there, but not in use", "unknown": "unknown"}
+# What is wrong in the two states between on and off, for all that show it.
+NOT_BLOCKING = {
+    "partly": "only partly on: some of the traffic is NOT blocked",
+    "unused": "chain there, but not in use: traffic is NOT blocked",
+}
 
 
 def handle_killswitch_command(args) -> int:
@@ -700,21 +741,21 @@ def handle_killswitch_command(args) -> int:
                 print(f"  {exc}")
                 return EXIT_UNKNOWN
             backend = state.get("backend", "iptables")
-            if state["active"]:
-                print(f"Kill-switch: ACTIVE  ({backend})")
+            print(f"Kill-switch: {_HEADLINES[state['state']]}  ({backend})")
+            if state["state"] in NOT_BLOCKING:
+                print(f"  {NOT_BLOCKING[state['state']]}")
+                print("  Run 'openconnect-saml killswitch disable', then enable it again.")
+            if state["state"] != "off":
                 if backend == "iptables":
-                    print(f"  IPv4 chain: {'yes' if state.get('ipv4_chain') else 'no'}")
-                    ipv6_chain = {True: "yes", None: "unknown"}.get(state["ipv6_chain"], "no")
-                    print(f"  IPv6 chain: {ipv6_chain}")
+                    print(f"  IPv4 chain: {_CHAIN[state['ipv4_chain']]}")
+                    print(f"  IPv6 chain: {_CHAIN[state['ipv6_chain']]}")
                 else:
                     print(f"  pf anchor: {state.get('anchor', PF_ANCHOR_NAME)}")
                 if state.get("rules"):
                     print("  Rules:")
                     for rule in state["rules"]:
                         print(f"    {rule}")
-            else:
-                print(f"Kill-switch: inactive  ({backend})")
-            return 0
+            return EXIT_NOT_BLOCKING if state["state"] in NOT_BLOCKING else 0
         else:
             print(f"Unknown killswitch action: {action}")
             return 1

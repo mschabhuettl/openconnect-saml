@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from openconnect_saml.killswitch import (
+    CHAIN_NAME,
     KillSwitch,
     KillSwitchConfig,
     KillSwitchError,
@@ -396,6 +397,9 @@ class FakeTables:
             if not self.jumps[tool]:
                 return _mk(1, "", f"{tool}: Bad rule (does a matching rule exist?).")
             self.jumps[tool] -= 1
+        elif what == "-S" and rest == ("OUTPUT",):
+            jumps = [f"-A OUTPUT -j {CHAIN_NAME}"] * self.jumps[tool]
+            return _mk(0, "\n".join(["-P OUTPUT ACCEPT", *jumps]) + "\n")
         elif rules is None:
             return _mk(1, "", f"{tool}: No chain/target/match by that name.")
         elif what == "-F":
@@ -727,3 +731,71 @@ class TestPfThatFails:
             ["-F", "all"],
             ["openconnect-saml-killswitch", "-sr"],
         ]
+
+
+class TestChainThatBlocksNothing:
+    """A chain that is there is not yet a kill switch that is on."""
+
+    def _status(self, capsys):
+        args = MagicMock(killswitch_action="status", ks_sudo="sudo", ks_no_ipv6=False)
+        return handle_killswitch_command(args), capsys.readouterr().out
+
+    def test_on(self, tables, capsys):
+        _switch().enable()
+        assert _switch().status()["state"] == "on"
+        code, out = self._status(capsys)
+        assert code == 0
+        assert "Kill-switch: ACTIVE" in out
+
+    def test_without_the_jump(self, tables, capsys):
+        _switch().enable()
+        tables.jumps = {"iptables": 0, "ip6tables": 0}
+        assert _switch().status()["active"] is False
+        code, out = self._status(capsys)
+        assert code == 30
+        assert "traffic is NOT blocked" in out
+        assert "ACTIVE" not in out
+        assert "killswitch disable" in out
+
+    def test_without_a_rule_that_blocks(self, tables, capsys):
+        _switch().enable()
+        for rules in tables.rules.values():
+            rules.clear()
+        code, out = self._status(capsys)
+        assert code == 30
+        assert "traffic is NOT blocked" in out
+
+    def test_disable_still_removes_such_a_chain(self, tables):
+        _switch().enable()
+        tables.jumps = {"iptables": 0, "ip6tables": 0}
+        _switch().disable()
+        assert tables.rules == {"iptables": None, "ip6tables": None}
+
+    @pytest.mark.parametrize("gone", ["chain", "jump"])
+    @pytest.mark.parametrize("tool", ["iptables", "ip6tables"])
+    def test_only_one_of_the_two_blocks(self, tables, capsys, tool, gone):
+        _switch().enable()
+        tables.jumps[tool] = 0
+        if gone == "chain":
+            tables.rules[tool] = None
+        code, out = self._status(capsys)
+        if (tool, gone) == ("ip6tables", "chain"):
+            # As with --ks-no-ipv6, which is asked for.
+            assert code == 0
+            assert "Kill-switch: ACTIVE" in out
+            assert "IPv6 chain: no" in out
+            return
+        assert code == 30
+        assert "Kill-switch: PARTLY ON" in out
+        assert "ACTIVE" not in out
+        here, other = ("IPv4", "IPv6") if tool == "iptables" else ("IPv6", "IPv4")
+        shown = {"chain": "no", "jump": "there, but not in use"}[gone]
+        assert f"{here} chain: {shown}\n" in out
+        assert f"{other} chain: yes\n" in out
+
+    def test_a_question_about_output_that_fails_is_unknown(self, tables, capsys):
+        _switch().enable()
+        tables.refuse = lambda command: _mk(4, "", "not today") if "OUTPUT" in command else None
+        code, out = self._status(capsys)
+        assert code == 28
+        assert "not today" in out
