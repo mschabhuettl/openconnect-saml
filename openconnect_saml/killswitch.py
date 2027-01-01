@@ -24,6 +24,7 @@ Design goals:
 from __future__ import annotations
 
 import ipaddress
+import os
 import platform
 import shutil
 import socket
@@ -223,8 +224,10 @@ class KillSwitch:
         for tool in ("iptables", "ip6tables" if self.config.ipv6 else None):
             if not tool:
                 continue
-            # Where ip6tables is not installed, there is nothing of it to remove.
-            if not shutil.which(tool):
+            # Where ip6tables is not installed, there is nothing of it to
+            # remove. sudo also looks where a user's PATH may not.
+            path = os.environ.get("PATH", os.defpath) + ":/usr/local/sbin:/usr/sbin:/sbin"
+            if not shutil.which(tool, path=path):
                 continue
             # A refresh goes on to put the rules back whatever the answer.
             if self._chain_exists(tool, strict=not silent):

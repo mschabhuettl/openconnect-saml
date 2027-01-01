@@ -276,7 +276,7 @@ class TestDisableThatCouldNotAsk:
             asked.append(command[1])
             return MagicMock(returncode=0, stdout="", stderr="")
 
-        def which(tool):
+        def which(tool, path=None):
             return None if tool == "ip6tables" else f"/usr/sbin/{tool}"
 
         with (
@@ -299,6 +299,22 @@ class TestDisableThatCouldNotAsk:
     def test_disable_takes_a_missing_table_for_no_chain(self, _system, _which, stderr):
         with self._answer(1, stderr):
             KillSwitch(KillSwitchConfig(sudo="sudo")).disable()
+
+    @patch("openconnect_saml.killswitch.platform.system", return_value="Linux")
+    def test_ip6tables_is_looked_for_where_sudo_finds_it(self, _system, monkeypatch, tmp_path):
+        monkeypatch.setenv("PATH", str(tmp_path))
+        looked = {}
+
+        def which(tool, path=None):
+            looked[tool] = path
+            return f"/usr/sbin/{tool}"
+
+        with (
+            self._answer(1, "iptables: No chain/target/match by that name."),
+            patch("openconnect_saml.killswitch.shutil.which", which),
+        ):
+            KillSwitch(KillSwitchConfig(sudo="sudo")).disable()
+        assert "/usr/sbin" in looked["ip6tables"].split(":")
 
     @patch("openconnect_saml.killswitch.shutil.which", return_value="/usr/sbin/iptables")
     @patch("openconnect_saml.killswitch.platform.system", return_value="Linux")

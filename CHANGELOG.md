@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its own traceback only.
 - A path given for AnyConnect profiles that is neither a file nor a
   folder ended with the name of the path as the exit value. It now ends
-  with the message "No profile file found" and exit code 17.
+  with exit code 17, and the message names the path.
 
 ## [0.34.2] – 2027-01-01
 
