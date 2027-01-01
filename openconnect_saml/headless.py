@@ -13,6 +13,7 @@ Falls back from automatic → callback when the flow can't be automated
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import html
 import re
 import secrets
@@ -1896,6 +1897,12 @@ class HeadlessAuthenticator:
                 if secrets.compare_digest(asked, path.encode()):
                     return True
                 self.send_error(404)
+                # What was sent along is read, or the connection can end
+                # before the sender has read the answer.
+                length = self.headers.get("Content-Length", "")
+                if length.isascii() and length.isdigit():
+                    with contextlib.suppress(OSError, ValueError):
+                        self.rfile.read(min(int(length), 65536))
                 return False
 
             def do_GET(self):

@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--headless` did not see that a login had come back to the gateway if
   the gateway wrote its address in another way than the page it came
   back to, with capitals in the host name or with `:443` written out.
+- While `--headless` waits for a cookie handed over from your own
+  browser, the data of a request to a wrong address of its local port is
+  now read (up to 64 KiB) before the connection is closed. Before, the
+  connection could end while the sender was still sending, which on
+  Windows gave the sender an error where it should get "not found".
+  Nothing was taken from such a request before, and nothing is now.
 
 ## [0.34.0] – 2026-12-31
 
