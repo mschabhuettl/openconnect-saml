@@ -67,10 +67,10 @@ openconnect-saml --server vpn.example.com --proxy http://proxy.example.com:8080
 `openconnect`.
 
 A proxy that asks for a login takes it in the address:
-`http://user:password@proxy.example.com:8080`. Write a `/`, `#`, `?`, `@`,
-`[` or `]` in the user name or password encoded (`%2F`, `%23`, `%3F`,
-`%40`, `%5B`, `%5D`), here and in a proxy variable of the environment
-such as `HTTPS_PROXY`. From 0.34.2 an address given with `--proxy` that
+`http://user:password@proxy.example.com:8080`. Write a `/`, `\`, `#`, `?`,
+`@`, `[` or `]` in the user name or password encoded (`%2F`, `%5C`, `%23`,
+`%3F`, `%40`, `%5B`, `%5D`), here and in a proxy variable of the
+environment such as `HTTPS_PROXY`. From 0.34.2 an address given with `--proxy` that
 cannot be read ends the program with exit code 2 before anything is sent.
 
 ## Old gateways: `--ssl-legacy`
