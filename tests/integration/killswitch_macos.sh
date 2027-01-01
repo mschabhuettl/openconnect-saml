@@ -11,7 +11,10 @@ set -u
 ANCHOR=openconnect-saml-killswitch
 ALLOWED=1.1.1.1
 OTHER=1.0.0.1
-LOG=$(mktemp)
+DIR=$(mktemp -d)
+LOG=$DIR/log
+PROBLEMS=$DIR/problems
+touch "$PROBLEMS"
 
 reach() {
     if curl --silent --output /dev/null --max-time 5 "https://$1/"; then
@@ -21,54 +24,137 @@ reach() {
     fi
 }
 
+# The loaded rules and whether pf is on, without the time it has been on.
+snapshot() {
+    echo "[main rule set]"
+    sudo pfctl -sr 2>/dev/null
+    echo "[translation rules]"
+    sudo pfctl -sn 2>/dev/null
+    echo "[anchor]"
+    sudo pfctl -a "$ANCHOR" -sr 2>/dev/null
+    echo "[status]"
+    sudo pfctl -si 2>/dev/null | awk '/^Status:/ { print $1, $2 }'
+}
+
+# Only shown, not compared: it is not known whether this pfctl has all of it.
+more() {
+    echo "[dummynet rules]"
+    sudo pfctl -s dummynet
+    echo "[who asked for pf]"
+    sudo pfctl -s References
+    echo "[flags of lo0]"
+    sudo pfctl -v -s Interfaces -i lo0
+}
+
+# Opens the network again, whatever state the rules are in.
+reopen() {
+    sudo pfctl -d
+    sudo pfctl -f /etc/pf.conf
+    sudo pfctl -a "$ANCHOR" -F rules
+}
+
+# Whatever happens below, the network is open again after a minute.
+start_watchdog() {
+    (sleep 60; touch "$DIR/watchdog"; reopen) >/dev/null 2>&1 &
+    watchdog=$!
+}
+
+killswitch() {
+    echo "--- killswitch $*"
+    openconnect-saml killswitch "$@"
+    rc=$?
+    echo "exit code: $rc"
+}
+
+# expect CODE WHAT: the last command must have ended with this code.
+expect() {
+    [ "$rc" -eq "$1" ] || echo "$2 ended with $rc instead of $1" >>"$PROBLEMS"
+}
+
+# same FILE FILE WHEN: the state must be as it was.
+same() {
+    if diff "$1" "$2"; then
+        echo "$3: all as before"
+    else
+        echo "$3: pf is not as it was before" >>"$PROBLEMS"
+    fi
+}
+
 sw_vers
+echo "--- /etc/pf.conf"
+cat /etc/pf.conf
+echo "--- interfaces"
+ifconfig -l
+echo "--- pf before"
+snapshot | tee "$DIR/before"
+more 2>&1
 before_allowed=$(reach "$ALLOWED")
 before_other=$(reach "$OTHER")
 echo "before: allowed server $before_allowed, other address $before_other"
-sudo pfctl -si 2>/dev/null | head -1
 
-# Whatever happens below, the rules go away after a minute.
-(sleep 60; sudo pfctl -a "$ANCHOR" -F all) >/dev/null 2>&1 &
-watchdog=$!
-
+start_watchdog
 {
-    echo "--- killswitch enable"
-    openconnect-saml killswitch enable --server "$ALLOWED"
-    enable_rc=$?
-    echo "exit code of enable: $enable_rc"
-    echo "--- killswitch status"
-    openconnect-saml killswitch status
-    echo "exit code of status: $?"
-    echo "--- pfctl -si"
-    sudo pfctl -si | head -1
-    echo "--- pfctl -sr (main rule set)"
-    sudo pfctl -sr
-    echo "--- pfctl -a $ANCHOR -sr"
-    sudo pfctl -a "$ANCHOR" -sr
+    echo "=== 1. pf as it was"
+    killswitch enable --server "$ALLOWED"
+    enable_rc=$rc
+    killswitch status
+    expect 0 "status while it is on"
+    echo "--- pf while it is on"
+    snapshot
+    more
     echo "--- connections while the kill switch says it is on"
     during_allowed=$(reach "$ALLOWED")
     during_other=$(reach "$OTHER")
     echo "allowed server $during_allowed, other address $during_other"
-    echo "--- killswitch disable"
-    openconnect-saml killswitch disable
-    echo "exit code of disable: $?"
-    echo "--- pfctl -a $ANCHOR -sr after disable"
-    sudo pfctl -a "$ANCHOR" -sr
+    killswitch enable --server "$ALLOWED"
+    expect 0 "a second enable"
+    killswitch disable
+    expect 0 disable
+    echo "--- pf after disable"
+    snapshot | tee "$DIR/after"
+    more
+    same "$DIR/before" "$DIR/after" "after disable"
+    killswitch status
+    expect 0 "status after disable"
 } >"$LOG" 2>&1
-
 kill "$watchdog" 2>/dev/null
+
+start_watchdog
+{
+    echo "=== 2. pf on before, and the main rule set loaded anew meanwhile"
+    sudo pfctl -e
+    snapshot >"$DIR/before2"
+    killswitch enable --server "$ALLOWED"
+    expect 0 "enable with pf on"
+    sudo pfctl -f /etc/pf.conf
+    killswitch status
+    expect 30 "status without the reference"
+    killswitch disable
+    expect 0 "disable without the reference"
+    snapshot | tee "$DIR/after2"
+    same "$DIR/before2" "$DIR/after2" "after disable with pf on before"
+} >>"$LOG" 2>&1
+kill "$watchdog" 2>/dev/null
+reopen >/dev/null 2>&1
+
 cat "$LOG"
 echo "after: allowed server $(reach "$ALLOWED"), other address $(reach "$OTHER")"
 
 if [ "$before_allowed" != reached ] || [ "$before_other" != reached ]; then
-    echo "RESULT: no answer, an address was not reachable before the test"
+    echo "RESULT: inconclusive, an address was not reachable before the test"
+    exit 1
+elif [ -e "$DIR/watchdog" ]; then
+    echo "RESULT: inconclusive, it took too long and the watchdog opened the network"
     exit 1
 elif [ "$enable_rc" -ne 0 ]; then
     echo "RESULT: enable failed, see its message above"
     exit 1
-elif [ "$during_allowed" = reached ] && [ "$during_other" = "not reached" ]; then
-    echo "RESULT: the kill switch blocks"
-else
+elif [ "$during_allowed" != reached ] || [ "$during_other" != "not reached" ]; then
     echo "RESULT: the kill switch does NOT block as it says"
     exit 1
+elif [ -s "$PROBLEMS" ]; then
+    echo "RESULT: the kill switch blocks, but:"
+    cat "$PROBLEMS"
+    exit 1
 fi
+echo "RESULT: the kill switch blocks, and disable brings everything back"

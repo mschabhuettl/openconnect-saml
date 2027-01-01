@@ -16,7 +16,7 @@ jobs:
   pf:
     name: Kill switch with real pf
     runs-on: macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v7
 
@@ -34,5 +34,7 @@ jobs:
       - name: Switch off whatever is left
         if: always()
         run: |
-          sudo pfctl -a openconnect-saml-killswitch -F all || true
+          sudo pfctl -d || true
+          sudo pfctl -f /etc/pf.conf || true
+          sudo pfctl -a openconnect-saml-killswitch -F rules || true
           sudo pfctl -sr || true
