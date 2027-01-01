@@ -5,7 +5,7 @@ import enum
 import logging
 import os
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import structlog
 from requests.adapters import HTTPAdapter
@@ -1404,8 +1404,12 @@ def _check_proxy(args):
     try:
         address = prepend_scheme_if_needed(proxy, "http")
         parsed = parse_url(address)
-        # An "@" after the host means that the login was cut in two.
-        unreadable = not parsed.host or "@" in f"{parsed.path}{parsed.query}{parsed.fragment}"
+        # An "@" after the host, encoded or not, means that the login was
+        # cut in two. A "%" in the name of a host means that the login was
+        # read as a part of it; only the zone of an IPv6 address has one.
+        rest = unquote(f"{parsed.path}{parsed.query}{parsed.fragment}")
+        host = parsed.host or ""
+        unreadable = not host or "@" in rest or ("%" in host and not host.startswith("["))
         urlsplit(proxy).port  # noqa: B018
         HTTPAdapter().proxy_manager_for(address)
     except InvalidSchema:
@@ -1417,7 +1421,8 @@ def _check_proxy(args):
         sys.stderr.write(
             "openconnect-saml: error: the address given with --proxy cannot be read. "
             "Check its scheme (http://, socks5://, socks4://), host and port, and write "
-            "a / # ? @ [ or ] in its user name or password as %2F %23 %3F %40 %5B or %5D\n"
+            "a / \\ # ? @ [ or ] in its user name or password as "
+            "%2F %5C %23 %3F %40 %5B or %5D\n"
         )
         raise SystemExit(2)
 

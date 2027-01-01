@@ -81,6 +81,14 @@ def test_address_without_a_query_is_unchanged(text):
             "ValueError: (not shown) does not appear to be an IPv4 or IPv6 address",
         ),
         (
+            "ValueError: Unable to determine SOCKS version from socks://me:12/s3cr@h:1\nnext",
+            "ValueError: Unable to determine SOCKS version from (not shown)\nnext",
+        ),
+        (
+            "Invalid network in --route: '10.0.0.0/33' does not appear to be an IPv4 or IPv6 network",
+            "Invalid network in --route: '10.0.0.0/33' does not appear to be an IPv4 or IPv6 network",
+        ),
+        (
             """ValueError: "s3'cr" does not appear to be an IPv4 or IPv6 address""",
             "ValueError: (not shown) does not appear to be an IPv4 or IPv6 address",
         ),
@@ -310,11 +318,11 @@ def test_doctor_names_the_gateway_without_the_query_when_it_answers_oddly(monkey
 
 def test_error_nobody_caught_is_shown_without_the_query(capsys):
     try:
-        raise ValueError(f"Unable to determine SOCKS version from socks://me:{MARKER}@h.example")
+        raise ValueError(f"No answer from socks5://me:{MARKER}@h.example")
     except ValueError:
         redact.show_uncaught(*sys.exc_info())
     written = capsys.readouterr().err
-    assert "ValueError: Unable to determine SOCKS version from socks://h.example" in written
+    assert "ValueError: No answer from socks5://h.example" in written
     assert "Traceback" in written and MARKER not in written
 
 

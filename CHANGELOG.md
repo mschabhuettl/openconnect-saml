@@ -7,21 +7,107 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.2] – 2027-01-01
+
+A security fix for the address of a proxy that holds a login and is not
+written correctly, and a correction for `history clear`. Nothing changes
+for a login or a connection that worked before. An address given with
+`--proxy` that cannot be read now ends the program with exit code 2
+before the login. Before, it failed at the first request with exit code
+4 or a traceback, and with exit code 4 a command given with `--on-error`
+was run; now it is not. If you use a proxy with a user name and a
+password, read "Security".
+
+### Security
+
+- **A part of a proxy password could be written to the log, or sent in
+  a name lookup.** This needs a proxy with a login, given with `--proxy`
+  or in a proxy variable of the environment (`HTTPS_PROXY`,
+  `ALL_PROXY`), whose user name or password holds a `/`, `#`, `?` or
+  `\` that is not encoded (also the `\` in `DOMAIN\user`). The HTTP
+  library then reads the address wrongly. The first request of the
+  login failed, and the ERROR line about it, at the default log level,
+  could quote the user name and the password up to that sign ("Request
+  error: Failed to parse: ... is not a valid host or port"). With a
+  proxy variable, `doctor` showed the same text. With some forms, a
+  part of the login was taken for the name of the proxy, looked up in
+  the DNS and named in the error: the user name, or the part of the
+  password between an `@` and such a sign. Digits at the start of the
+  password could be shown as the port. With a `socks5://` address and a
+  sign that only looks like one of these, such as a full-width slash,
+  the whole login stood in a traceback. With `socks://` it could stand
+  there as well. With a `[` and a `]` in the password, the part between
+  them could stand in a traceback, depending on the version of Python.
+  All versions up to 0.34.1 are affected.
+  An address given with `--proxy` is now checked before anything is
+  sent. One that cannot be read, or that would be read as another host
+  than the one meant, ends the program with exit code 2 and a message
+  that does not show it. An address that starts with `socks://` (before:
+  a traceback) gets that message too. With the exceptions under "Not
+  verified", the text of an error about an address that could not be
+  read is no longer quoted, in the log, in the output of `doctor` and in
+  a traceback.
+  What to do: write such a sign in the user name or password of a proxy
+  address encoded: `%2F` for `/`, `%23` for `#`, `%3F` for `?`, `%5C`
+  for `\`, and also `%40` for `@`, `%5B` for `[`, `%5D` for `]`. If
+  your proxy address has no such sign in its user name or password, and
+  none that only looks like one, and does not start with `socks://`,
+  and the `@` before the host is not written as `%40`, you need to do
+  nothing more. Otherwise look at every log, traceback and
+  output of `doctor` that you posted or that others can read, for
+  "Failed to parse:", "connect to proxy", "netloc", "SOCKS version" and
+  "does not appear to be an IPv4". If a part of the password
+  is there, also as a host name or a port, change the password and
+  delete the post, or remove that part from it and, on GitHub, from its
+  edit history as well. If the password holds an `@` and after it a
+  `/`, `#`, `?` or `\`, a part of it may have been sent in a name
+  lookup: change it in any case. Do so as well if the `@` before the
+  host was written as `%40`: then the whole login may have been looked
+  up and shown.
+
 ### Fixed
 
-- An address given with `--proxy` that cannot be read, or that would be
-  read as another host than the one meant, now ends the program at once
-  with exit code 2 and a message that says how to write it: check
-  scheme, host and port, and encode a `/`, `#`, `?`, `@`, `[` or `]` in
-  the user name or password (`%2F`, `%23`, `%3F`, `%40`, `%5B`, `%5D`).
-  Before, the login was started and failed at its first request, or, as
-  with an address that starts with `socks://`, ended in a traceback.
-  The text of an error about an address that could not be read, also
-  one from a proxy variable of the environment, no longer quotes a part
-  of that address.
 - `openconnect-saml history clear` also deletes `history.jsonl.old`, the
   file with older entries that is kept beside the history once it has
   grown beyond 512 KB. Before, that file stayed.
+
+### Not verified
+
+- The code of this version was tried at one real gateway before the
+  release, not with the released package: one login with `--headless`,
+  without a proxy and without a tunnel, went through as before. No
+  proxy was used there.
+- The check of `--proxy` and the error texts were only tried in the
+  tests and by hand on one Linux machine, with addresses that lead
+  nowhere and against a stand-in proxy on the same machine. No real
+  proxy with a login was used, and nothing was tried on macOS or
+  Windows by a person.
+- Limits: only `--proxy` is checked, a proxy variable of the
+  environment is not. If such a variable holds a login with a sign that
+  is not encoded, the HTTP library still reads it wrongly, and a part
+  of the login can still be looked up in the DNS and shown in the
+  error: the user name and the digits after it, if the password starts
+  with digits before a `/`, `#`, `?` or `\`
+  (`http://user:12/rest@proxy`); the part of the password between an
+  `@` and such a sign (`b` in `http://user:a@b/c@proxy`); the user name
+  up to such a sign in it. A variable that starts with `socks://` ends
+  in a traceback or an error line; the address is not shown in it,
+  except what follows a line break in it. Write these signs encoded
+  there as well, and `socks5://` instead of `socks://`.
+- Write the `:` and the `@` that separate user name, password and host
+  as they are. An address given with `--proxy` in which that `@` is
+  written as `%40` is refused like the others; in a proxy variable the
+  whole login can then be taken for the name of the proxy, looked up
+  and shown.
+- Three made-up forms of `--proxy` are still not recognised, all with a
+  password that starts with digits before a `/`: the `@` before the
+  host encoded twice (`%2540`), a full-width `＠` in its place, and
+  `/..` after the host. The user name is then taken for the name of the
+  proxy, looked up and shown. No part of the password is.
+- What you give to openconnect after `--`, such as `-- --proxy ...`, is
+  not checked. openconnect gets the address of the proxy, login
+  included, on its command line, where other users of the machine may
+  see it in the process list.
 
 ## [0.34.1] – 2027-01-01
 
