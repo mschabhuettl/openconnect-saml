@@ -52,27 +52,37 @@ def terminal(monkeypatch):
     monkeypatch.setattr("openconnect_saml.headless._has_terminal", lambda: True)
 
 
+FIREWALL = ("iptables", "ip6tables", "pfctl")
+
+
+def _name(word):
+    return os.path.basename(word)
+
+
 @pytest.fixture(autouse=True)
 def _no_real_firewall(monkeypatch):
     """Keep the tests away from the firewall of the machine that runs them:
     a test that does not put its own answer in the place of ``iptables`` or
     ``pfctl`` must not ask the real one, with or without ``sudo``: for such a
     test the tool is not installed, on every machine. A stand-in script of
-    that name in a folder of the test is not the real one. The tests with
-    real rules run in a network namespace of their own and say so."""
-    if os.environ.get("OPENCONNECT_SAML_NETNS"):
-        return
+    that name in a folder of the test is not the real one, unless the real
+    ``sudo`` would look for it: that one has a PATH of its own. Programs that
+    a test starts are kept away by ``tests/integration/no_firewall.py``. The
+    tests with real rules put their own fixture in the place of this one."""
     real = subprocess.run
     system = ("/usr/", "/sbin/", "/bin/", "/opt/")
 
     def run(command, *args, **kwargs):
-        words = [str(word) for word in command] if isinstance(command, (list, tuple)) else []
+        listed = isinstance(command, (list, tuple))
+        words = [str(word) for word in command] if listed else str(command).split()
         path = (kwargs.get("env") or os.environ).get("PATH")
-        found = [shutil.which(word, path=path) or "" for word in words[:2]]
-        asks = any(
-            os.path.basename(word) in ("iptables", "ip6tables", "pfctl") for word in words[:2]
-        )
-        if asks and found and os.path.realpath(found[0]).startswith(system):
+
+        def is_real(names):
+            found = [shutil.which(word, path=path) for word in words if _name(word) in names]
+            return any(not file or os.path.realpath(file).startswith(system) for file in found)
+
+        asks = any(_name(word) in FIREWALL for word in words)
+        if asks and (is_real(FIREWALL) or is_real(("sudo", "doas"))):
             raise FileNotFoundError(f"kept from the real firewall: {words}")
         return real(command, *args, **kwargs)
 

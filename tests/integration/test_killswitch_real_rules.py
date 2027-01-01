@@ -1,7 +1,8 @@
 """The kill switch with real ``iptables`` and ``ip6tables``.
 
 Only for a private network namespace, where the rules reach nothing else, and
-only as root. Skipped everywhere else. To run it:
+only as root. Skipped without ``OPENCONNECT_SAML_NETNS=1``; with it, anything
+else than that is a failure. To run it:
 
     sudo unshare -n env OPENCONNECT_SAML_NETNS=1 "PATH=$PATH:/usr/sbin:/sbin" \\
         "$(command -v python)" -B -m pytest -p no:cacheprovider \\
@@ -21,22 +22,6 @@ import pytest
 from openconnect_saml import killswitch
 from openconnect_saml.killswitch import CHAIN_NAME, KillSwitch, KillSwitchConfig, KillSwitchError
 
-
-def _in_private_namespace() -> bool:
-    return (
-        sys.platform == "linux"
-        and os.environ.get("OPENCONNECT_SAML_NETNS") == "1"
-        and os.geteuid() == 0
-        # The variable alone is not enough: this must not be the host's network.
-        and os.readlink("/proc/self/ns/net") != os.readlink("/proc/1/ns/net")
-    )
-
-
-pytestmark = pytest.mark.skipif(
-    not _in_private_namespace(),
-    reason="Needs root in a private network namespace and OPENCONNECT_SAML_NETNS=1",
-)
-
 TOOLS = ("iptables", "ip6tables")
 JUMP = f"-A OUTPUT -j {CHAIN_NAME}"
 # For documentation (RFC 5737 and RFC 3849): no name is looked up.
@@ -52,18 +37,33 @@ def _rules():
     return {name: _tool(name, "-S").splitlines() for name in TOOLS}
 
 
+@pytest.fixture(scope="module", autouse=True)
+def namespace():
+    """The variable alone is not enough: this must not be the host's network."""
+    if not os.environ.get("OPENCONNECT_SAML_NETNS"):
+        pytest.skip("Only with OPENCONNECT_SAML_NETNS=1 in a private network namespace")
+    if sys.platform != "linux" or os.geteuid() != 0:
+        pytest.fail("Not root on Linux")
+    if os.readlink("/proc/self/ns/net") == os.readlink("/proc/1/ns/net"):
+        pytest.fail("Not in a network namespace of its own")
+
+
 @pytest.fixture(autouse=True)
-def empty():
-    """The rules of the namespace, which are empty before and after each test."""
+def _no_real_firewall():
+    """In the place of the one in ``tests/conftest.py``: here it is the real one."""
 
-    def clear():
-        for name in TOOLS:
-            _tool(name, "-F")
-            _tool(name, "-X")
 
-    clear()
-    yield _rules()
-    clear()
+@pytest.fixture(autouse=True)
+def empty(namespace):
+    """The rules of the namespace. There must be none before a test, so that
+    nothing but what the test put in is removed after it."""
+    rules = _rules()
+    if any(not line.startswith("-P ") for lines in rules.values() for line in lines):
+        pytest.fail(f"There are rules already: {rules}")
+    yield rules
+    for name in TOOLS:
+        _tool(name, "-F")
+        _tool(name, "-X")
 
 
 def _switch(**settings):
