@@ -243,6 +243,14 @@ def test_clear_history_takes_the_older_entries_along(tmp_state_home):
     assert not older.exists()
 
 
+def test_clear_history_deletes_both_files(tmp_state_home):
+    history.log_event("connected", "vpn.example.com")
+    older = history.history_path().with_suffix(".jsonl.old")
+    older.write_text("{}\n")
+    assert history.clear_history() is True
+    assert not older.exists() and not history.history_path().exists()
+
+
 def test_history_file_permissions(tmp_state_home):
     history.log_event("connected", "vpn.example.com")
     path = history.history_path()

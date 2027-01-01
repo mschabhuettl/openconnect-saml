@@ -215,16 +215,16 @@ def _timestamp_after(ts: str | None, cutoff: datetime) -> bool:
 def clear_history() -> bool:
     """Delete the history file and the older entries kept beside it.
 
-    Returns True if either existed, False otherwise."""
+    Returns True if anything was deleted, False otherwise."""
     path = history_path()
     cleared = False
-    try:
-        for file in (path, path.with_suffix(".jsonl.old")):
+    for file in (path, path.with_suffix(".jsonl.old")):
+        try:
             if file.exists():
                 file.unlink()
                 cleared = True
-    except OSError as exc:
-        logger.warning("Cannot clear history", error=str(exc))
+        except OSError as exc:
+            logger.warning("Cannot clear history", error=str(exc))
     return cleared
 
 
