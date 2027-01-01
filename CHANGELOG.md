@@ -35,8 +35,10 @@ password, read "Security".
   password between an `@` and such a sign. Digits at the start of the
   password could be shown as the port. With a `socks5://` address and a
   sign that only looks like one of these, such as a full-width slash,
-  the whole login stood in a traceback. All versions up to 0.34.1 are
-  affected.
+  the whole login stood in a traceback. With `socks://` it could stand
+  there as well. With a `[` and a `]` in the password, the part between
+  them could stand in a traceback, depending on the version of Python.
+  All versions up to 0.34.1 are affected.
   An address given with `--proxy` is now checked before anything is
   sent. One that cannot be read, or that would be read as another host
   than the one meant, ends the program with exit code 2 and a message
@@ -49,10 +51,11 @@ password, read "Security".
   address encoded: `%2F` for `/`, `%23` for `#`, `%3F` for `?`, `%5C`
   for `\`, and also `%40` for `@`, `%5B` for `[`, `%5D` for `]`. If
   your proxy address has no such sign in its user name or password, and
-  does not start with `socks://`, you need to do nothing more.
-  Otherwise look at every log, traceback and output of `doctor` that
-  you posted or that others can read, for "Failed to parse:", "Failed
-  to resolve", "netloc" and "SOCKS version". If a part of the password
+  none that only looks like one, and does not start with `socks://`, you
+  need to do nothing more. Otherwise look at every log, traceback and
+  output of `doctor` that you posted or that others can read, for
+  "Failed to parse:", "connect to proxy", "netloc", "SOCKS version" and
+  "does not appear to be an IPv4". If a part of the password
   is there, also as a host name or a port, change the password and
   delete the post, or remove that part from it and, on GitHub, from its
   edit history as well. If the password holds an `@` and after it a
@@ -67,7 +70,7 @@ password, read "Security".
 
 ### Not verified
 
-- The code of this version, but for the two changes named in the next
+- The code of this version, but for the changes named in the next
   point, was tried at one real gateway before the release, not with the
   released package: one login with `--headless`, without a proxy and
   without a tunnel, went through as before. No proxy was used there.
@@ -90,15 +93,17 @@ password, read "Security".
   (`http://user:12/rest@proxy`); the part of the password between an
   `@` and such a sign (`b` in `http://user:a@b/c@proxy`); the user name
   up to such a sign in it. A variable that starts with `socks://` ends
-  in a traceback; the address is not shown in it. Write these signs
-  encoded there as well, and `socks5://` instead of `socks://`.
-- Two forms of `--proxy` in which the `@` before the host is itself
-  written as `%40` are not recognised. If the `:` is encoded too
+  in a traceback or an error line; the address is not shown in it,
+  except what follows a line break in it. Write these signs encoded
+  there as well, and `socks5://` instead of `socks://`.
+- If the `@` before the host is itself written as `%40`, a wrong
+  `--proxy` is not always recognised. If the `:` is encoded too
   (`http://user%3Apassword%40proxy`), the whole login is taken for the
   name of the proxy, looked up and shown. In
-  `http://user:12/rest%40proxy`, this happens with the user name and
-  the digits. Write the `:` and the `@` that separate user name,
-  password and host as they are.
+  `http://user:12/rest%40proxy` this happens with the user name and the
+  digits, in `http://user:a@b/c%40proxy` with the `b`, and in
+  `http://us/er:password%40proxy` with the `us`. Write the `:` and the
+  `@` that separate user name, password and host as they are.
 - What you give to openconnect after `--`, such as `-- --proxy ...`, is
   not checked. openconnect gets the address of the proxy, login
   included, on its command line, where other users of the machine may
