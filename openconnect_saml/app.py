@@ -694,8 +694,7 @@ def configure_logger(logger, level):
         logger_factory=structlog.stdlib.LoggerFactory(),
     )
 
-    # Plain tracebacks: with rich installed, the default shows the local
-    # variables of every frame.
+    # Plain tracebacks, as in the lines before this is set up.
     formatter = RedactingFormatter(
         processor=structlog.dev.ConsoleRenderer(exception_formatter=structlog.dev.plain_traceback)
     )

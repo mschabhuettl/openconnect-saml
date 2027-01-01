@@ -62,15 +62,14 @@ _ADDRESS = re.compile(
 # connection adapters were found for '...'") and in its own DEBUG lines
 # ('"GET /path?query HTTP/1.1"').
 _REQUEST = re.compile(
-    r"(with url: |adapters were found for \\?'|Invalid URL \\?'|\"[A-Z]+ )([^\s\"\x1b]*)"
+    r"(with url: |adapters were found for \\?['\"]|Invalid URL \\?['\"]|\"[A-Z]+ )([^\s\"\x1b]*)"
 )
 
 
 def text_for_log(text: str) -> str:
     """``text`` with every address in it as ``url_for_log`` gives it.
 
-    An error of the HTTP library names the address of its request in full,
-    and what a query holds during a login is not for a log.
+    An error of the HTTP library names the address of its request in full.
     """
 
     def without_query(found):
@@ -84,8 +83,8 @@ def text_for_log(text: str) -> str:
 
 
 def quiet_libraries() -> None:
-    """The HTTP library quotes the headers of an answer it cannot read, and
-    a header can hold a session: that warning is not for a log."""
+    """The HTTP library quotes the headers of an answer it cannot read in a
+    warning. Headers are not logged."""
     logging.getLogger("urllib3.connection").setLevel(logging.ERROR)
 
 

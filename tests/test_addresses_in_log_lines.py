@@ -68,6 +68,14 @@ def test_address_without_a_query_is_unchanged(text):
         ("adapters were found for 'myapp://back?code=1'", "adapters were found for 'myapp://back'"),
         ("from socks://me:pw@h.example:1080", "from socks://h.example:1080"),
         ("Invalid URL '/a?code=1': No scheme", "Invalid URL '/a' No scheme"),
+        (
+            """adapters were found for "myapp:call'back?code=1" x""",
+            """adapters were found for "myapp:call'back" x""",
+        ),
+        (
+            """Invalid URL "https:idp/a'b?code=1": No host""",
+            """Invalid URL "https:idp/a'b": No host""",
+        ),
         ("adapters were found for 'https:idp/x?code=1'", "adapters were found for 'https:idp/x'"),
         (
             "two: http://a.example/x?1 http://b.example/y?2",
@@ -211,6 +219,48 @@ def test_run_that_ends_with_such_an_error_shows_none_of_it(monkeypatch, capsys):
         written.err
     )
     assert MARKER not in written.err + written.out
+
+
+def test_history_entry_names_the_server_without_a_login(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    history.log_event("connected", f"https://me:{MARKER}@vpn.example.com/group")
+    written = history.history_path().read_text()
+    assert json.loads(written)["server"] == "https://vpn.example.com/group"
+    assert MARKER not in written
+
+
+def test_traceback_of_a_line_from_elsewhere_shows_no_values(log_lines):
+    def fails():
+        local = MARKER  # noqa: F841
+        raise RuntimeError("from a library")
+
+    try:
+        fails()
+    except RuntimeError:
+        logging.getLogger("elsewhere").exception("failed")
+    written = log_lines()
+    assert "RuntimeError: from a library" in written
+    assert MARKER not in written
+
+
+@pytest.mark.parametrize("error", [requests.exceptions.SSLError, requests.ConnectionError])
+def test_doctor_shows_an_error_without_the_query(monkeypatch, error):
+    from openconnect_saml import doctor
+
+    def get(*_, **__):
+        raise error(f"failed for url: https://vpn.example.com/a?b={MARKER}")
+
+    monkeypatch.setattr(requests, "get", get)
+    shown = doctor._check_saml_endpoint("vpn.example.com")
+    assert "https://vpn.example.com/a" in repr(shown) and MARKER not in repr(shown)
+
+
+def test_doctor_names_the_gateway_without_the_query_when_it_answers_oddly(monkeypatch):
+    from openconnect_saml import doctor
+
+    monkeypatch.setattr(requests, "get", lambda *_, **__: MagicMock(status_code=404, headers={}))
+    shown = doctor._check_saml_endpoint(f"https://vpn.example.com/a?b={MARKER}")
+    assert "from https://vpn.example.com/a" in repr(shown) and MARKER not in repr(shown)
 
 
 def test_error_nobody_caught_is_shown_without_the_query(capsys):
