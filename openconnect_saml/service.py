@@ -15,6 +15,8 @@ from pathlib import Path
 
 import structlog
 
+from openconnect_saml import config
+from openconnect_saml.killswitch import EXIT_NO_KILL_SWITCH
 from openconnect_saml.local_mode import (
     EXIT_LOGIN_FAILED,
     LocalModeError,
@@ -77,6 +79,12 @@ def _fixed_port(port: int, option: str) -> int:
     if not port:
         raise LocalModeError(f"{option}: a unit needs a fixed port, not auto", 2)
     return port
+
+
+def _kill_switch_enabled() -> bool:
+    """Whether the config file asks for a kill switch for what a unit starts."""
+    settings = config.load().kill_switch
+    return bool(settings and settings.enabled)
 
 
 def generate_unit(
@@ -157,6 +165,10 @@ def generate_unit(
         [Install]
         WantedBy={install_target}
     """)
+    if "--kill-switch" in extra_args.split() or _kill_switch_enabled():
+        # Each start would log in again before it sets up the kill switch.
+        login = f"RestartPreventExitStatus={EXIT_LOGIN_FAILED}\n"
+        unit = unit.replace(login, f"{login}RestartPreventExitStatus={EXIT_NO_KILL_SWITCH}\n")
     return unit
 
 

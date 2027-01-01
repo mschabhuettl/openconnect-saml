@@ -47,7 +47,10 @@ PF_ANCHOR_NAME = "openconnect-saml-killswitch"
 _NO_ANCHOR = ("does not exist", "DIOCGETRULES: Invalid argument")
 # The exit code of ``killswitch status`` when it could not find out.
 EXIT_UNKNOWN = 28
-# And when rules are there, but not all of the traffic is blocked.
+# The exit code of a connection that was asked for with a kill switch, when
+# that one could not be set up.
+EXIT_NO_KILL_SWITCH = 29
+# ``killswitch status`` when rules are there, but not all of the traffic is blocked.
 EXIT_NOT_BLOCKING = 30
 DEFAULT_VPN_PORT = 443
 DEFAULT_VPN_INTERFACES = ("tun+", "utun+", "ppp+")

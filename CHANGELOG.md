@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **No connection without the kill switch that was asked for.** With
+  `--kill-switch`, or `enabled = true` in `[kill_switch]`, the program
+  connected without a kill switch when it could not be set up, and only
+  wrote an error to the log. It now does not connect: it ends with the new
+  exit code 29 and says why, and in which state the rules are. This also
+  holds for `--detach`, `--reconnect`, systemd units and systems that
+  have no kill switch, such as Windows. If your connection ends with this
+  message, correct the reason it gives. If `ip6tables` or IPv6 is missing,
+  use `--ks-no-ipv6` or set `ipv6 = false` in `[kill_switch]`. To connect
+  without a kill switch, leave the option or the setting out. If a systemd
+  unit uses the kill switch, run the same `service install` command again,
+  then `service stop` and `service start`: otherwise systemd starts it
+  again every 30 seconds after this error, and each start logs in again.
+  `doctor` shows such units.
+
 ### Fixed
 
 - `openconnect-saml killswitch disable` said "Kill-switch disabled" when
@@ -58,13 +75,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the first rule, and the message names `--ks-no-ipv6`. If a later step
   fails, the rules that were put in are removed again, or the old ones are
   put back if there were some. The message says in which state the rules
-  are, also if that fails. `connect --kill-switch` still goes on without a
-  kill switch after such an error, as after any other one: before, the
-  rules for IPv4 could stay in place then.
+  are, also if that fails.
+- `ipv6 = false` in the kill switch of a profile
+  (`[profiles.NAME.kill_switch]`) was ignored. It is now used.
 - On macOS (`pf`) `killswitch status` and `killswitch disable` had the
   same faults: "inactive" when `pfctl` could not be asked, and "disabled"
-  when the rules stayed. They are corrected in the same way, but this was
-  not tried on a Mac.
+  when the rules stayed. They are corrected in the same way. This was
+  changed by reading the code only and not tried on a Mac.
 - The kill switch ended with "iptables command not found" when
   `iptables` was installed but its folder (mostly `/usr/sbin`) was not on
   the `PATH`, as for a normal user on Debian. `iptables` and `ip6tables`

@@ -45,6 +45,7 @@ from openconnect_saml.config import (
 )
 from openconnect_saml.headless import HeadlessAuthError
 from openconnect_saml.history import ConnectionTracker
+from openconnect_saml.killswitch import EXIT_NO_KILL_SWITCH, KillSwitchError
 from openconnect_saml.local_mode import (
     EXIT_LOGIN_FAILED,
     LocalMode,
@@ -310,6 +311,15 @@ def _login_and_connect(args, cfg, local, _bail):
                 "remove it with 'openconnect-saml killswitch disable'"
             )
             return _bail(130)
+        except (KillSwitchError, OSError) as exc:
+            # It was asked for, so there is no connection without it.
+            logger.error(
+                f"The kill switch could not be set up, so no connection was made: {exc} "
+                "To connect without rules for IPv6, use --ks-no-ipv6 or set ipv6 = false in "
+                "[kill_switch]. To connect without a kill switch, leave out --kill-switch or "
+                "its enabled = true in the config file."
+            )
+            return _bail(EXIT_NO_KILL_SWITCH)
 
     # History tracker
     history_enabled = cfg.connection_history and not getattr(args, "no_history", False)
@@ -433,17 +443,8 @@ def _login_and_connect(args, cfg, local, _bail):
 
 
 def _setup_killswitch(args, cfg, selected_profile):
-    """Build a KillSwitch instance and enable it. Returns the instance or None."""
-    try:
-        from openconnect_saml.killswitch import (
-            KillSwitch,
-            KillSwitchConfig,
-            KillSwitchError,
-            KillSwitchNotSupported,
-        )
-    except ImportError as exc:
-        logger.error("Cannot import kill-switch module", error=str(exc))
-        return None
+    """Build a KillSwitch instance and enable it. Raises if that fails."""
+    from openconnect_saml.killswitch import KillSwitch, KillSwitchConfig
 
     dns_servers: list[str] = list(getattr(args, "ks_allow_dns", None) or [])
     if cfg.kill_switch and not dns_servers:
@@ -454,6 +455,9 @@ def _setup_killswitch(args, cfg, selected_profile):
     ipv6 = not getattr(args, "ks_no_ipv6", False)
     if cfg.kill_switch:
         ipv6 = ipv6 and cfg.kill_switch.ipv6
+    profile = cfg.get_profile(getattr(args, "profile_name", None) or "")
+    if profile and profile.kill_switch:
+        ipv6 = ipv6 and profile.kill_switch.ipv6
 
     ks_config = KillSwitchConfig(
         server_host=selected_profile.vpn_url,
@@ -464,17 +468,10 @@ def _setup_killswitch(args, cfg, selected_profile):
         sudo=getattr(args, "ks_sudo", None),
     )
 
-    try:
-        ks = KillSwitch(ks_config)
-        ks.enable()
-        logger.info("Kill-switch active - traffic locked to VPN")
-        return ks
-    except KillSwitchNotSupported as exc:
-        logger.warning("Kill-switch not supported on this platform", error=str(exc))
-        return None
-    except KillSwitchError as exc:
-        logger.error("Kill-switch setup failed", error=str(exc))
-        return None
+    ks = KillSwitch(ks_config)
+    ks.enable()
+    logger.info("Kill-switch active - traffic locked to VPN")
+    return ks
 
 
 # Backoff schedule for reconnection (seconds)

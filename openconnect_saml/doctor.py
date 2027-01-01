@@ -545,8 +545,14 @@ def _check_sessions() -> CheckResult:
 
 def _check_old_units() -> list[CheckResult]:
     """Units from older versions: restarted every 5 minutes (before 0.28.0), or
-    started again after a failed login (before 0.29.2)."""
-    from openconnect_saml.service import UNIT_DIR, UNIT_PREFIX, USER_UNIT_DIR
+    started again after a failed login (before 0.29.2). And units from before
+    the kill switch was asked for: started again when it cannot be set up."""
+    from openconnect_saml.service import (
+        UNIT_DIR,
+        UNIT_PREFIX,
+        USER_UNIT_DIR,
+        _kill_switch_enabled,
+    )
 
     results = []
     for directory in (UNIT_DIR, USER_UNIT_DIR):
@@ -559,6 +565,13 @@ def _check_old_units() -> list[CheckResult]:
                 if not any(line.startswith("RestartPreventExitStatus=") for line in lines):
                     problems.append(
                         f"systemd starts {path} again after a failed login, "
+                        "which sends the password again each time"
+                    )
+                elif "RestartPreventExitStatus=29" not in lines and (
+                    "--kill-switch" in " ".join(lines).split() or _kill_switch_enabled()
+                ):
+                    problems.append(
+                        f"systemd starts {path} again when the kill switch cannot be set up, "
                         "which sends the password again each time"
                     )
                 for problem in problems:
@@ -575,7 +588,8 @@ def _check_old_units() -> list[CheckResult]:
 
 
 def _check_stopped_units() -> list[CheckResult]:
-    """Units that stay stopped because their login was not completed."""
+    """Units that stay stopped because their login was not completed or their
+    kill switch could not be set up."""
     from openconnect_saml.service import UNIT_DIR, UNIT_PREFIX, USER_UNIT_DIR, _systemctl_args
 
     results = []
@@ -600,6 +614,16 @@ def _check_stopped_units() -> list[CheckResult]:
                         "not tried again, because that would send the password again",
                         hint="Check the saved password and the one-time code, then "
                         "`service start`. The reason is in `service logs`.",
+                    )
+                )
+            if "ActiveState=failed" in state and "ExecMainStatus=29" in state:
+                results.append(
+                    CheckResult(
+                        "systemd unit",
+                        STATUS_WARN,
+                        f"{path.name} is stopped: its kill switch could not be set up, "
+                        "so no connection was made",
+                        hint="The reason is in `service logs`. Then `service start`.",
                     )
                 )
     return results

@@ -54,6 +54,11 @@ ipv6 = true
 dns_servers = ["192.0.2.53"]
 ```
 
+If the kill-switch was asked for and cannot be set up, the program does not
+connect. It ends with exit code 29 and says why. This also holds for
+`--detach`, `--reconnect` and systemd units, and on a system that has no
+kill-switch. Between two attempts of `--reconnect` the kill-switch stays on.
+
 If the network is still blocked after a crash, run
 `sudo openconnect-saml killswitch disable`. It ends with an error if the
 rules could not be removed.

@@ -95,6 +95,11 @@ openconnect-saml service uninstall --server vpn.example.com
   again after 30 seconds as before. Units installed with a version before
   0.29.2 do not have this: run the same `service install` command again,
   then `service stop` and `service start`. `doctor` shows such units.
+- If the [kill-switch](networking.md#kill-switch) is on in the config file and
+  cannot be set up, the unit also stays stopped (exit code 29). This needs a
+  unit that was installed with the kill-switch on: if you turn it on later, or
+  installed the unit with an older version, run `service install` again as
+  above.
 - `openconnect` needs root, so `sudo` must be able to start it without a
   password.
 - Without `loginctl enable-linger` the unit stops when you log out.
