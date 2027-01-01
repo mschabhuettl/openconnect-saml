@@ -365,3 +365,124 @@ class TestToolsOutsideThePathOfTheUser:
         monkeypatch.setattr("openconnect_saml.killswitch._SBIN", "/nowhere-else")
         with pytest.raises(KillSwitchError, match="iptables command not found"):
             KillSwitch(KillSwitchConfig(server_host="192.0.2.1", sudo="")).enable()
+
+
+class FakeTables:
+    """Answers like iptables and ip6tables, and keeps the chains and the
+    jumps from OUTPUT to them."""
+
+    def __init__(self):
+        self.rules = {"iptables": None, "ip6tables": None}
+        self.jumps = {"iptables": 0, "ip6tables": 0}
+        self.calls = []
+        # Called with each command. What it returns, if anything, is the answer.
+        self.refuse = lambda command: None
+
+    def run(self, command, **_):
+        command = command[command.index("sudo") + 1 :] if "sudo" in command else command
+        self.calls.append(command)
+        return self.refuse(command) or self._answer(*command)
+
+    def _answer(self, tool, what, *rest):
+        rules = self.rules[tool]
+        if what == "-N":
+            if rules is not None:
+                return _mk(1, "", f"{tool}: Chain already exists.")
+            self.rules[tool] = []
+        elif what == "-I":
+            self.jumps[tool] += 1
+        elif what == "-D":
+            if not self.jumps[tool]:
+                return _mk(1, "", f"{tool}: Bad rule (does a matching rule exist?).")
+            self.jumps[tool] -= 1
+        elif rules is None:
+            return _mk(1, "", f"{tool}: No chain/target/match by that name.")
+        elif what == "-F":
+            rules.clear()
+        elif what == "-A":
+            rules.append(" ".join(rest[1:]))
+        elif what == "-X":
+            if rules or self.jumps[tool]:
+                return _mk(4, "", f"{tool}: CHAIN_DEL failed (Device or resource busy)")
+            self.rules[tool] = None
+        elif what == "-S":
+            lines = [f"-N {rest[0]}", *(f"-A {rest[0]} {rule}" for rule in rules)]
+            return _mk(0, "\n".join(lines) + "\n")
+        return _mk(0)
+
+
+@pytest.fixture
+def tables():
+    fake = FakeTables()
+    with (
+        patch("openconnect_saml.killswitch.platform.system", return_value="Linux"),
+        patch("openconnect_saml.killswitch.shutil.which", lambda tool, path=None: tool),
+        patch("openconnect_saml.killswitch.subprocess.run", fake.run),
+    ):
+        yield fake
+
+
+def _switch(**settings):
+    return KillSwitch(KillSwitchConfig(**{"server_host": "192.0.2.1", "sudo": "sudo", **settings}))
+
+
+class TestDisableThatCouldNotRemove:
+    """``disable`` must not say the kill switch is off when it is still there."""
+
+    def test_disable_removes_both_chains(self, tables):
+        _switch().enable()
+        assert tables.jumps == {"iptables": 1, "ip6tables": 1}
+        _switch().disable()
+        assert tables.jumps == {"iptables": 0, "ip6tables": 0}
+        assert tables.rules == {"iptables": None, "ip6tables": None}
+
+    def test_a_chain_that_stays_is_an_error_with_the_reason(self, tables):
+        _switch().enable()
+        tables.refuse = lambda command: (
+            _mk(4, "", "CHAIN_DEL failed (Device or resource busy)")
+            if command[:2] == ["iptables", "-X"]
+            else None
+        )
+        with pytest.raises(KillSwitchError, match="iptables -X .*resource busy"):
+            _switch().disable()
+        # The other one is removed all the same.
+        assert tables.rules["ip6tables"] is None
+
+    def test_the_command_ends_with_an_error(self, tables, capsys):
+        _switch().enable()
+        tables.refuse = lambda command: _mk(4, "", "busy") if "-X" in command else None
+        args = MagicMock(killswitch_action="disable", ks_sudo="sudo", ks_no_ipv6=False)
+        assert handle_killswitch_command(args) == 1
+        out = capsys.readouterr().out
+        assert "could not be removed" in out
+        assert "disabled" not in out
+
+    def test_a_second_jump_is_removed_too(self, tables):
+        _switch().enable()
+        tables.jumps["iptables"] += 1
+        _switch().disable()
+        assert tables.jumps["iptables"] == 0
+        assert tables.rules["iptables"] is None
+
+    def test_a_chain_without_a_jump_is_removed(self, tables):
+        _switch().enable()
+        tables.jumps["iptables"] = 0
+        _switch().disable()
+        assert tables.rules["iptables"] is None
+
+    def test_a_chain_that_something_else_removed_is_no_error(self, tables):
+        _switch().enable()
+
+        def removed_meanwhile(command):
+            if command[1] == "-F":
+                tables.rules[command[0]] = None
+
+        tables.refuse = removed_meanwhile
+        _switch().disable()
+
+    def test_a_refresh_goes_on_when_the_chain_stays(self, tables):
+        _switch().enable()
+        tables.refuse = lambda command: _mk(4, "", "busy") if "-X" in command else None
+        _switch().enable()
+        assert tables.jumps == {"iptables": 1, "ip6tables": 1}
+        assert tables.rules["iptables"][-1].startswith("-j REJECT")

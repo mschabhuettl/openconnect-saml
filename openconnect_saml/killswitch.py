@@ -232,6 +232,7 @@ class KillSwitch:
         self._ensure_iptables_available()
 
         removed = False
+        failed = []
         for tool in ("iptables", "ip6tables" if self.config.ipv6 else None):
             if not tool:
                 continue
@@ -241,9 +242,14 @@ class KillSwitch:
                 continue
             # A refresh goes on to put the rules back whatever the answer.
             if self._chain_exists(tool, strict=not silent):
-                self._remove_chain(tool)
+                try:
+                    self._remove_chain(tool)
+                except KillSwitchError as exc:
+                    failed.append(str(exc))
                 removed = True
 
+        if failed and not silent:
+            raise KillSwitchError("; ".join(failed))
         if removed and not silent:
             logger.info("Kill-switch disabled")
         elif not removed and not silent:
@@ -418,12 +424,21 @@ class KillSwitch:
         self._run([tool, "-I", "OUTPUT", "1", "-j", CHAIN_NAME])
 
     def _remove_chain(self, tool: str) -> None:
-        """Delete the jump from OUTPUT, flush and delete the chain."""
-        # Remove jump - may fail if already gone; that's fine
-        self._run([tool, "-D", "OUTPUT", "-j", CHAIN_NAME], check=False)
+        """Delete the jump from OUTPUT, flush and delete the chain. An error
+        if the chain is still there after that."""
+        # Remove the jump until there is none: two runs at the same time can
+        # have put in one each. It fails when there is none; that's fine.
+        for _ in range(10):
+            if self._run([tool, "-D", "OUTPUT", "-j", CHAIN_NAME], check=False).returncode != 0:
+                break
         # Flush and drop the chain
         self._run([tool, "-F", CHAIN_NAME], check=False)
-        self._run([tool, "-X", CHAIN_NAME], check=False)
+        result = self._run([tool, "-X", CHAIN_NAME], check=False)
+        if result.returncode != 0 and self._chain_exists(tool, strict=True):
+            raise KillSwitchError(
+                f"The kill switch could not be removed: {tool} -X {CHAIN_NAME} "
+                f"failed (exit {result.returncode}): {result.stderr.strip()}"
+            )
 
     # pf backend (macOS) - experimental
 
