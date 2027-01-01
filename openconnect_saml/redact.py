@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit, urlunsplit
 
+import structlog
 import toml
 
 # openconnect options that carry a secret as their value.
@@ -45,6 +46,35 @@ def url_for_log(url: str) -> str:
         return "<invalid URL>"
     host = parts.netloc.rpartition("@")[2]
     return urlunsplit((parts.scheme, host, re.sub(r";[^/]*", "", parts.path), "", ""))
+
+
+# An address in running text ends at a blank, a quote, a bracket or the
+# escape sign that starts a colour.
+_ADDRESS = re.compile(r"https?://[^\s'\"<>()\x1b]+", re.IGNORECASE)
+# How the HTTP library names a request without its host: in an error
+# ("... with url: /path?query") and in its own DEBUG lines
+# ('"GET /path?query HTTP/1.1"').
+_REQUEST = re.compile(r"(with url: |\"[A-Z]+ )(/[^\s'\"\x1b]*)")
+
+
+def text_for_log(text: str) -> str:
+    """``text`` with every address in it as ``url_for_log`` gives it.
+
+    An error of the HTTP library names the address of its request in full,
+    and what is in a query during a login is not for a log: a SAML message,
+    a session, and with a form that is sent by GET the password itself.
+    """
+    text = _ADDRESS.sub(lambda found: url_for_log(found.group()), text)
+    return _REQUEST.sub(
+        lambda found: found.group(1) + re.split(r"[?;#]", found.group(2), maxsplit=1)[0], text
+    )
+
+
+class RedactingFormatter(structlog.stdlib.ProcessorFormatter):
+    """Writes no line with the query of an address in it, whoever logged it."""
+
+    def format(self, record):
+        return text_for_log(super().format(record))
 
 
 def path_for_log(url: str) -> str:

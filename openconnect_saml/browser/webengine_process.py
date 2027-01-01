@@ -38,7 +38,7 @@ except ImportError:  # pragma: no cover - depends on Qt build
     _HAS_WEBAUTHN_UX = False
 
 from openconnect_saml import config
-from openconnect_saml.redact import url_for_log
+from openconnect_saml.redact import RedactingFormatter, url_for_log
 
 app = None
 profile = None
@@ -57,7 +57,7 @@ def configure_webengine_logger(level):
         ],
         logger_factory=structlog.stdlib.LoggerFactory(),
     )
-    formatter = structlog.stdlib.ProcessorFormatter(processor=structlog.dev.ConsoleRenderer())
+    formatter = RedactingFormatter(processor=structlog.dev.ConsoleRenderer())
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(formatter)
     root_logger = logging.getLogger()

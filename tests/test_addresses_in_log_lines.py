@@ -1,0 +1,196 @@
+"""An address in a log line or a history entry comes without its query."""
+
+import http.server
+import io
+import json
+import logging
+import threading
+from unittest.mock import MagicMock, patch
+
+import pytest
+import requests
+import structlog
+
+from openconnect_saml import app, cli, history
+from openconnect_saml.headless import HeadlessAuthenticator
+from openconnect_saml.redact import text_for_log
+
+MARKER = "MARKER-not-for-a-log"
+FORM = (
+    b'<html><body><form method="get" action="/check;jsessionid=' + MARKER.encode() + b'">'
+    b'<input name="username"><input type="password" name="passwd"></form></body></html>'
+)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "https://vpn.example.com/+CSCOE+/saml/sp/login",
+        "Request error: 500 Server Error for url: https://idp.example.com:8443/realms/a/login",
+        "took 3 s (http://127.0.0.1:8020/a_b-c.d/~e) and 'https://x.example/y'",
+        'no address here: a?b=c; with url, "GET" and /a/path?that=stays',
+    ],
+)
+def test_address_without_a_query_is_unchanged(text):
+    assert text_for_log(text) == text
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        (
+            "500 Server Error: x for url: https://me:pw@idp.example.com/a/b;s=1?SAMLRequest=q#f",
+            "500 Server Error: x for url: https://idp.example.com/a/b",
+        ),
+        (
+            "Max retries exceeded with url: /a/b;s=1?code=123456 (Caused by X)",
+            "Max retries exceeded with url: /a/b (Caused by X)",
+        ),
+        (
+            'http://127.0.0.1:80 "GET /a/b?code=123456 HTTP/1.1" 200 0',
+            'http://127.0.0.1:80 "GET /a/b HTTP/1.1" 200 0',
+        ),
+        (
+            "error='HTTPS://IDP.example.com/a?b=c'\x1b[0m",
+            "error='https://IDP.example.com/a'\x1b[0m",
+        ),
+        ("(see https://idp.example.com/a?b=c)", "(see https://idp.example.com/a)"),
+        (
+            "two: http://a.example/x?1 http://b.example/y?2",
+            "two: http://a.example/x http://b.example/y",
+        ),
+    ],
+)
+def test_host_and_path_stay_and_the_rest_goes(text, shown):
+    assert text_for_log(text) == shown
+
+
+class _Page(http.server.BaseHTTPRequestHandler):
+    status = 500
+
+    def do_GET(self):
+        body = FORM if self.path.startswith("/login") else b""
+        self.send_response(200 if body else self.status)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
+def error_of_a_login(status):
+    """What a login without a browser ends with at a form that is sent by GET,
+    so that the password is in the address: the server answers with *status*,
+    or with nothing at all for None."""
+    server = http.server.HTTPServer(("127.0.0.1", 0), type("Page", (_Page,), {"status": status}))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    address = f"http://127.0.0.1:{server.server_port}"
+    credentials = MagicMock(username="me", password=MARKER, totp=None)
+    auth = HeadlessAuthenticator(credentials=credentials, timeout=5, callback_timeout=5)
+    send = auth.session.get
+
+    def get(url, **kwargs):
+        if status is None and "params" in kwargs:
+            server.shutdown()
+            server.server_close()
+        return send(url, **kwargs)
+
+    try:
+        with (
+            patch.object(auth.session, "get", get),
+            pytest.raises(requests.RequestException) as end,
+        ):
+            auth._auto_authenticate(f"{address}/login", "https://vpn.example.com/final", "t")
+    finally:
+        if status is not None:
+            server.shutdown()
+            server.server_close()
+    assert MARKER in str(end.value)  # or the tests below show nothing
+    return end.value, address
+
+
+@pytest.fixture
+def log_lines():
+    """Sets the log up as a run does; gives a function that returns what it wrote."""
+    root = logging.getLogger()
+    before, level = list(root.handlers), root.level
+    root.handlers[:] = []  # as in a run: the handler of the program is the only one
+    app.configure_logger(root, "DEBUG")
+    written = io.StringIO()
+    root.handlers[0].setStream(written)
+    yield written.getvalue
+    root.handlers[:] = before
+    root.setLevel(level)
+    cli._configure_default_logging()
+
+
+@pytest.mark.parametrize("status", [500, 404, None])
+def test_error_of_a_request_is_logged_without_what_its_address_carried(log_lines, status):
+    exc, address = error_of_a_login(status)
+    logger = structlog.get_logger()
+    logger.error(f"Request error: {exc}")
+    logger.warning("Automatic headless auth failed", error=str(exc))
+    try:
+        raise exc
+    except requests.RequestException:
+        logger.exception("with its traceback")
+    written = log_lines()
+    assert MARKER not in written
+    assert written.count("/check") >= 3
+    if status:
+        assert written.count(f"{address}/check") >= 3
+
+
+def test_lines_of_the_http_library_come_without_the_query(log_lines):
+    error_of_a_login(500)
+    written = log_lines()
+    assert '"GET /check HTTP/1.1" 500' in written
+    assert MARKER not in written
+
+
+def test_line_before_the_log_is_set_up_comes_without_the_query(capsys):
+    exc, address = error_of_a_login(500)
+    cli._configure_default_logging()
+    structlog.get_logger().error(f"Request error: {exc}", error=str(exc))
+    written = capsys.readouterr().err
+    assert written.count(f"{address}/check") >= 2
+    assert MARKER not in written
+
+
+def test_history_entry_comes_without_the_query(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    exc, address = error_of_a_login(500)
+    history.ConnectionTracker(server="https://vpn.example.com", profile="work", user="me").error(
+        f"re-auth failed: {exc}"
+    )
+    written = history.history_path().read_text()
+    assert f"{address}/check" in json.loads(written)["message"]
+    assert MARKER not in written
+
+
+def test_run_that_ends_with_such_an_error_shows_none_of_it(monkeypatch, capsys):
+    exc, address = error_of_a_login(500)
+
+    async def login(*_):
+        raise exc
+
+    monkeypatch.setattr(
+        "sys.argv", ["openconnect-saml", "--server", "vpn.example.com", "--headless"]
+    )
+    root = logging.getLogger()
+    before, level = list(root.handlers), root.level
+    root.handlers[:] = []
+    try:
+        with patch.object(app, "_run", login):
+            assert cli.main() == 4
+    finally:
+        root.handlers[:] = before
+        root.setLevel(level)
+        cli._configure_default_logging()
+    written = capsys.readouterr()
+    assert f"Request error: 500 Server Error: Internal Server Error for url: {address}/check" in (
+        written.err
+    )
+    assert MARKER not in written.err + written.out

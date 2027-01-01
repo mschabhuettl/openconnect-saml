@@ -52,7 +52,7 @@ from openconnect_saml.local_mode import (
     check_openconnect_args,
 )
 from openconnect_saml.profile import get_profiles
-from openconnect_saml.redact import command_for_log
+from openconnect_saml.redact import RedactingFormatter, command_for_log
 from openconnect_saml.totp_providers import (
     BitwardenProvider,
     KeePassXCProvider,
@@ -694,7 +694,7 @@ def configure_logger(logger, level):
         logger_factory=structlog.stdlib.LoggerFactory(),
     )
 
-    formatter = structlog.stdlib.ProcessorFormatter(processor=structlog.dev.ConsoleRenderer())
+    formatter = RedactingFormatter(processor=structlog.dev.ConsoleRenderer())
 
     handler = logging.StreamHandler()
     handler.setFormatter(formatter)
