@@ -5,8 +5,13 @@ import enum
 import logging
 import os
 import sys
+from urllib.parse import urlsplit
 
 import structlog
+from requests.adapters import HTTPAdapter
+from requests.exceptions import InvalidSchema
+from requests.utils import prepend_scheme_if_needed
+from urllib3.util import parse_url
 
 import openconnect_saml
 from openconnect_saml import __version__, app, config
@@ -1389,9 +1394,38 @@ def _handle_run_command(args):
     return rc
 
 
+def _check_proxy(args):
+    """End with a usage error if the address given with ``--proxy`` cannot
+    be read, or is read as another host than the one meant. The address is
+    not shown: it can hold a password."""
+    proxy = getattr(args, "proxy", None)
+    if not proxy:
+        return
+    try:
+        address = prepend_scheme_if_needed(proxy, "http")
+        parsed = parse_url(address)
+        # An "@" after the host means that the login was cut in two.
+        unreadable = not parsed.host or "@" in f"{parsed.path}{parsed.query}{parsed.fragment}"
+        urlsplit(proxy).port  # noqa: B018
+        HTTPAdapter().proxy_manager_for(address)
+    except InvalidSchema:
+        # SOCKS without its library: the request says so itself.
+        unreadable = False
+    except (ValueError, TypeError, AssertionError):
+        unreadable = True
+    if unreadable:
+        sys.stderr.write(
+            "openconnect-saml: error: the address given with --proxy cannot be read. "
+            "Check its scheme (http://, socks5://, socks4://), host and port, and write "
+            "a / # ? @ [ or ] in its user name or password as %2F %23 %3F %40 %5B or %5D\n"
+        )
+        raise SystemExit(2)
+
+
 def _handle_connect(args, parser):
     """Handle the 'connect' subcommand or legacy invocation."""
     _recover_connect_options_from_remainder(args)
+    _check_proxy(args)
     if args.browser and args.browser == "headless":
         args.headless = True
     if getattr(args, "auth_only", False) and not args.authenticate:

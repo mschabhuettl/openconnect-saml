@@ -65,6 +65,12 @@ _REQUEST = re.compile(
     r"(with url: |adapters were found for \\?['\"]|Invalid URL \\?['\"]|\"[A-Z]+ )([^\s\"\x1b]*)"
 )
 
+# An error about an address that could not be read quotes a part of it,
+# which can be a part of the login in it.
+_UNREAD = re.compile(r"(Failed to parse: |netloc )[^\n\x1b]*")
+_NO_HOST = " does not appear to be an IPv4"
+_UNREAD_HOST = re.compile(rf"['\"][^\n\x1b]*['\"](?={_NO_HOST})")
+
 
 def text_for_log(text: str) -> str:
     """``text`` with every address in it as ``url_for_log`` gives it.
@@ -78,6 +84,9 @@ def text_for_log(text: str) -> str:
         # the quotation mark that was cut off with the query
         return start + shown + ("'" if start.endswith("'") and shown != address else "")
 
+    text = _UNREAD.sub(lambda found: found.group(1) + "(not shown)", text)
+    if _NO_HOST in text:
+        text = _UNREAD_HOST.sub("(not shown)", text)
     text = _ADDRESS.sub(lambda found: url_for_log(found.group()), text)
     return _REQUEST.sub(without_query, text)
 

@@ -69,6 +69,22 @@ def test_address_without_a_query_is_unchanged(text):
         ("from socks://me:pw@h.example:1080", "from socks://h.example:1080"),
         ("Invalid URL '/a?code=1': No scheme", "Invalid URL '/a' No scheme"),
         (
+            "Request error: Failed to parse: 'me:s3cr' is not a valid host or port\x1b[0m [app]",
+            "Request error: Failed to parse: (not shown)\x1b[0m [app]",
+        ),
+        (
+            "ValueError: netloc 'me:s3cr\uff0f3t@h:1' contains invalid characters\nnext",
+            "ValueError: netloc (not shown)\nnext",
+        ),
+        (
+            "ValueError: 's3cr' does not appear to be an IPv4 or IPv6 address",
+            "ValueError: (not shown) does not appear to be an IPv4 or IPv6 address",
+        ),
+        (
+            """ValueError: "s3'cr" does not appear to be an IPv4 or IPv6 address""",
+            "ValueError: (not shown) does not appear to be an IPv4 or IPv6 address",
+        ),
+        (
             """adapters were found for "myapp:call'back?code=1" x""",
             """adapters were found for "myapp:call'back" x""",
         ),
@@ -218,6 +234,35 @@ def test_run_that_ends_with_such_an_error_shows_none_of_it(monkeypatch, capsys):
     assert f"Request error: 500 Server Error: Internal Server Error for url: {address}/check" in (
         written.err
     )
+    assert MARKER not in written.err + written.out
+
+
+def test_run_with_a_proxy_of_the_environment_that_cannot_be_read(monkeypatch, capsys):
+    for name in ("no_proxy", "NO_PROXY", "https_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", f"http://me:{MARKER}/x@127.0.0.1:9")
+    with pytest.raises(requests.RequestException) as failed:
+        requests.get("https://127.0.0.1:1/", timeout=5)
+    assert MARKER in str(failed.value)
+
+    async def login(*_):
+        raise failed.value
+
+    monkeypatch.setattr(
+        "sys.argv", ["openconnect-saml", "--server", "vpn.example.com", "--headless"]
+    )
+    root = logging.getLogger()
+    before, level = list(root.handlers), root.level
+    root.handlers[:] = []
+    try:
+        with patch.object(app, "_run", login):
+            assert cli.main() == 4
+    finally:
+        root.handlers[:] = before
+        root.setLevel(level)
+        cli._configure_default_logging()
+    written = capsys.readouterr()
+    assert "Request error: Failed to parse: (not shown)" in written.err
     assert MARKER not in written.err + written.out
 
 
