@@ -289,10 +289,12 @@ class KillSwitch:
         """After an ``enable`` that failed: put the rules back that were there
         before it, remove the others, and say how things are now."""
         failed = []
+        states = []
         for tool in tools:
             try:
                 if tool in before:
                     self._restore_chain(tool, before[tool])
+                    states.append(self._chain_state(tool))
                 elif self._chain_exists(tool, strict=True):
                     self._remove_chain(tool)
             except (KillSwitchError, OSError) as exc:
@@ -309,7 +311,12 @@ class KillSwitch:
                 "blocked now: remove them with 'openconnect-saml killswitch disable'."
             )
         if before:
-            return "The rules that were there before are back and block as before."
+            if "unused" in states:
+                return (
+                    "The rules that were there before are back, but not all of the "
+                    "traffic is blocked."
+                )
+            return "The rules that were there before are back, and in use."
         return "No rules were left behind."
 
     def _iptables_disable(self, silent: bool = False) -> None:

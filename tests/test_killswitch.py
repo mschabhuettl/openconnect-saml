@@ -651,6 +651,22 @@ class TestEnableThatFails:
         assert tables.rules == before
         assert tables.jumps == {"iptables": 1, "ip6tables": 1}
 
+    @pytest.mark.parametrize("emptied", [False, True])
+    def test_it_says_whether_the_old_rules_block(self, tables, emptied):
+        _switch().enable()
+        if emptied:
+            tables.rules["iptables"].clear()
+        with (
+            patch(
+                "openconnect_saml.killswitch.socket.getaddrinfo",
+                side_effect=socket.gaierror("no such name"),
+            ),
+            pytest.raises(KillSwitchError) as error,
+        ):
+            _switch(server_host="vpn.example.com").enable()
+        state = "but not all of the traffic is blocked" if emptied else "and in use"
+        assert str(error.value).endswith(f"were there before are back, {state}.")
+
     def test_it_says_when_the_old_rules_could_not_be_put_back(self, tables):
         _switch().enable()
         tables.refuse = lambda command: _mk(4, "", "not today") if "REJECT" in command else None

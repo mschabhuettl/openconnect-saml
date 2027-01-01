@@ -9,7 +9,7 @@ from openconnect_saml import app, cli, doctor, service
 from openconnect_saml.config import Config
 from openconnect_saml.killswitch import KillSwitchError, KillSwitchNotSupported
 
-BACK = "not today. The rules that were there before are back and block as before."
+BACK = "not today. The rules that were there before are back, and in use."
 ON = {"enabled": True}
 
 

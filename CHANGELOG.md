@@ -47,8 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `doctor` showed the same as "inactive" and now shows a warning with the
   reason, so it ends with exit code 2 where it ended with 0 before. In
   `openconnect-saml status` the kill switch is "unknown" then, and
-  `kill_switch` is `null` with `--json`. `doctor` also said "iptables not installed" when only
-  its folder was not on the `PATH`.
+  `kill_switch` is `null` with `--json`. `doctor` also said "iptables not
+  installed" when only its folder was not on the `PATH`.
 - `killswitch status`, `doctor` and `openconnect-saml status` said that
   the kill switch was active as soon as its chain was there, also when
   nothing was blocked because another program had removed the jump from
