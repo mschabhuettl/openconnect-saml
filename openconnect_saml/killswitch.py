@@ -84,6 +84,9 @@ class KillSwitchConfig:
     sudo : str or None
         Privilege escalation binary to prefix commands with. If ``None``,
         autodetects doas/sudo. Set to empty string to run without sudo.
+    prompt : bool
+        Whether sudo or doas may ask for a password. Not for a question that
+        is asked in the background.
     """
 
     server_host: str | None = None
@@ -92,6 +95,7 @@ class KillSwitchConfig:
     allow_lan: bool = False
     ipv6: bool = True
     sudo: str | None = None
+    prompt: bool = True
 
     def __post_init__(self):
         if self.dns_servers is None:
@@ -246,13 +250,15 @@ class KillSwitch:
             if self._chain_exists(tool, strict=True):
                 before[tool] = self._run([tool, "-S", CHAIN_NAME]).stdout.splitlines()
 
-        if before:
-            logger.info("Kill-switch already active - refreshing rules")
-            self._iptables_disable(silent=True)
-
         try:
+            if before:
+                logger.info("Kill-switch already active - refreshing rules")
+                self._iptables_disable(silent=True)
             self._iptables_install()
-        except KillSwitchError as exc:
+        except KeyboardInterrupt:
+            logger.warning(f"CTRL-C pressed. {self._undo_enable(tools, before)}")
+            raise
+        except (KillSwitchError, OSError) as exc:
             state = self._undo_enable(tools, before)
             raise KillSwitchError(f"{str(exc).rstrip('.')}. {state}") from exc
 
@@ -286,12 +292,12 @@ class KillSwitch:
                     self._restore_chain(tool, before[tool])
                 elif self._chain_exists(tool, strict=True):
                     self._remove_chain(tool)
-            except KillSwitchError as exc:
+            except (KillSwitchError, OSError) as exc:
                 failed.append(str(exc))
         reasons = "; ".join(failed)
         if failed and before:
             return (
-                "The kill switch that was on before could not be put back: "
+                "The rules that were there before could not all be put back: "
                 f"{reasons}. Traffic outside the VPN may not be blocked now."
             )
         if failed:
@@ -300,7 +306,7 @@ class KillSwitch:
                 "blocked now: remove them with 'openconnect-saml killswitch disable'."
             )
         if before:
-            return "The kill switch that was on before is on again, with its old rules."
+            return "The rules that were there before are back and block as before."
         return "No rules were left behind."
 
     def _iptables_disable(self, silent: bool = False) -> None:
@@ -339,8 +345,26 @@ class KillSwitch:
                 "(package: 'iptables' on Debian/Ubuntu/Arch/Fedora)."
             )
 
+    def _full_command(self, cmd: list[str]) -> list[str]:
+        if not self._sudo:
+            return cmd
+        quiet = not self.config.prompt and os.path.basename(self._sudo) in ("sudo", "doas")
+        return [self._sudo, *(["-n"] if quiet else []), *cmd]
+
+    def _cannot_tell(self, cmd: list[str], result: subprocess.CompletedProcess) -> KillSwitchError:
+        said = result.stderr.strip() or "no message"
+        if not self.config.prompt and said.startswith(("sudo:", "doas:")):
+            said += (
+                " (not asked for a password here, and one may be needed: "
+                "'openconnect-saml killswitch status' asks for it)"
+            )
+        return KillSwitchError(
+            f"Could not find out whether the kill switch is on: {' '.join(cmd)} "
+            f"failed (exit {result.returncode}): {said}"
+        )
+
     def _run(self, cmd: list[str], check: bool = True) -> subprocess.CompletedProcess:
-        full_cmd = ([self._sudo] if self._sudo else []) + cmd
+        full_cmd = self._full_command(cmd)
         logger.debug("Kill-switch running command", cmd=full_cmd)
         result = subprocess.run(  # nosec
             full_cmd,
@@ -358,9 +382,10 @@ class KillSwitch:
 
     def _chain_exists(self, tool: str, strict: bool = False) -> bool:
         """Whether the chain is there. With ``strict`` an answer that is
-        neither "yes" nor "no such chain", and says why, is an error and not
-        a "no". A tool that is not installed has no chain."""
-        full_cmd = ([self._sudo] if self._sudo else []) + [tool, "-nL", CHAIN_NAME]
+        neither "yes" nor "no such chain" is an error and not a "no". Exit
+        code 1 without a text is a "no", and a tool that is not installed has
+        no chain."""
+        full_cmd = self._full_command([tool, "-nL", CHAIN_NAME])
         try:
             result = subprocess.run(  # nosec
                 full_cmd,
@@ -373,17 +398,9 @@ class KillSwitch:
             # iptables / ip6tables not installed on this system
             return False
         said = result.stderr.strip()
-        if (
-            strict
-            and result.returncode != 0
-            and said
-            and not any(no in said for no in _NO_CHAIN)
-            and _find_tool(tool)
-        ):
-            raise KillSwitchError(
-                f"Could not find out whether the kill switch is on: {' '.join(full_cmd)} "
-                f"failed (exit {result.returncode}): {said}"
-            )
+        no_chain = any(no in said for no in _NO_CHAIN) or (result.returncode == 1 and not said)
+        if strict and result.returncode != 0 and not no_chain and _find_tool(tool):
+            raise self._cannot_tell(full_cmd, result)
         return result.returncode == 0
 
     def _chain_state(self, tool: str) -> str:
@@ -608,13 +625,7 @@ class KillSwitch:
         self._run(["pfctl", "-e"], check=False)
 
         # Load our anchor with the rules. ``pfctl -a anchor -f -`` reads from stdin.
-        full_cmd = ([self._sudo] if self._sudo else []) + [
-            "pfctl",
-            "-a",
-            PF_ANCHOR_NAME,
-            "-f",
-            "-",
-        ]
+        full_cmd = self._full_command(["pfctl", "-a", PF_ANCHOR_NAME, "-f", "-"])
         result = subprocess.run(  # nosec
             full_cmd,
             input=rules,
@@ -655,16 +666,14 @@ class KillSwitch:
         return bool(self._pf_rules(strict=True))
 
     def _pf_rules(self, strict: bool) -> list[str]:
-        """The rules in our anchor. ``strict`` is as in ``_chain_exists``."""
-        result = self._run(["pfctl", "-a", PF_ANCHOR_NAME, "-sr"], check=False)
+        """The rules in our anchor. With ``strict`` a failure that does not say
+        that there is no anchor is an error."""
+        question = ["pfctl", "-a", PF_ANCHOR_NAME, "-sr"]
+        result = self._run(question, check=False)
         if result.returncode == 0:
             return [line for line in result.stdout.splitlines() if line.strip()]
-        said = result.stderr.strip()
-        if strict and said and not any(no in said for no in _NO_ANCHOR):
-            raise KillSwitchError(
-                f"Could not find out whether the kill switch is on: pfctl -a {PF_ANCHOR_NAME} "
-                f"-sr failed (exit {result.returncode}): {said}"
-            )
+        if strict and not any(no in result.stderr for no in _NO_ANCHOR):
+            raise self._cannot_tell(self._full_command(question), result)
         return []
 
     def _pf_status(self) -> dict:
@@ -713,6 +722,9 @@ def handle_killswitch_command(args) -> int:
     except KillSwitchNotSupported as exc:
         print(f"Error: {exc}")
         return 2
+    except KillSwitchError as exc:
+        print(f"Error: {exc}")
+        return 1
 
     try:
         if action == "enable":

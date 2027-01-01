@@ -42,13 +42,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the new exit code 30. With `--ks-no-ipv6` it is "ACTIVE" as before.
   `status --json` has the new field `kill_switch_state`: `on`, `partly`,
   `unused`, `off` or `unknown`; `kill_switch` is `true` only for `on`.
+- `doctor` and `openconnect-saml status`, also with `--watch`, and the
+  window of `gui` no longer ask for the password of `sudo` or `doas` to
+  find out about the kill switch. Where one is needed, the kill switch is
+  "unknown", and the message of `doctor` says so. `killswitch status`
+  asks for the password as before.
+- Ctrl-C while the kill switch was refreshed could remove one that was on,
+  or leave half of the rules. The rules that were there before are now
+  put back first.
+- `killswitch enable --ks-sudo` with a tool that is not there ended in a
+  traceback. It now ends with a message and exit code 1.
 - Switching the kill switch on without `ip6tables` put in the rules for
   IPv4 and then failed, so the traffic stayed blocked after an error.
   Without `sudo` and `doas` it ended in a traceback. It now fails before
   the first rule, and the message names `--ks-no-ipv6`. If a later step
-  fails, the rules that were put in are removed again. If the kill switch
-  was on before, its old rules are put back, and the message says so, or
-  that it did not work. `connect --kill-switch` still goes on without a
+  fails, the rules that were put in are removed again, or the old ones are
+  put back if there were some. The message says in which state the rules
+  are, also if that fails. `connect --kill-switch` still goes on without a
   kill switch after such an error, as after any other one: before, the
   rules for IPv4 could stay in place then.
 - On macOS (`pf`) `killswitch status` and `killswitch disable` had the

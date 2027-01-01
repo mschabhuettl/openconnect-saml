@@ -59,8 +59,9 @@ If the network is still blocked after a crash, run
 rules could not be removed.
 
 Without `ip6tables`, or on a system without IPv6, the kill-switch needs
-`--ks-no-ipv6`. If it cannot be switched on, no rules are left behind. If it
-was on before, its old rules are put back.
+`--ks-no-ipv6`, or `ipv6 = false` in the config file. If it cannot be
+switched on, the rules that were put in are removed again, or the old ones
+are put back if it was on before. The error says so, and also if that failed.
 
 `killswitch status` says "unknown" and ends with exit code 28 if it could
 not find out whether the kill switch is on, for example without the rights

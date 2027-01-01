@@ -628,7 +628,7 @@ def _check_killswitch_state() -> CheckResult:
             "iptables not installed",
         )
     try:
-        ks = KillSwitch(KillSwitchConfig())
+        ks = KillSwitch(KillSwitchConfig(prompt=False))
         state = ks.status()["state"]
         if state in NOT_BLOCKING:
             return CheckResult(

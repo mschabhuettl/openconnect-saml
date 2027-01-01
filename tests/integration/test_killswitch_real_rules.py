@@ -202,7 +202,7 @@ def test_a_refresh_that_fails_half_way_puts_the_old_rules_back(own_tools):
     _ip6tables_that_refuses(own_tools, "2001:db8::54")
     _switch(dns_servers=["192.0.2.53", "2001:db8::53"], allow_lan=True).enable()
     before = _rules()
-    with pytest.raises(KillSwitchError, match="not today.*is on again"):
+    with pytest.raises(KillSwitchError, match="not today.*were there before are back"):
         _switch(dns_servers=["192.0.2.54", "2001:db8::54"]).enable()
     assert _rules() == before
 
@@ -243,3 +243,19 @@ def test_only_the_rules_for_ipv6_are_left(capsys):
     assert "Kill-switch: PARTLY ON" in out
     assert "IPv4 chain: no" in out
     assert "IPv6 chain: yes" in out
+
+
+def test_ctrl_c_during_a_refresh_puts_the_old_rules_back(monkeypatch):
+    _switch(dns_servers=["192.0.2.53"]).enable()
+    before = _rules()
+    install = KillSwitch._install_chain
+
+    def stopped(self, tool, server_ips):
+        if tool == "ip6tables":
+            raise KeyboardInterrupt
+        install(self, tool, server_ips)
+
+    monkeypatch.setattr(KillSwitch, "_install_chain", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        _switch(dns_servers=["192.0.2.54"]).enable()
+    assert _rules() == before

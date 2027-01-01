@@ -632,7 +632,7 @@ class TestEnableThatFails:
         before = {name: list(rules) for name, rules in tables.rules.items()}
         # Only a rule for the new resolver is refused, so the old ones go in again.
         tables.refuse = self._refuse(tool, "2001:db8::54" if tool == "ip6tables" else "192.0.2.54")
-        with pytest.raises(KillSwitchError, match="not today.*was on before is on again"):
+        with pytest.raises(KillSwitchError, match="not today.*were there before are back"):
             _switch(dns_servers=["192.0.2.54", "2001:db8::54"]).enable()
         assert tables.rules == before
         assert tables.jumps == {"iptables": 1, "ip6tables": 1}
@@ -645,7 +645,7 @@ class TestEnableThatFails:
                 "openconnect_saml.killswitch.socket.getaddrinfo",
                 side_effect=socket.gaierror("no such name"),
             ),
-            pytest.raises(KillSwitchError, match="Cannot resolve.*was on before is on again"),
+            pytest.raises(KillSwitchError, match="Cannot resolve.*were there before are back"),
         ):
             _switch(server_host="vpn.example.com").enable()
         assert tables.rules == before
@@ -666,7 +666,7 @@ class TestEnableThatFails:
                 "openconnect_saml.killswitch.socket.getaddrinfo",
                 side_effect=socket.gaierror("no such name"),
             ),
-            pytest.raises(KillSwitchError, match="is on again"),
+            pytest.raises(KillSwitchError, match="The rules that were there before are back"),
         ):
             _switch(server_host="vpn.example.com").enable()
         assert tables.rules == {"iptables": None, "ip6tables": before}
@@ -704,9 +704,14 @@ class TestPfThatFails:
         with pytest.raises(KillSwitchError, match="find out"):
             _switch().is_active()
 
-    @pytest.mark.parametrize("stderr", ["", "pfctl: Anchor or Ruleset does not exist."])
-    def test_no_anchor_is_inactive(self, pf, stderr):
-        pf.answers.append(_mk(1, "", stderr))
+    @pytest.mark.parametrize("code", [1, 2, -9])
+    def test_a_failure_without_a_text_is_not_off(self, pf, code):
+        pf.answers.append(_mk(code))
+        with pytest.raises(KillSwitchError, match=f"exit {code}"):
+            _switch().status()
+
+    def test_no_anchor_is_inactive(self, pf):
+        pf.answers.append(_mk(1, "", "pfctl: Anchor or Ruleset does not exist."))
         assert _switch().is_active() is False
         assert _switch().status()["active"] is False
         _switch().disable()
@@ -799,3 +804,116 @@ class TestChainThatBlocksNothing:
         code, out = self._status(capsys)
         assert code == 28
         assert "not today" in out
+
+
+class TestFailureWithoutText:
+    """Only exit code 1 without a text is what iptables says for "no chain"."""
+
+    @pytest.mark.parametrize("code", [2, 4, 127, -9])
+    def test_it_is_not_off(self, tables, code):
+        tables.refuse = lambda command: _mk(code)
+        with pytest.raises(KillSwitchError, match=f"exit {code}"):
+            _switch().status()
+        with pytest.raises(KillSwitchError, match="find out"):
+            _switch().disable()
+
+    def test_exit_code_1_is_no_chain(self, tables):
+        tables.refuse = lambda command: _mk(1)
+        assert _switch().status()["state"] == "off"
+
+
+class TestCtrlCWhileItIsSetUp:
+    """Ctrl-C at any step leaves the rules as they were."""
+
+    def _stop_at(self, number):
+        """Ctrl-C at the command with this number that changes something."""
+        seen = []
+
+        def refuse(command):
+            if command[1] not in ("-nL", "-S"):
+                seen.append(command)
+                if len(seen) == number:
+                    raise KeyboardInterrupt
+            return None
+
+        return refuse
+
+    @pytest.mark.parametrize("number", range(1, 35))
+    def test_a_refresh(self, tables, number):
+        _switch().enable()
+        before = {name: list(rules) for name, rules in tables.rules.items()}
+        tables.refuse = self._stop_at(number)
+        with pytest.raises(KeyboardInterrupt):
+            _switch(dns_servers=["192.0.2.53", "2001:db8::53"]).enable()
+        assert tables.rules == before
+        assert tables.jumps == {"iptables": 1, "ip6tables": 1}
+
+    @pytest.mark.parametrize("number", range(1, 20))
+    def test_the_first_time(self, tables, number):
+        tables.refuse = self._stop_at(number)
+        with pytest.raises(KeyboardInterrupt):
+            _switch().enable()
+        assert tables.rules == {"iptables": None, "ip6tables": None}
+        assert tables.jumps == {"iptables": 0, "ip6tables": 0}
+
+
+class TestQuestionsThatMustNotPrompt:
+    """doctor and the status lines ask in the background: no password prompt."""
+
+    def _asked(self, tool, **settings):
+        asked = []
+
+        def run(command, **_):
+            asked.append(command)
+            return _mk(1, "", f"{tool}: a password is required")
+
+        with (
+            patch("openconnect_saml.killswitch.platform.system", return_value="Linux"),
+            patch(
+                "openconnect_saml.killswitch.shutil.which",
+                lambda name, path=None: f"/usr/bin/{name}",
+            ),
+            patch("openconnect_saml.killswitch.subprocess.run", run),
+            pytest.raises(KillSwitchError) as error,
+        ):
+            _switch(sudo=tool, **settings).status()
+        return asked, str(error.value)
+
+    @pytest.mark.parametrize("tool", ["sudo", "doas"])
+    def test_sudo_and_doas_get_n(self, tool):
+        asked, error = self._asked(tool, prompt=False)
+        assert asked[0][:3] == [f"/usr/bin/{tool}", "-n", "iptables"]
+        assert "password" in error.split("is required")[1]
+
+    def test_another_tool_gets_no_option(self):
+        asked, _ = self._asked("run0", prompt=False)
+        assert asked[0][:2] == ["/usr/bin/run0", "iptables"]
+
+    def test_a_command_of_the_user_may_prompt(self):
+        asked, _ = self._asked("sudo")
+        assert asked[0][:2] == ["/usr/bin/sudo", "iptables"]
+
+    def test_doctor_and_the_status_do_not_prompt(self):
+        from openconnect_saml import doctor, tui
+
+        made = []
+
+        def switch(config):
+            made.append(config)
+            return MagicMock(status=lambda: {"state": "off"})
+
+        with (
+            patch("openconnect_saml.killswitch.KillSwitch", switch),
+            patch("openconnect_saml.doctor.platform.system", return_value="Linux"),
+            patch("openconnect_saml.doctor.shutil.which", lambda tool, path=None: tool),
+        ):
+            doctor._check_killswitch_state()
+            tui._killswitch_state()
+        assert [config.prompt for config in made] == [False, False]
+
+
+@pytest.mark.parametrize("action", ["enable", "disable", "status"])
+def test_a_sudo_tool_that_is_not_there_ends_with_a_message(capsys, action):
+    args = MagicMock(killswitch_action=action, server="192.0.2.1", ks_sudo="no-such-tool")
+    assert handle_killswitch_command(args) == 1
+    assert "'no-such-tool' not found" in capsys.readouterr().out

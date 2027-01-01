@@ -179,7 +179,7 @@ def _killswitch_state() -> str:
         )
 
         try:
-            return KillSwitch(KillSwitchConfig()).status()["state"]
+            return KillSwitch(KillSwitchConfig(prompt=False)).status()["state"]
         except KillSwitchNotSupported:
             return "off"
     except Exception:  # noqa: BLE001
