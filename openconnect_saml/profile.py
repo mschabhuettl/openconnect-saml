@@ -51,7 +51,7 @@ def get_profiles(path: Path):
     elif path.is_dir():
         profile_files = list(path.glob("*.xml"))
     else:
-        raise ValueError("No profile file found", path.name)
+        raise ValueError(f"No profile file found: {path.name}", 17)
 
     profiles = []
     for p in profile_files:

@@ -268,6 +268,44 @@ class TestDisableThatCouldNotAsk:
         with self._answer(1, stderr), pytest.raises(KillSwitchError, match="find out"):
             KillSwitch(KillSwitchConfig(sudo="sudo")).disable()
 
+    @patch("openconnect_saml.killswitch.platform.system", return_value="Linux")
+    def test_disable_goes_on_without_ip6tables(self, _system):
+        asked = []
+
+        def run(command, **_):
+            asked.append(command[1])
+            return MagicMock(returncode=0, stdout="", stderr="")
+
+        def which(tool):
+            return None if tool == "ip6tables" else f"/usr/sbin/{tool}"
+
+        with (
+            patch("openconnect_saml.killswitch.subprocess.run", run),
+            patch("openconnect_saml.killswitch.shutil.which", which),
+        ):
+            KillSwitch(KillSwitchConfig(sudo="sudo")).disable()
+        assert asked and set(asked) == {"iptables"}
+
+    @patch("openconnect_saml.killswitch.shutil.which", return_value="/usr/sbin/iptables")
+    @patch("openconnect_saml.killswitch.platform.system", return_value="Linux")
+    @pytest.mark.parametrize(
+        "stderr",
+        [
+            "ip6tables v1.8.11 (legacy): can't initialize ip6tables table `filter': "
+            "Table does not exist (do you need to insmod?)",
+            "ip6tables: Address family not supported by protocol",
+        ],
+    )
+    def test_disable_takes_a_missing_table_for_no_chain(self, _system, _which, stderr):
+        with self._answer(1, stderr):
+            KillSwitch(KillSwitchConfig(sudo="sudo")).disable()
+
+    @patch("openconnect_saml.killswitch.shutil.which", return_value="/usr/sbin/iptables")
+    @patch("openconnect_saml.killswitch.platform.system", return_value="Linux")
+    def test_refresh_goes_on_when_the_question_fails(self, _system, _which):
+        with self._answer(1, "sudo: a password is required"):
+            KillSwitch(KillSwitchConfig(sudo="sudo")).disable(silent=True)
+
     @patch("openconnect_saml.killswitch.shutil.which", return_value="/usr/sbin/iptables")
     @patch("openconnect_saml.killswitch.platform.system", return_value="Linux")
     def test_disable_is_quiet_when_there_is_no_chain(self, _system, _which):

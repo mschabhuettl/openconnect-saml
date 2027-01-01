@@ -36,6 +36,8 @@ import structlog
 logger = structlog.get_logger()
 
 CHAIN_NAME = "OPENCONNECT_SAML_KILLSWITCH"
+# What iptables says when the chain, or the whole table, is not there.
+_NO_CHAIN = ("No chain", "Table does not exist", "Address family not supported")
 PF_ANCHOR_NAME = "openconnect-saml-killswitch"
 DEFAULT_VPN_PORT = 443
 DEFAULT_VPN_INTERFACES = ("tun+", "utun+", "ppp+")
@@ -221,7 +223,11 @@ class KillSwitch:
         for tool in ("iptables", "ip6tables" if self.config.ipv6 else None):
             if not tool:
                 continue
-            if self._chain_exists(tool, strict=True):
+            # Where ip6tables is not installed, there is nothing of it to remove.
+            if not shutil.which(tool):
+                continue
+            # A refresh goes on to put the rules back whatever the answer.
+            if self._chain_exists(tool, strict=not silent):
                 self._remove_chain(tool)
                 removed = True
 
@@ -271,7 +277,7 @@ class KillSwitch:
             # iptables / ip6tables not installed on this system
             return False
         said = result.stderr.strip()
-        if strict and result.returncode != 0 and said and "No chain" not in said:
+        if strict and result.returncode != 0 and said and not any(no in said for no in _NO_CHAIN):
             raise KillSwitchError(
                 f"Could not find out whether the kill switch is on: {' '.join(full_cmd)} "
                 f"failed (exit {result.returncode}): {said}"
