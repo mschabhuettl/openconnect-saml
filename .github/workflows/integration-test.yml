@@ -122,6 +122,26 @@ jobs:
       - name: Run the tests
         run: docker run --rm --privileged -v "$PWD:/src:ro" local-gateway
 
+  kill-switch:
+    name: Kill switch with real iptables
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install -e ".[dev]"
+
+      - name: Run the tests
+        # In a network namespace of its own: the rules do not reach the runner.
+        run: |
+          sudo unshare -n env OPENCONNECT_SAML_NETNS=1 "PATH=$PATH:/usr/sbin:/sbin" \
+            "$(command -v python)" -B -m pytest -v -rs -p no:cacheprovider \
+            tests/integration/test_killswitch_real_rules.py
+
   local-mode-macos:
     name: Local mode on macOS
     runs-on: macos-latest
