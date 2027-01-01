@@ -893,6 +893,19 @@ class TestPfInUse:
         assert code == 0
         assert "Kill-switch: ACTIVE  (pf)" in out
 
+    def test_rules_that_let_through_do_so_for_every_packet(self, pf):
+        # pf would else take only the first packet of a connection: answers
+        # over lo0 and connections that are there already would be blocked.
+        _switch(dns_servers=["192.0.2.53"], allow_lan=True).enable()
+        passing = [rule for rule in pf.anchor if rule.startswith("pass")]
+        assert len(passing) == 1 + 16 + 1 + 1 + 3
+        assert all(rule.endswith(" flags any no state") for rule in passing)
+
+    def test_sixteen_tunnels_are_let_through(self, pf):
+        _switch().enable()
+        for number in range(16):
+            assert any(rule.startswith(f"pass out quick on utun{number} ") for rule in pf.anchor)
+
     def test_nothing_is_in_use_before_all_of_it_is_there(self, pf):
         _switch().enable()
         loads = [command for command in pf.changes() if command[-2:] == ["-f", "-"]]
@@ -1151,7 +1164,67 @@ class TestPfEnableThatFails:
         assert pf.main == PF_MAIN
 
 
+    def test_pf_that_stays_off(self, pf):
+        pf.refuse = lambda command: {
+            "-E": _mk(0, "", "pf enabled\nToken : 5"),
+            "-X": _mk(0),
+        }.get(command[0])
+        self._fails(pf, "pf does not use the rules.*No rules were left behind")
+
+    def test_a_server_without_an_ipv4_address(self, pf):
+        found = [(socket.AF_INET6, None, None, "", ("2001:db8::1", 0, 0, 0))]
+        with patch("openconnect_saml.killswitch.socket.getaddrinfo", return_value=found):
+            self._fails(pf, "vpn.example.com.*no IPv4 address", server_host="vpn.example.com")
+        assert pf.changes() == []
+
+    @pytest.mark.parametrize("action", ["enable", "disable"])
+    def test_an_error_names_a_way_out_that_needs_none_of_the_failed_steps(
+        self, pf, capsys, action
+    ):
+        if action == "disable":
+            _switch().enable()
+        pf.refuse = lambda command: (
+            _mk(1, "", "pfctl: not today") if command == ["-E"] or "-F" in command else None
+        )
+        code, out = _pf_command(action, capsys)
+        assert code == 1
+        assert "sudo pfctl -d, then sudo pfctl -f /etc/pf.conf" in out
+
+    def test_no_way_out_is_named_when_nothing_was_left_behind(self, pf):
+        pf.refuse = lambda command: _mk(1, "", "pfctl: not today") if command == ["-E"] else None
+        assert "pf.conf" not in self._fails(pf, "not today")
+
+
 class TestPfToken:
+    def test_a_file_that_cannot_be_written_is_not_a_rule_that_stayed(self, pf, tmp_path):
+        before = pf.everything()
+        (tmp_path / "file").touch()
+        file = tmp_path / "file" / "pf-token"
+        with (
+            patch("openconnect_saml.killswitch._pf_token_file", return_value=file),
+            pytest.raises(KillSwitchError, match="pf-token.*No rules were left behind") as error,
+        ):
+            _switch().enable()
+        assert "removed again" not in str(error.value)
+        assert pf.everything() == before
+
+    def test_a_file_that_cannot_be_deleted_does_not_stop_disable(self, pf, capsys):
+        _switch().enable()
+        file = killswitch._pf_token_file()
+        file.unlink()
+        file.mkdir()
+        code, out = _pf_command("disable", capsys)
+        assert code == 0
+        assert pf.main == PF_MAIN
+        assert "pf-token" in out
+
+    def test_a_refresh_does_not_give_back_the_token_it_has_just_got(self, pf):
+        _switch().enable()
+        (token,) = pf.tokens
+        pf.refuse = lambda command: _mk(0, "", f"Token : {token}") if command == ["-E"] else None
+        _switch().enable()
+        assert pf.on
+
     def test_it_is_for_the_user_only(self, pf):
         _switch().enable()
         file = killswitch._pf_token_file()

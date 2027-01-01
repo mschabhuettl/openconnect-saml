@@ -63,7 +63,13 @@ DEFAULT_VPN_PORT = 443
 DEFAULT_VPN_INTERFACES = ("tun+", "utun+", "ppp+")
 # pf interface globs - pf doesn't allow the iptables-style ``+`` wildcard,
 # so we enumerate plausible tunnel device names explicitly.
-DEFAULT_PF_TUNNEL_INTERFACES = ("utun0", "utun1", "utun2", "utun3", "utun4", "utun5")
+# macOS has some utun devices of its own, and the VPN gets the next number.
+DEFAULT_PF_TUNNEL_INTERFACES = tuple(f"utun{number}" for number in range(16))
+# What to do when the kill switch cannot be removed. Uses none of its steps.
+_PF_WAY_OUT = (
+    "To open the network at once: sudo pfctl -d, then sudo pfctl -f /etc/pf.conf. "
+    "A restart of the Mac does it as well."
+)
 
 
 class KillSwitchError(Exception):
@@ -167,6 +173,13 @@ def _read_pf_token() -> str | None:
 
 def _write_pf_token(token: str | None) -> None:
     file = _pf_token_file()
+    try:
+        _replace_pf_token(file, token)
+    except OSError as exc:
+        raise KillSwitchError(f"The file {file} could not be changed: {exc}") from exc
+
+
+def _replace_pf_token(file: Path, token: str | None) -> None:
     if token is None:
         file.unlink(missing_ok=True)
         return
@@ -636,28 +649,30 @@ class KillSwitch:
         lines: list[str] = [
             "# openconnect-saml kill-switch (auto-generated)",
             "set skip on lo0",
-            "pass out quick on lo0 all",
+            # Every packet, and not only the first of a connection, which is what
+            # pf takes without these words: the answer of a local server and a
+            # connection that is there already would else meet the block below.
+            "pass out quick on lo0 all flags any no state",
         ]
-        # Always allow established (pf does this automatically with `keep state`)
         for iface in DEFAULT_PF_TUNNEL_INTERFACES:
-            lines.append(f"pass out quick on {iface} all keep state")
+            lines.append(f"pass out quick on {iface} all flags any no state")
         # DNS allow-list
         for dns in self.config.dns_servers or []:
             if _is_ipv6(dns):
                 continue  # pf rules below default to v4; v6 needs separate
-            lines.append(f"pass out quick proto {{ udp tcp }} to {dns} port 53 keep state")
+            lines.append(f"pass out quick proto {{ udp tcp }} to {dns} port 53 flags any no state")
         # VPN server allow-list
         for ip in server_ips:
             if _is_ipv6(ip):
                 continue  # macOS-only IPv6 still served by separate stanza
             lines.append(
                 f"pass out quick proto {{ tcp udp }} to {ip} "
-                f"port {self.config.server_port} keep state"
+                f"port {self.config.server_port} flags any no state"
             )
         # LAN allow-list
         if self.config.allow_lan:
             for lan in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"):
-                lines.append(f"pass out quick to {lan} keep state")
+                lines.append(f"pass out quick to {lan} flags any no state")
         # Default-deny. With "quick", so that no rule after our anchor decides.
         lines.append("block return-icmp out all")
         lines.append("block return-icmp out quick all")
@@ -678,6 +693,12 @@ class KillSwitch:
             except KillSwitchError as exc:
                 logger.error("Cannot resolve VPN server for kill-switch", error=str(exc))
                 raise
+            if all(_is_ipv6(ip) for ip in server_ips):
+                raise KillSwitchError(
+                    f"The VPN server {self.config.server_host} has no IPv4 address. On macOS the "
+                    "kill switch blocks all IPv6 traffic outside the VPN, also that to the "
+                    "server. Nothing was changed."
+                )
 
         rules = self._pf_render_rules(server_ips=server_ips)
 
@@ -715,7 +736,7 @@ class KillSwitch:
         except (KillSwitchError, OSError) as exc:
             undone = self._pf_undo_enable(main_before, rules_before, was_on, token, token_before)
             raise KillSwitchError(f"{str(exc).rstrip('.')}. {undone}") from exc
-        if token_before:
+        if token_before and token_before != token:
             # That of the refreshed kill switch. Only now, so that pf stays on.
             self._run(["pfctl", "-X", token_before], check=False)
 
@@ -742,11 +763,10 @@ class KillSwitch:
                 self._run(["pfctl", "-a", PF_ANCHOR_NAME, "-F", "rules"])
 
         def switch_off():
-            if token:
+            if token and token != token_before:
                 self._run(["pfctl", "-X", token])
             elif not was_on and self._pf_is_on():
                 self._run(["pfctl", "-d"])
-            _write_pf_token(token_before)
 
         failed = []
         for step in (load_main, load_rules, switch_off):
@@ -754,9 +774,15 @@ class KillSwitch:
                 step()
             except (KillSwitchError, OSError) as exc:
                 failed.append(str(exc))
+        try:
+            _write_pf_token(token_before)
+        except KillSwitchError as exc:
+            # Not about a rule: disable then leaves pf on, and says so.
+            logger.warning(str(exc))
         before = bool(rules) or PF_REFERENCE in main
         in_use = self._pf_in_use(main, rules) and was_on
-        return self._state_after_undo(failed, before, in_use)
+        state = self._state_after_undo(failed, before, in_use)
+        return f"{state} {_PF_WAY_OUT}" if failed else state
 
     def _pf_switch_on(self) -> str:
         """Switch pf on and return the token that gives this back. pf stays on
@@ -772,9 +798,9 @@ class KillSwitch:
         self._ensure_pfctl_available()
         try:
             self._pf_remove()
-        except KillSwitchError:
+        except KillSwitchError as exc:
             if not silent:
-                raise
+                raise KillSwitchError(f"{str(exc).rstrip('.')}. {_PF_WAY_OUT}") from exc
 
     def _pf_remove(self) -> None:
         token = _read_pf_token()
@@ -798,7 +824,10 @@ class KillSwitch:
             raise KillSwitchError(f"The kill switch could not be removed: {reasons}")
 
         given_back = token and self._run(["pfctl", "-X", token], check=False).returncode == 0
-        _write_pf_token(None)
+        try:
+            _write_pf_token(None)
+        except KillSwitchError as exc:
+            logger.warning(str(exc))
         if not given_back and self._pf_is_on():
             logger.warning(
                 "pf was left on: it is not known whether it was on before the kill switch. "
