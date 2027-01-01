@@ -165,3 +165,16 @@ def test_proxy_that_cannot_be_read_ends_before_anything_is_sent(monkeypatch, cap
 )
 def test_proxy_that_can_be_read_goes_on_as_it_is(monkeypatch, proxy):
     assert parsed(monkeypatch, "--server", "vpn.example.com", "--proxy", proxy).proxy == proxy
+
+
+def test_error_of_a_library_is_shown_as_it_is():
+    with (
+        patch.object(app, "_login", side_effect=ValueError("from a library")),
+        pytest.raises(ValueError, match="^from a library$"),
+    ):
+        app._login_and_connect(MagicMock(), MagicMock(), None, lambda code: code)
+
+
+def test_error_of_the_program_ends_with_its_exit_code():
+    with patch.object(app, "_login", side_effect=ValueError("No profile found", 17)):
+        assert app._login_and_connect(MagicMock(), MagicMock(), None, lambda code: code) == 17

@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `openconnect-saml killswitch disable` said "Kill-switch disabled" when
+  it could not ask `iptables` whether the kill switch was on, for
+  example because `sudo` wanted a password it could not get. The rules
+  stayed. It now ends with the error and exit code 1. On macOS (`pf`)
+  nothing is changed.
+- An error about a value from a library during the login that the
+  program does not know ended in two tracebacks, the second one about
+  the program itself ("not enough values to unpack"). It now ends in
+  its own traceback only.
+- A path given for AnyConnect profiles that is neither a file nor a
+  folder ended with the name of the path as the exit value. It now ends
+  with exit code 17, and the message names the path.
+
 ## [0.34.2] – 2027-01-01
 
 A security fix for the address of a proxy that holds a login and is not

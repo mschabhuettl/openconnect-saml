@@ -242,3 +242,88 @@ class TestChainExistsMissingBinary:
             ks = KillSwitch(KillSwitchConfig(sudo=""))
             # is_active() calls _chain_exists(); should not crash
             assert ks.is_active() is False
+
+
+class TestDisableThatCouldNotAsk:
+    """``disable`` must not say the kill switch is off when it could not
+    find out whether it is on."""
+
+    def _answer(self, returncode, stderr):
+        return patch(
+            "openconnect_saml.killswitch.subprocess.run",
+            return_value=MagicMock(returncode=returncode, stdout="", stderr=stderr),
+        )
+
+    @patch("openconnect_saml.killswitch.shutil.which", return_value="/usr/sbin/iptables")
+    @patch("openconnect_saml.killswitch.platform.system", return_value="Linux")
+    @pytest.mark.parametrize(
+        "stderr",
+        [
+            "sudo: a password is required",
+            "iptables v1.8.11 (nf_tables): Could not fetch rule set generation id: "
+            "Permission denied (you must be root)",
+        ],
+    )
+    def test_disable_fails_when_the_question_fails(self, _system, _which, stderr):
+        with self._answer(1, stderr), pytest.raises(KillSwitchError, match="find out"):
+            KillSwitch(KillSwitchConfig(sudo="sudo")).disable()
+
+    @patch("openconnect_saml.killswitch.platform.system", return_value="Linux")
+    def test_disable_goes_on_without_ip6tables(self, _system):
+        asked = []
+
+        def run(command, **_):
+            asked.append(command[1])
+            return MagicMock(returncode=0, stdout="", stderr="")
+
+        def which(tool, path=None):
+            return None if tool == "ip6tables" else f"/usr/sbin/{tool}"
+
+        with (
+            patch("openconnect_saml.killswitch.subprocess.run", run),
+            patch("openconnect_saml.killswitch.shutil.which", which),
+        ):
+            KillSwitch(KillSwitchConfig(sudo="sudo")).disable()
+        assert asked and set(asked) == {"iptables"}
+
+    @patch("openconnect_saml.killswitch.shutil.which", return_value="/usr/sbin/iptables")
+    @patch("openconnect_saml.killswitch.platform.system", return_value="Linux")
+    @pytest.mark.parametrize(
+        "stderr",
+        [
+            "ip6tables v1.8.11 (legacy): can't initialize ip6tables table `filter': "
+            "Table does not exist (do you need to insmod?)",
+            "ip6tables: Address family not supported by protocol",
+        ],
+    )
+    def test_disable_takes_a_missing_table_for_no_chain(self, _system, _which, stderr):
+        with self._answer(1, stderr):
+            KillSwitch(KillSwitchConfig(sudo="sudo")).disable()
+
+    @patch("openconnect_saml.killswitch.platform.system", return_value="Linux")
+    def test_ip6tables_is_looked_for_where_sudo_finds_it(self, _system, monkeypatch, tmp_path):
+        monkeypatch.setenv("PATH", str(tmp_path))
+        looked = {}
+
+        def which(tool, path=None):
+            looked[tool] = path
+            return f"/usr/sbin/{tool}"
+
+        with (
+            self._answer(1, "iptables: No chain/target/match by that name."),
+            patch("openconnect_saml.killswitch.shutil.which", which),
+        ):
+            KillSwitch(KillSwitchConfig(sudo="sudo")).disable()
+        assert "/usr/sbin" in looked["ip6tables"].split(":")
+
+    @patch("openconnect_saml.killswitch.shutil.which", return_value="/usr/sbin/iptables")
+    @patch("openconnect_saml.killswitch.platform.system", return_value="Linux")
+    def test_refresh_goes_on_when_the_question_fails(self, _system, _which):
+        with self._answer(1, "sudo: a password is required"):
+            KillSwitch(KillSwitchConfig(sudo="sudo")).disable(silent=True)
+
+    @patch("openconnect_saml.killswitch.shutil.which", return_value="/usr/sbin/iptables")
+    @patch("openconnect_saml.killswitch.platform.system", return_value="Linux")
+    def test_disable_is_quiet_when_there_is_no_chain(self, _system, _which):
+        with self._answer(1, "iptables: No chain/target/match by that name."):
+            KillSwitch(KillSwitchConfig(sudo="sudo")).disable()

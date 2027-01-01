@@ -99,8 +99,9 @@ class TestGetProfiles:
         assert len(profiles) == 3
 
     def test_nonexistent_path(self, tmp_path):
-        with pytest.raises(ValueError, match="No profile file found"):
+        with pytest.raises(ValueError, match="No profile file found") as error:
             get_profiles(tmp_path / "nonexistent")
+        assert error.value.args == ("No profile file found: nonexistent", 17)
 
     def test_empty_directory(self, tmp_path):
         profiles = get_profiles(tmp_path)

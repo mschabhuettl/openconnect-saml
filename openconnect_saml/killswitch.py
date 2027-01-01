@@ -24,6 +24,7 @@ Design goals:
 from __future__ import annotations
 
 import ipaddress
+import os
 import platform
 import shutil
 import socket
@@ -36,6 +37,8 @@ import structlog
 logger = structlog.get_logger()
 
 CHAIN_NAME = "OPENCONNECT_SAML_KILLSWITCH"
+# What iptables says when the chain, or the whole table, is not there.
+_NO_CHAIN = ("No chain", "Table does not exist", "Address family not supported")
 PF_ANCHOR_NAME = "openconnect-saml-killswitch"
 DEFAULT_VPN_PORT = 443
 DEFAULT_VPN_INTERFACES = ("tun+", "utun+", "ppp+")
@@ -221,7 +224,13 @@ class KillSwitch:
         for tool in ("iptables", "ip6tables" if self.config.ipv6 else None):
             if not tool:
                 continue
-            if self._chain_exists(tool):
+            # Where ip6tables is not installed, there is nothing of it to
+            # remove. sudo also looks where a user's PATH may not.
+            path = os.environ.get("PATH", os.defpath) + ":/usr/local/sbin:/usr/sbin:/sbin"
+            if not shutil.which(tool, path=path):
+                continue
+            # A refresh goes on to put the rules back whatever the answer.
+            if self._chain_exists(tool, strict=not silent):
                 self._remove_chain(tool)
                 removed = True
 
@@ -255,7 +264,10 @@ class KillSwitch:
             )
         return result
 
-    def _chain_exists(self, tool: str) -> bool:
+    def _chain_exists(self, tool: str, strict: bool = False) -> bool:
+        """Whether the chain is there. With ``strict`` an answer that is
+        neither "yes" nor "no such chain", and says why, is an error and not
+        a "no"."""
         full_cmd = ([self._sudo] if self._sudo else []) + [tool, "-nL", CHAIN_NAME]
         try:
             result = subprocess.run(  # nosec
@@ -267,6 +279,12 @@ class KillSwitch:
         except FileNotFoundError:
             # iptables / ip6tables not installed on this system
             return False
+        said = result.stderr.strip()
+        if strict and result.returncode != 0 and said and not any(no in said for no in _NO_CHAIN):
+            raise KillSwitchError(
+                f"Could not find out whether the kill switch is on: {' '.join(full_cmd)} "
+                f"failed (exit {result.returncode}): {said}"
+            )
         return result.returncode == 0
 
     def _list_chain_rules(self, tool: str) -> list[str]:
