@@ -127,7 +127,7 @@ class TestKillSwitchLinux:
             patch("openconnect_saml.killswitch.subprocess.run", side_effect=fake_run),
             patch(
                 "openconnect_saml.killswitch.shutil.which",
-                side_effect=lambda x: "/sbin/iptables" if x == "iptables" else None,
+                side_effect=lambda x, path=None: "/sbin/iptables" if x == "iptables" else None,
             ),
         ):
             ks = KillSwitch(
@@ -327,3 +327,41 @@ class TestDisableThatCouldNotAsk:
     def test_disable_is_quiet_when_there_is_no_chain(self, _system, _which):
         with self._answer(1, "iptables: No chain/target/match by that name."):
             KillSwitch(KillSwitchConfig(sudo="sudo")).disable()
+
+
+@pytest.mark.skipif(platform.system() != "Linux", reason="Linux only")
+class TestToolsOutsideThePathOfTheUser:
+    """A normal user's PATH may have no sbin folder, where the tools are."""
+
+    @pytest.fixture
+    def sbin(self, monkeypatch, tmp_path):
+        """A folder with both tools that is searched, but is not on the PATH.
+        Each of them writes down how it was called."""
+        folder = tmp_path / "sbin"
+        folder.mkdir()
+        for tool in ("iptables", "ip6tables"):
+            script = folder / tool
+            script.write_text(f'#!/bin/sh\necho "{tool} $*" >> {tmp_path}/calls\n')
+            script.chmod(0o755)
+        monkeypatch.setenv("PATH", "/nowhere")
+        monkeypatch.setattr("openconnect_saml.killswitch._SBIN", str(folder))
+        return tmp_path
+
+    def test_enable_finds_and_runs_them_without_sudo(self, sbin):
+        KillSwitch(KillSwitchConfig(server_host="192.0.2.1", sudo="")).enable()
+        calls = (sbin / "calls").read_text()
+        assert "\niptables -I OUTPUT 1" in calls
+        assert "\nip6tables -I OUTPUT 1" in calls
+
+    def test_sudo_is_given_the_name_and_not_the_path(self, sbin):
+        sudo = sbin / "sudo"
+        sudo.write_text(f'#!/bin/sh\necho "$1" >> {sbin}/calls\n')
+        sudo.chmod(0o755)
+        KillSwitch(KillSwitchConfig(server_host="192.0.2.1", sudo=str(sudo))).enable()
+        assert set((sbin / "calls").read_text().split()) == {"iptables", "ip6tables"}
+
+    def test_enable_still_says_when_iptables_is_nowhere(self, monkeypatch):
+        monkeypatch.setenv("PATH", "/nowhere")
+        monkeypatch.setattr("openconnect_saml.killswitch._SBIN", "/nowhere-else")
+        with pytest.raises(KillSwitchError, match="iptables command not found"):
+            KillSwitch(KillSwitchConfig(server_host="192.0.2.1", sudo="")).enable()

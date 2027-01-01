@@ -39,6 +39,8 @@ logger = structlog.get_logger()
 CHAIN_NAME = "OPENCONNECT_SAML_KILLSWITCH"
 # What iptables says when the chain, or the whole table, is not there.
 _NO_CHAIN = ("No chain", "Table does not exist", "Address family not supported")
+# Where iptables and ip6tables are. A normal user's PATH may not have these.
+_SBIN = "/usr/local/sbin:/usr/sbin:/sbin"
 PF_ANCHOR_NAME = "openconnect-saml-killswitch"
 DEFAULT_VPN_PORT = 443
 DEFAULT_VPN_INTERFACES = ("tun+", "utun+", "ppp+")
@@ -117,6 +119,15 @@ def _find_privilege_tool(explicit: str | None) -> str | None:
         if path:
             return path
     return None
+
+
+def _tool_path() -> str:
+    """The PATH to look for iptables and ip6tables in, and to run them with."""
+    return f"{os.environ.get('PATH') or os.defpath}:{_SBIN}"
+
+
+def _find_tool(tool: str) -> str | None:
+    return shutil.which(tool, path=_tool_path())
 
 
 def _resolve_server_ips(host: str) -> list[str]:
@@ -225,9 +236,8 @@ class KillSwitch:
             if not tool:
                 continue
             # Where ip6tables is not installed, there is nothing of it to
-            # remove. sudo also looks where a user's PATH may not.
-            path = os.environ.get("PATH", os.defpath) + ":/usr/local/sbin:/usr/sbin:/sbin"
-            if not shutil.which(tool, path=path):
+            # remove.
+            if not _find_tool(tool):
                 continue
             # A refresh goes on to put the rules back whatever the answer.
             if self._chain_exists(tool, strict=not silent):
@@ -242,7 +252,7 @@ class KillSwitch:
     # Internal helpers
 
     def _ensure_iptables_available(self) -> None:
-        if not shutil.which("iptables"):
+        if not _find_tool("iptables"):
             raise KillSwitchError(
                 "iptables command not found. Install iptables "
                 "(package: 'iptables' on Debian/Ubuntu/Arch/Fedora)."
@@ -256,6 +266,7 @@ class KillSwitch:
             capture_output=True,
             text=True,
             check=False,
+            env={**os.environ, "PATH": _tool_path()},
         )
         if check and result.returncode != 0:
             raise KillSwitchError(
@@ -275,6 +286,7 @@ class KillSwitch:
                 capture_output=True,
                 text=True,
                 check=False,
+                env={**os.environ, "PATH": _tool_path()},
             )
         except FileNotFoundError:
             # iptables / ip6tables not installed on this system

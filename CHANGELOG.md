@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A path given for AnyConnect profiles that is neither a file nor a
   folder ended with the name of the path as the exit value. It now ends
   with exit code 17, and the message names the path.
+- The kill switch ended with "iptables command not found" when
+  `iptables` was installed but its folder (mostly `/usr/sbin`) was not on
+  the `PATH`, as for a normal user on Debian. `iptables` and `ip6tables`
+  are now also looked for in `/usr/local/sbin`, `/usr/sbin` and `/sbin`.
 
 ## [0.34.2] – 2027-01-01
 
