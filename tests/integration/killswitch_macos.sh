@@ -46,6 +46,31 @@ more() {
     sudo pfctl -v -s Interfaces -i lo0
 }
 
+# try WHAT FILTER ARGUMENTS: whether pfctl takes the text from stdin. All of
+# these only check it (-n) and load nothing.
+try() {
+    echo "--- check: $1"
+    sed "$2" | sudo pfctl "${@:3}" -f - 2>&1
+    echo "exit code: ${PIPESTATUS[1]}"
+}
+
+# What the program relies on, each part by itself: one run answers all of it,
+# also when enable stops at the first.
+checks() {
+    sudo pfctl -sr 2>/dev/null >"$DIR/rules"
+    sudo pfctl -sn 2>/dev/null >"$DIR/translation"
+    try "main rule set as shown, -R" "" -n -R <"$DIR/rules"
+    try "the same without the options of scrub-anchor, -R" \
+        "/^scrub-anchor/s/ fragment reassemble//" -n -R <"$DIR/rules"
+    try "translation rules as shown, -N" "" -n -N <"$DIR/translation"
+    try "the reference alone, -R" "" -n -R <<<"anchor \"$ANCHOR\" all"
+    grep scrub "$DIR/rules" | cat - "$DIR/translation" <(grep -v scrub "$DIR/rules") >"$DIR/all"
+    try "everything in one text, without -R and -N" "" -n <"$DIR/all"
+    echo "--- check: an anchor that was never there"
+    sudo pfctl -a "$ANCHOR" -sr
+    echo "exit code: $?"
+}
+
 # Opens the network again, whatever state the rules are in.
 reopen() {
     sudo pfctl -d
@@ -88,6 +113,7 @@ ifconfig -l
 echo "--- pf before"
 snapshot | tee "$DIR/before"
 more 2>&1
+checks 2>&1
 before_allowed=$(reach "$ALLOWED")
 before_other=$(reach "$OTHER")
 echo "before: allowed server $before_allowed, other address $before_other"
