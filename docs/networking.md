@@ -89,8 +89,8 @@ it stays on, and the program says so.
   set, removes the line. Traffic is then not blocked any more, and
   `killswitch status` says "NOT IN USE". Enable the kill-switch again.
 - After a restart of the Mac the kill-switch is off.
-- Tunnels up to `utun15` are let through. The VPN server must have an IPv4
-  address.
+- Traffic is let through on `utun0` to `utun5` only. The VPN server must have
+  an IPv4 address.
 
 ## Proxy
 

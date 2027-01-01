@@ -63,8 +63,7 @@ DEFAULT_VPN_PORT = 443
 DEFAULT_VPN_INTERFACES = ("tun+", "utun+", "ppp+")
 # pf interface globs - pf doesn't allow the iptables-style ``+`` wildcard,
 # so we enumerate plausible tunnel device names explicitly.
-# macOS has some of its own, and the VPN gets the next free number.
-DEFAULT_PF_TUNNEL_INTERFACES = tuple(f"utun{number}" for number in range(16))
+DEFAULT_PF_TUNNEL_INTERFACES = ("utun0", "utun1", "utun2", "utun3", "utun4", "utun5")
 
 
 class KillSwitchError(Exception):
@@ -765,7 +764,8 @@ class KillSwitch:
         result = self._run(["pfctl", "-E"])
         found = re.search(r"Token\s*:\s*([0-9]+)", f"{result.stdout}\n{result.stderr}")
         if not found:
-            raise KillSwitchError("pfctl -E showed no Token, so pf could not be switched off again")
+            said = _said(f"{result.stdout}\n{result.stderr}") or "no message"
+            raise KillSwitchError(f"pfctl -E showed no token to switch pf off again with: {said}")
         return found.group(1)
 
     def _pf_disable(self, silent: bool = False) -> None:

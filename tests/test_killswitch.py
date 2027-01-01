@@ -865,6 +865,17 @@ class TestPfQuestions:
             pf.main = list(PF_MAIN)
             assert "NOT blocked" in doctor._check_killswitch_state().message
 
+    def test_the_status_command_asks_pf(self, pf):
+        from openconnect_saml import tui
+
+        assert tui._killswitch_state() == "off"
+        _switch().enable()
+        assert tui._killswitch_state() == "on"
+        pf.main = list(PF_MAIN)
+        assert tui._killswitch_state() == "unused"
+        pf.refuse = lambda command: _mk(1, "", "pfctl: not today")
+        assert tui._killswitch_state() == "unknown"
+
 
 class TestPfInUse:
     """pf uses an anchor only when the main rule set refers to it."""
@@ -887,12 +898,6 @@ class TestPfInUse:
         loads = [command for command in pf.changes() if command[-2:] == ["-f", "-"]]
         assert ["-a" in command for command in loads] == [True, False]
         assert pf.changes()[-1] == ["-E"]
-
-    def test_a_tunnel_with_a_high_number_is_let_through(self, pf):
-        # macOS has some utun interfaces of its own, and the VPN gets the next.
-        _switch().enable()
-        for number in range(16):
-            assert f"pass out quick on utun{number} all keep state" in pf.anchor
 
     def test_an_empty_main_rule_set(self, pf):
         pf.main, pf.nat = [], []
@@ -1076,7 +1081,7 @@ class TestPfEnableThatFails:
             return None
 
         pf.refuse = no_token
-        self._fails(pf, "Token")
+        self._fails(pf, "no token.*pf enabled")
 
     def test_rules_that_come_back_changed(self, pf):
         def lose_one(command):
@@ -1123,7 +1128,6 @@ class TestPfEnableThatFails:
         with pytest.raises(KeyboardInterrupt):
             _switch().enable()
         assert (pf.everything(), pf.tokens) == before
-
 
     def test_connect_makes_no_connection_then(self, pf):
         from openconnect_saml import app
