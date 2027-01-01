@@ -81,6 +81,10 @@ def test_address_without_a_query_is_unchanged(text):
             "ValueError: (not shown) does not appear to be an IPv4 or IPv6 address",
         ),
         (
+            """ValueError: "s3'cr" does not appear to be an IPv4 or IPv6 address""",
+            "ValueError: (not shown) does not appear to be an IPv4 or IPv6 address",
+        ),
+        (
             """adapters were found for "myapp:call'back?code=1" x""",
             """adapters were found for "myapp:call'back" x""",
         ),
