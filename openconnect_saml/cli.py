@@ -10,7 +10,7 @@ import structlog
 
 import openconnect_saml
 from openconnect_saml import __version__, app, config
-from openconnect_saml.redact import text_for_log
+from openconnect_saml.redact import show_uncaught, text_for_log
 
 # Platform tokens accepted by --client-os. Same vocabulary as openconnect's
 # --os, plus "auto" (the default) meaning "detect from the host OS".
@@ -1657,6 +1657,7 @@ def _force_utf8_streams() -> None:
 def main():
     _force_utf8_streams()
     _configure_default_logging()
+    sys.excepthook = show_uncaught
     argv = _subcommand_first(sys.argv[1:])
 
     # 'service' has its own parser because it conflicts with the main one

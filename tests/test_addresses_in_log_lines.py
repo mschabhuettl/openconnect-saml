@@ -4,21 +4,27 @@ import http.server
 import io
 import json
 import logging
+import sys
 import threading
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
 import structlog
 
-from openconnect_saml import app, cli, history
+from openconnect_saml import app, cli, history, redact
 from openconnect_saml.headless import HeadlessAuthenticator
 from openconnect_saml.redact import text_for_log
 
 MARKER = "MARKER-not-for-a-log"
 FORM = (
-    b'<html><body><form method="get" action="/check;jsessionid=' + MARKER.encode() + b'">'
-    b'<input name="username"><input type="password" name="passwd"></form></body></html>'
+    b'<html><body><form method="post" action="/check;s='
+    + MARKER.encode()
+    + b"?state="
+    + MARKER.encode()
+    + b'"><input name="username"><input type="password" name="passwd">'
+    b"</form></body></html>"
 )
 
 
@@ -55,6 +61,14 @@ def test_address_without_a_query_is_unchanged(text):
             "error='https://IDP.example.com/a'\x1b[0m",
         ),
         ("(see https://idp.example.com/a?b=c)", "(see https://idp.example.com/a)"),
+        ("for url: http://h.example/a/(S(b))/c?d=e", "for url: http://h.example/a/(S(b))/c"),
+        ("for url: http://h.example/a'b/c?d=e f", "for url: http://h.example/a'b/c f"),
+        ("for url: http://h.example/a?b=it's&d=e", "for url: http://h.example/a"),
+        ("with url: /a'b?c=d (Caused", "with url: /a'b (Caused"),
+        ("adapters were found for 'myapp://back?code=1'", "adapters were found for 'myapp://back'"),
+        ("from socks://me:pw@h.example:1080", "from socks://h.example:1080"),
+        ("Invalid URL '/a?code=1': No scheme", "Invalid URL '/a' No scheme"),
+        ("adapters were found for 'https:idp/x?code=1'", "adapters were found for 'https:idp/x'"),
         (
             "two: http://a.example/x?1 http://b.example/y?2",
             "two: http://a.example/x http://b.example/y",
@@ -70,36 +84,39 @@ class _Page(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         body = FORM if self.path.startswith("/login") else b""
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
         self.send_response(200 if body else self.status)
         self.send_header("Content-Type", "text/html")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
+    do_POST = do_GET
+
     def log_message(self, *_):
         pass
 
 
 def error_of_a_login(status):
-    """What a login without a browser ends with at a form that is sent by GET,
-    so that the password is in the address: the server answers with *status*,
-    or with nothing at all for None."""
+    """What a login without a browser ends with at a form whose address has
+    a query: the server answers with *status*, or with nothing at all for
+    None."""
     server = http.server.HTTPServer(("127.0.0.1", 0), type("Page", (_Page,), {"status": status}))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     address = f"http://127.0.0.1:{server.server_port}"
-    credentials = MagicMock(username="me", password=MARKER, totp=None)
+    credentials = MagicMock(username="me", password="pw", totp=None)
     auth = HeadlessAuthenticator(credentials=credentials, timeout=5, callback_timeout=5)
-    send = auth.session.get
+    send = auth.session.post
 
-    def get(url, **kwargs):
-        if status is None and "params" in kwargs:
+    def post(url, **kwargs):
+        if status is None:
             server.shutdown()
             server.server_close()
         return send(url, **kwargs)
 
     try:
         with (
-            patch.object(auth.session, "get", get),
+            patch.object(auth.session, "post", post),
             pytest.raises(requests.RequestException) as end,
         ):
             auth._auto_authenticate(f"{address}/login", "https://vpn.example.com/final", "t")
@@ -146,7 +163,7 @@ def test_error_of_a_request_is_logged_without_what_its_address_carried(log_lines
 def test_lines_of_the_http_library_come_without_the_query(log_lines):
     error_of_a_login(500)
     written = log_lines()
-    assert '"GET /check HTTP/1.1" 500' in written
+    assert '"POST /check HTTP/1.1" 500' in written
     assert MARKER not in written
 
 
@@ -194,3 +211,43 @@ def test_run_that_ends_with_such_an_error_shows_none_of_it(monkeypatch, capsys):
         written.err
     )
     assert MARKER not in written.err + written.out
+
+
+def test_error_nobody_caught_is_shown_without_the_query(capsys):
+    try:
+        raise ValueError(f"Unable to determine SOCKS version from socks://me:{MARKER}@h.example")
+    except ValueError:
+        redact.show_uncaught(*sys.exc_info())
+    written = capsys.readouterr().err
+    assert "ValueError: Unable to determine SOCKS version from socks://h.example" in written
+    assert "Traceback" in written and MARKER not in written
+
+
+def test_run_shows_what_nobody_caught_that_way(monkeypatch):
+    monkeypatch.setattr("sys.argv", ["openconnect-saml", "--version"])
+    monkeypatch.setattr(sys, "excepthook", sys.excepthook)
+    cli.main()
+    assert sys.excepthook is redact.show_uncaught
+
+
+def test_warning_that_quotes_the_headers_of_an_answer_is_not_logged(log_lines):
+    logging.getLogger("urllib3.connection").warning(f"Failed to parse headers: {MARKER}")
+    assert MARKER not in log_lines()
+
+
+def test_long_text_is_read_quickly():
+    started = time.monotonic()
+    text_for_log("a" * 200_000 + " " + "http://h.example/" + "a?" * 100_000)
+    assert time.monotonic() - started < 5
+
+
+def test_doctor_shows_where_the_gateway_sends_on_without_the_query(monkeypatch):
+    from openconnect_saml import doctor
+
+    answer = MagicMock(
+        status_code=302, headers={"Location": f"/idp;s={MARKER}?SAMLRequest={MARKER}"}
+    )
+    monkeypatch.setattr(requests, "get", lambda *_, **__: answer)
+    shown = doctor._check_saml_endpoint(f"https://me:{MARKER}@vpn.example.com/a?b={MARKER}")
+    assert MARKER not in repr(shown)
+    assert "https://vpn.example.com/a" in repr(shown) and "/idp" in repr(shown)

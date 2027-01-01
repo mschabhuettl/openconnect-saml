@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 import re
+import sys
+import traceback
 from urllib.parse import urlsplit, urlunsplit
 
 import structlog
@@ -48,26 +51,48 @@ def url_for_log(url: str) -> str:
     return urlunsplit((parts.scheme, host, re.sub(r";[^/]*", "", parts.path), "", ""))
 
 
-# An address in running text ends at a blank, a quote, a bracket or the
-# escape sign that starts a colour.
-_ADDRESS = re.compile(r"https?://[^\s'\"<>()\x1b]+", re.IGNORECASE)
-# How the HTTP library names a request without its host: in an error
-# ("... with url: /path?query") and in its own DEBUG lines
+# An address in running text: a scheme of any kind, then all that is no
+# blank, double quote, angle bracket or the escape sign that starts a colour.
+# Its last sign is none that can end a sentence or close a quotation.
+_ADDRESS = re.compile(
+    r"[a-z][a-z0-9+.-]{0,30}://[^\s\"<>\x1b]*[^\s\"<>\x1b'(),.\\\]}]", re.IGNORECASE
+)
+# How the HTTP library names a request or an address without a scheme: in
+# its errors ("... with url: /path?query", "Invalid URL '...'", "No
+# connection adapters were found for '...'") and in its own DEBUG lines
 # ('"GET /path?query HTTP/1.1"').
-_REQUEST = re.compile(r"(with url: |\"[A-Z]+ )(/[^\s'\"\x1b]*)")
+_REQUEST = re.compile(
+    r"(with url: |adapters were found for \\?'|Invalid URL \\?'|\"[A-Z]+ )([^\s\"\x1b]*)"
+)
 
 
 def text_for_log(text: str) -> str:
     """``text`` with every address in it as ``url_for_log`` gives it.
 
     An error of the HTTP library names the address of its request in full,
-    and what is in a query during a login is not for a log: a SAML message,
-    a session, and with a form that is sent by GET the password itself.
+    and what a query holds during a login is not for a log.
     """
+
+    def without_query(found):
+        start, address = found.groups()
+        shown = re.split(r"[?;#]", address, maxsplit=1)[0]
+        # the quotation mark that was cut off with the query
+        return start + shown + ("'" if start.endswith("'") and shown != address else "")
+
     text = _ADDRESS.sub(lambda found: url_for_log(found.group()), text)
-    return _REQUEST.sub(
-        lambda found: found.group(1) + re.split(r"[?;#]", found.group(2), maxsplit=1)[0], text
-    )
+    return _REQUEST.sub(without_query, text)
+
+
+def quiet_libraries() -> None:
+    """The HTTP library quotes the headers of an answer it cannot read, and
+    a header can hold a session: that warning is not for a log."""
+    logging.getLogger("urllib3.connection").setLevel(logging.ERROR)
+
+
+def show_uncaught(kind, exc, trace) -> None:
+    """``sys.excepthook``: the traceback of an error nobody caught, with its
+    addresses as in every other line."""
+    sys.stderr.write(text_for_log("".join(traceback.format_exception(kind, exc, trace))))
 
 
 class RedactingFormatter(structlog.stdlib.ProcessorFormatter):

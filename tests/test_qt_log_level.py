@@ -90,3 +90,16 @@ def test_window_says_no_more_than_was_asked_for(level, shown):
         if line in result.stderr
     ]
     assert said == shown
+
+
+def test_lines_of_the_window_show_no_query_whoever_wrote_them():
+    child = CHILD + (
+        "webengine_process.logger.error('failed', error='for url: https://idp.example/a?b=s3cr3t')\n"
+        "logging.getLogger('urllib3.connectionpool').error('\"GET /a?b=s3cr3t HTTP/1.1\" 500 0')\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", child, str(logging.INFO)], capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+    assert "https://idp.example/a" in result.stderr and '"GET /a HTTP/1.1"' in result.stderr
+    assert "s3cr3t" not in result.stderr
