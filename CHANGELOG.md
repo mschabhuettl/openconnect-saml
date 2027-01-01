@@ -12,10 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An address given with `--proxy` that cannot be read, or that would be
   read as another host than the one meant, now ends the program at once
   with exit code 2 and a message that says how to write it: check
-  scheme, host and port, and encode a `/`, `#`, `?` or `@` in the user
-  name or password (`%2F`, `%23`, `%3F`, `%40`). Before, the login was
-  started and failed at its first request, or, as with an address that
-  starts with `socks://`, ended in a traceback.
+  scheme, host and port, and encode a `/`, `#`, `?`, `@`, `[` or `]` in
+  the user name or password (`%2F`, `%23`, `%3F`, `%40`, `%5B`, `%5D`).
+  Before, the login was started and failed at its first request, or, as
+  with an address that starts with `socks://`, ended in a traceback.
+  The text of an error about an address that could not be read, also
+  one from a proxy variable of the environment, no longer quotes a part
+  of that address.
 
 ## [0.34.1] – 2027-01-01
 

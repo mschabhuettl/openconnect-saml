@@ -1417,7 +1417,7 @@ def _check_proxy(args):
         sys.stderr.write(
             "openconnect-saml: error: the address given with --proxy cannot be read. "
             "Check its scheme (http://, socks5://, socks4://), host and port, and write "
-            "a / # ? or @ in its user name or password as %2F %23 %3F or %40\n"
+            "a / # ? @ [ or ] in its user name or password as %2F %23 %3F %40 %5B or %5D\n"
         )
         raise SystemExit(2)
 

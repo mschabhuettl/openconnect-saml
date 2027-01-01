@@ -77,6 +77,10 @@ def test_address_without_a_query_is_unchanged(text):
             "ValueError: netloc (not shown)\nnext",
         ),
         (
+            "ValueError: 's3cr' does not appear to be an IPv4 or IPv6 address",
+            "ValueError: (not shown) does not appear to be an IPv4 or IPv6 address",
+        ),
+        (
             """adapters were found for "myapp:call'back?code=1" x""",
             """adapters were found for "myapp:call'back" x""",
         ),
@@ -230,6 +234,8 @@ def test_run_that_ends_with_such_an_error_shows_none_of_it(monkeypatch, capsys):
 
 
 def test_run_with_a_proxy_of_the_environment_that_cannot_be_read(monkeypatch, capsys):
+    for name in ("no_proxy", "NO_PROXY", "https_proxy"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HTTPS_PROXY", f"http://me:{MARKER}/x@127.0.0.1:9")
     with pytest.raises(requests.RequestException) as failed:
         requests.get("https://127.0.0.1:1/", timeout=5)
