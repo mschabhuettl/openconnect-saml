@@ -116,6 +116,16 @@ def test_ctrl_c_while_the_kill_switch_is_set_up_ends_without_a_traceback():
         "http://me:S3CR?3T@proxy.example.com:3128",
         "http://me:S3CR3T@proxy.example.com:port",
         "socks://me:S3CR3T@proxy.example.com:1080",
+        "socks6://me:S3CR3T@proxy.example.com:1080",
+        "http://me:12/S3CR@proxy.example.com:3128",
+        "http://me:12#S3CR@proxy.example.com:3128",
+        "http://me:a@S3CR/3T@proxy.example.com:3128",
+        "http://me:/S3CR@proxy.example.com:3128",
+        "socks5://me:S3CR\uff0f3T@proxy.example.com:1080",
+        "http://me:S3CR\u20ac@proxy.example.com:3128",
+        "http://me:S3CR[3T@proxy.example.com:3128",
+        "http://me:S3CR3T@",
+        "http://me:S3CR3T@proxy.example.com:99999",
     ],
 )
 def test_proxy_that_cannot_be_read_ends_before_anything_is_sent(monkeypatch, capsys, proxy):
@@ -134,6 +144,9 @@ def test_proxy_that_cannot_be_read_ends_before_anything_is_sent(monkeypatch, cap
     [
         "http://me:S3CR3T@proxy.example.com:3128",
         "http://me:S3CR%2F3T@proxy.example.com:3128",
+        "http://me:S3CR@3T@proxy.example.com:3128",
+        "HTTP://proxy.example.com:3128/",
+        "socks4a://proxy.example.com:1080",
         "proxy.example.com:3128",
         "http://[::1]:3128",
         "socks5://me:S3CR3T@proxy.example.com:1080",

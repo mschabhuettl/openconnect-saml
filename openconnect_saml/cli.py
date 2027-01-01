@@ -5,10 +5,12 @@ import enum
 import logging
 import os
 import sys
+from urllib.parse import urlsplit
 
 import structlog
+from requests.adapters import HTTPAdapter
+from requests.exceptions import InvalidSchema
 from requests.utils import prepend_scheme_if_needed
-from urllib3.exceptions import LocationParseError
 from urllib3.util import parse_url
 
 import openconnect_saml
@@ -1394,22 +1396,30 @@ def _handle_run_command(args):
 
 def _check_proxy(args):
     """End with a usage error if the address given with ``--proxy`` cannot
-    be read. The address is not shown: it can hold a password."""
+    be read, or is read as another host than the one meant. The address is
+    not shown: it can hold a password."""
     proxy = getattr(args, "proxy", None)
     if not proxy:
         return
     try:
-        scheme = parse_url(prepend_scheme_if_needed(proxy, "http")).scheme
-    except LocationParseError:
-        problem = (
-            "cannot be read. Write a / # ? or @ in its user name or password as %2F %23 %3F or %40"
+        address = prepend_scheme_if_needed(proxy, "http")
+        parsed = parse_url(address)
+        # An "@" after the host means that the login was cut in two.
+        unreadable = not parsed.host or "@" in f"{parsed.path}{parsed.query}{parsed.fragment}"
+        urlsplit(proxy).port  # noqa: B018
+        HTTPAdapter().proxy_manager_for(address)
+    except InvalidSchema:
+        # SOCKS without its library: the request says so itself.
+        unreadable = False
+    except (ValueError, TypeError, AssertionError):
+        unreadable = True
+    if unreadable:
+        sys.stderr.write(
+            "openconnect-saml: error: the address given with --proxy cannot be read. "
+            "Check its scheme (http://, socks5://, socks4://), host and port, and write "
+            "a / # ? or @ in its user name or password as %2F %23 %3F or %40\n"
         )
-    else:
-        if scheme != "socks":
-            return
-        problem = "starts with socks://, which names no version. Write socks5:// or socks4://"
-    sys.stderr.write(f"openconnect-saml: error: the address given with --proxy {problem}\n")
-    raise SystemExit(2)
+        raise SystemExit(2)
 
 
 def _handle_connect(args, parser):
