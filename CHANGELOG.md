@@ -7,13 +7,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
+## [0.34.1] – 2027-01-01
 
-- An address in a log line or in an entry of the connection history is
-  shown with its host and path only, wherever the line comes from. The
-  lines the program writes itself already did that; lines with the text
-  of an error, and the lines of the HTTP library with `--log-level
-  DEBUG`, now do it too.
+A security fix for what the program writes to its log, to the connection
+history and in the output of `doctor`. Apart from two small corrections
+for `--headless` (see "Fixed"), nothing changes in how a login or a
+connection works. If you have ever passed on or kept a log of this
+program or the output of `doctor` (an issue, a CI job, the journal of a
+unit), or use `--reconnect`, read "Security".
+
+### Security
+
+- **The query of an address could be written to the log and to the
+  history file.** When a request of the login failed, the text of the
+  error named the address of that request in full, and the program wrote
+  that text into ERROR and WARNING lines at the default log level (for
+  example "Request error: ... for url: ..." and "The login failed:
+  ..."). What a login carries in a query was in those lines: a SAML
+  message, the session of the login page, and, with a login form that is
+  sent by GET, the password itself. With `--reconnect`, the text of an
+  error in a new login also went into the connection history, a file
+  that stays: in recent versions only if the password had not been sent
+  yet, in old ones (0.28.0 for example) also after that, with the
+  password if the form was sent by GET. With `--log-level DEBUG` the
+  HTTP library wrote every request with its query. `doctor` showed where
+  a gateway sends on, query included. All versions up to 0.34.0 are
+  affected, mainly with `--headless`.
+  Log lines, new history entries, the output of `doctor` and the
+  traceback of an error nobody caught now show an address with its
+  scheme, host and path only. "Not verified" names the few cases that
+  are not covered.
+  What to do: search every log and every output of `doctor` that you
+  posted or that others can read for a `?` or a `;` in an address or
+  after `GET` or `POST`, and for the line "Failed to parse headers". For
+  a unit from `service install`, `journalctl -u 'openconnect-saml@*'`
+  shows the log (with `--user` for a user unit). If you find none of
+  these, you need to do nothing. If what follows is more than you want
+  others to see, delete the post, or remove that part from it and, on
+  GitHub, from its edit history as well. If a password was in it, change
+  the password. The history file is not rewritten: look at the file that
+  `openconnect-saml history path` names, or delete it with
+  `openconnect-saml history clear`. If there is a file
+  `history.jsonl.old` beside it (older entries, kept once the history
+  has grown beyond 512 KB), look at that too and delete it yourself:
+  `history clear` leaves it.
+- When a server sent a header that the HTTP library could not read, the
+  library logged a warning, at the default log level, with the address
+  of the request, query included, and the headers that followed, which
+  can be a cookie the server sets. With the package `rich` installed (it
+  comes with the extra `tui`), a traceback with the local variables of
+  every frame was added. That warning is no longer logged, and
+  tracebacks in lines from any library are plain now.
 
 ### Fixed
 
@@ -26,6 +70,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   connection could end while the sender was still sending, which on
   Windows gave the sender an error where it should get "not found".
   Nothing was taken from such a request before, and nothing is now.
+
+### Not verified
+
+- The code of this version was tried at one real gateway before the
+  release, not with the released package: one login with `--headless`
+  and `--log-level DEBUG`, without a tunnel. It went through as before,
+  and none of the addresses and request lines in its log had a query.
+- Everything else was only tried in the tests: the errors of a login
+  against a small local server, `doctor`, the Qt window and the warning
+  about headers with stand-ins. No failing login at a real identity
+  provider was tried.
+- Known limits: if an address holds a blank, a double quote or an angle
+  bracket that is not encoded, what follows that sign is still shown. An
+  address without scheme and host (`/path?query`) is only recognised in
+  the lines and errors of the HTTP library, not in other text, such as
+  what a login page writes to the browser's console. An error in
+  the start of the Qt window itself is printed by Python's
+  `multiprocessing`, not by the program. A proxy password with a `/` or
+  `#` that is not encoded can appear in an error that names no address.
+  An error about an answer of an unexpected kind names the content type
+  the server sent.
+- `--headless` now compares the address of the gateway in five places by
+  host and port. Tests with an address written in another way cover one
+  of them.
+- The fix for the local port was made after one failure of one test on
+  Windows. Its cause is concluded from the error and the code; the
+  failure was not produced again on Windows, before or after.
+- Nothing of this version was tried on macOS or Windows by a person.
 
 ## [0.34.0] – 2026-12-31
 

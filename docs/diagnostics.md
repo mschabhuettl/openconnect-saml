@@ -110,6 +110,9 @@ Read a log before you post it. It names the gateway and your user name, and
 can name the identity provider and the source of the one-time code. With
 `--log-level DEBUG` it names more of them, and it can hold what a login
 page wrote to the browser's console. Take out what is not for others to see.
+From 0.34.1 an address in a log line, in the connection history and in the
+output of `doctor` comes without its query; a log of an earlier version
+can hold one, and with it what a login carried there.
 
 Open an [issue](https://github.com/mschabhuettl/openconnect-saml/issues)
 with the command, its output with `--log-level DEBUG` and the output of
