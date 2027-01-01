@@ -55,7 +55,12 @@ dns_servers = ["192.0.2.53"]
 ```
 
 If the network is still blocked after a crash, run
-`sudo openconnect-saml killswitch disable`.
+`sudo openconnect-saml killswitch disable`. It ends with an error if the
+rules could not be removed.
+
+`killswitch status` says "unknown" and ends with exit code 28 if it could
+not find out whether the kill switch is on, for example without the rights
+to ask.
 
 ## Proxy
 

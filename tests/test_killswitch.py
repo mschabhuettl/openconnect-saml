@@ -486,3 +486,63 @@ class TestDisableThatCouldNotRemove:
         _switch().enable()
         assert tables.jumps == {"iptables": 1, "ip6tables": 1}
         assert tables.rules["iptables"][-1].startswith("-j REJECT")
+
+
+NO_PASSWORD = "sudo: a password is required"
+
+
+class TestStatusThatCouldNotAsk:
+    """ "Could not find out" is not "off"."""
+
+    def _status(self, capsys, **settings):
+        args = MagicMock(killswitch_action="status", ks_sudo="sudo", ks_no_ipv6=False, **settings)
+        return handle_killswitch_command(args), capsys.readouterr().out
+
+    def test_status_has_its_own_text_and_exit_code(self, tables, capsys):
+        tables.refuse = lambda command: _mk(1, "", NO_PASSWORD)
+        code, out = self._status(capsys)
+        assert code == 28
+        assert "Kill-switch: unknown" in out
+        assert NO_PASSWORD in out
+        assert "inactive" not in out
+
+    def test_status_is_inactive_when_there_is_no_chain(self, tables, capsys):
+        code, out = self._status(capsys)
+        assert code == 0
+        assert "Kill-switch: inactive" in out
+
+    def test_is_active_raises(self, tables):
+        tables.refuse = lambda command: _mk(1, "", NO_PASSWORD)
+        with pytest.raises(KillSwitchError, match="find out"):
+            _switch().is_active()
+
+    def test_only_the_question_about_ipv6_fails(self, tables, capsys):
+        _switch().enable()
+        tables.refuse = lambda command: (
+            _mk(1, "", NO_PASSWORD) if command[0] == "ip6tables" else None
+        )
+        code, out = self._status(capsys)
+        assert code == 0
+        assert "Kill-switch: ACTIVE" in out
+        assert "IPv4 chain: yes" in out
+        assert "IPv6 chain: unknown" in out
+
+    def test_no_ipv4_chain_and_no_answer_about_ipv6_is_unknown(self, tables, capsys):
+        tables.refuse = lambda command: (
+            _mk(1, "", NO_PASSWORD) if command[0] == "ip6tables" else None
+        )
+        code, out = self._status(capsys)
+        assert code == 28
+        assert "Kill-switch: unknown" in out
+
+    def test_a_tool_that_is_not_installed_has_no_chain(self, tables, capsys):
+        tables.refuse = lambda command: (
+            _mk(1, "", "sudo: ip6tables: command not found") if command[0] == "ip6tables" else None
+        )
+        with patch(
+            "openconnect_saml.killswitch.shutil.which",
+            lambda tool, path=None: None if tool == "ip6tables" else tool,
+        ):
+            code, out = self._status(capsys)
+        assert code == 0
+        assert "Kill-switch: inactive" in out

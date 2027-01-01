@@ -168,13 +168,15 @@ def _get_reconnect_count():
     return 0
 
 
-def _check_killswitch_active() -> bool:
+def _check_killswitch_active() -> bool | None:
     """Best-effort: ask killswitch.is_active() without raising on platforms
-    that don't support it. Returns False on any error."""
+    that don't support it. Returns None when it could not find out, and False
+    on any other error."""
     try:
         from openconnect_saml.killswitch import (
             KillSwitch,
             KillSwitchConfig,
+            KillSwitchError,
             KillSwitchNotSupported,
         )
 
@@ -182,6 +184,8 @@ def _check_killswitch_active() -> bool:
             return KillSwitch(KillSwitchConfig()).is_active()
         except KillSwitchNotSupported:
             return False
+        except KillSwitchError:
+            return None
     except Exception:  # noqa: BLE001
         return False
 
@@ -334,6 +338,8 @@ def _print_status_plain(status):
         print(f"  {label + ':':<14}{text}")
     if status.get("kill_switch"):
         print("  Kill-switch:  ACTIVE - non-VPN traffic is blocked")
+    elif status.get("kill_switch", False) is None:
+        print("  Kill-switch:  unknown - could not find out")
 
 
 def _print_status_rich(status):
@@ -376,6 +382,8 @@ def _print_status_rich(status):
         table.add_row(label, text)
     if status.get("kill_switch"):
         table.add_row("Kill-switch", "[bold red]ACTIVE - non-VPN traffic is blocked[/]")
+    elif status.get("kill_switch", False) is None:
+        table.add_row("Kill-switch", "unknown - could not find out")
 
     console.print(table)
 

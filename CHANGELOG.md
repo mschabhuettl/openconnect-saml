@@ -25,6 +25,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A path given for AnyConnect profiles that is neither a file nor a
   folder ended with the name of the path as the exit value. It now ends
   with exit code 17, and the message names the path.
+- `killswitch status` said "inactive" when it could not ask `iptables`,
+  for example because `sudo` wanted a password it could not get. It now
+  says "unknown" with the reason, and ends with the new exit code 28.
+  `doctor` showed the same as "inactive" and now shows a warning with the
+  reason, so it ends with exit code 2 where it ended with 0 before. In
+  `openconnect-saml status` the kill switch is "unknown" then, and `null`
+  with `--json`. `doctor` also said "iptables not installed" when only
+  its folder was not on the `PATH`.
 - The kill switch ended with "iptables command not found" when
   `iptables` was installed but its folder (mostly `/usr/sbin`) was not on
   the `PATH`, as for a normal user on Debian. `iptables` and `ip6tables`

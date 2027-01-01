@@ -42,6 +42,8 @@ _NO_CHAIN = ("No chain", "Table does not exist", "Address family not supported")
 # Where iptables and ip6tables are. A normal user's PATH may not have these.
 _SBIN = "/usr/local/sbin:/usr/sbin:/sbin"
 PF_ANCHOR_NAME = "openconnect-saml-killswitch"
+# The exit code of ``killswitch status`` when it could not find out.
+EXIT_UNKNOWN = 28
 DEFAULT_VPN_PORT = 443
 DEFAULT_VPN_INTERFACES = ("tun+", "utun+", "ppp+")
 # pf interface globs - pf doesn't allow the iptables-style ``+`` wildcard,
@@ -179,22 +181,33 @@ class KillSwitch:
         return self._iptables_disable(silent=silent)
 
     def is_active(self) -> bool:
-        """Check whether the kill-switch is currently installed."""
+        """Check whether the kill-switch is currently installed. Raises
+        ``KillSwitchError`` when that could not be found out."""
         _platform_check()
         if _backend_name() == "pf":
             return self._pf_is_active()
-        return self._chain_exists("iptables")
+        return self._chain_exists("iptables", strict=True)
 
     def status(self) -> dict:
-        """Return a dict describing the current kill-switch state."""
+        """Return a dict describing the current kill-switch state. Raises
+        ``KillSwitchError`` when that could not be found out."""
         _platform_check()
         if _backend_name() == "pf":
             return self._pf_status()
+        active = self.is_active()
+        ipv6_chain: bool | None = False
+        if self.config.ipv6:
+            try:
+                ipv6_chain = self._chain_exists("ip6tables", strict=True)
+            except KillSwitchError:
+                if not active:
+                    raise
+                ipv6_chain = None
         state = {
             "backend": "iptables",
-            "active": self.is_active(),
-            "ipv4_chain": self._chain_exists("iptables"),
-            "ipv6_chain": self._chain_exists("ip6tables") if self.config.ipv6 else False,
+            "active": active,
+            "ipv4_chain": active,
+            "ipv6_chain": ipv6_chain,
         }
         if state["active"]:
             state["rules"] = self._list_chain_rules("iptables")
@@ -284,7 +297,7 @@ class KillSwitch:
     def _chain_exists(self, tool: str, strict: bool = False) -> bool:
         """Whether the chain is there. With ``strict`` an answer that is
         neither "yes" nor "no such chain", and says why, is an error and not
-        a "no"."""
+        a "no". A tool that is not installed has no chain."""
         full_cmd = ([self._sudo] if self._sudo else []) + [tool, "-nL", CHAIN_NAME]
         try:
             result = subprocess.run(  # nosec
@@ -298,7 +311,13 @@ class KillSwitch:
             # iptables / ip6tables not installed on this system
             return False
         said = result.stderr.strip()
-        if strict and result.returncode != 0 and said and not any(no in said for no in _NO_CHAIN):
+        if (
+            strict
+            and result.returncode != 0
+            and said
+            and not any(no in said for no in _NO_CHAIN)
+            and _find_tool(tool)
+        ):
             raise KillSwitchError(
                 f"Could not find out whether the kill switch is on: {' '.join(full_cmd)} "
                 f"failed (exit {result.returncode}): {said}"
@@ -603,13 +622,21 @@ def handle_killswitch_command(args) -> int:
             print("✓ Kill-switch disabled.")
             return 0
         elif action == "status":
-            state = ks.status()
+            try:
+                state = ks.status()
+            except KillSwitchNotSupported:
+                raise
+            except KillSwitchError as exc:
+                print(f"Kill-switch: unknown  ({_backend_name()})")
+                print(f"  {exc}")
+                return EXIT_UNKNOWN
             backend = state.get("backend", "iptables")
             if state["active"]:
                 print(f"Kill-switch: ACTIVE  ({backend})")
                 if backend == "iptables":
                     print(f"  IPv4 chain: {'yes' if state.get('ipv4_chain') else 'no'}")
-                    print(f"  IPv6 chain: {'yes' if state.get('ipv6_chain') else 'no'}")
+                    ipv6_chain = {True: "yes", None: "unknown"}.get(state["ipv6_chain"], "no")
+                    print(f"  IPv6 chain: {ipv6_chain}")
                 else:
                     print(f"  pf anchor: {state.get('anchor', PF_ANCHOR_NAME)}")
                 if state.get("rules"):

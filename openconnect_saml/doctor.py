@@ -613,15 +613,20 @@ def _check_killswitch_state() -> CheckResult:
             STATUS_SKIP,
             "Linux only",
         )
-    if not shutil.which("iptables"):
+    from openconnect_saml.killswitch import (
+        KillSwitch,
+        KillSwitchConfig,
+        KillSwitchError,
+        _find_tool,
+    )
+
+    if not _find_tool("iptables"):
         return CheckResult(
             "Kill-switch state",
             STATUS_SKIP,
             "iptables not installed",
         )
     try:
-        from openconnect_saml.killswitch import KillSwitch, KillSwitchConfig
-
         ks = KillSwitch(KillSwitchConfig())
         if ks.is_active():
             return CheckResult(
@@ -631,6 +636,13 @@ def _check_killswitch_state() -> CheckResult:
                 hint="Disable with: sudo openconnect-saml killswitch disable",
             )
         return CheckResult("Kill-switch state", STATUS_OK, "inactive")
+    except KillSwitchError as exc:
+        return CheckResult(
+            "Kill-switch state",
+            STATUS_WARN,
+            str(exc),
+            hint="Ask with: sudo openconnect-saml killswitch status",
+        )
     except Exception as exc:
         return CheckResult(
             "Kill-switch state",

@@ -10,7 +10,8 @@ openconnect-saml doctor --json
 the tunnel device, browsers, the keyring, the config file, running sessions
 and the kill-switch. With `--server` it also checks whether the gateway can
 be reached. It exits with 0 if all is well, 1 if a check failed and 2 if
-there are only warnings.
+there are only warnings. It is also a warning if `doctor` could not find out
+whether the kill-switch is on.
 
 `--log-level DEBUG` shows what happens during a connection.
 
@@ -98,6 +99,7 @@ clicked, without the values.
 | 22, 23, 24, 25 | Bitwarden, 1Password, pass or KeePassXC is not configured |
 | 26 | A port for `--socks` or `--forward` cannot be opened |
 | 27 | The login was refused, or it was not completed after the password was sent |
+| 28 | `killswitch status` could not find out whether the kill-switch is on |
 | 130 | Stopped with Ctrl-C during the first login |
 
 Once the tunnel has started, the exit code of `openconnect` is returned.
