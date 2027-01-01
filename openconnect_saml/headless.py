@@ -148,6 +148,22 @@ def _is_temporary(exc) -> bool:
     return isinstance(exc, (requests.ConnectionError, requests.Timeout))
 
 
+def _same_server(one, other) -> bool:
+    """Whether two addresses are for one scheme, host and port. The host is
+    compared as a server reads it: in any case, and with the port of the
+    scheme whether it is written out or not."""
+    ports = {"https": 443, "http": 80}
+    try:
+        a, b = urlparse(one), urlparse(other)
+        return (a.scheme, a.hostname, a.port or ports.get(a.scheme)) == (
+            b.scheme,
+            b.hostname,
+            b.port or ports.get(b.scheme),
+        )
+    except ValueError:  # a port that is no number
+        return False
+
+
 def _has_terminal() -> bool:
     return any(s is not None and s.isatty() for s in (sys.stdin, sys.stdout, sys.stderr))
 
@@ -516,7 +532,7 @@ class HeadlessAuthenticator:
             doc = lxml_html.fromstring(resp.content, base_url=current_url)
             # What the gateway's own pages are, for the message about a login
             # that stops at one of them or after one
-            if urlparse(current_url)[:2] == urlparse(login_final_url)[:2]:
+            if _same_server(current_url, login_final_url):
                 try:
                     self._hops.append(
                         f"[{path_for_log(current_url)}: {self._structure(doc)} "
@@ -655,7 +671,7 @@ class HeadlessAuthenticator:
 
             # What went out to the gateway, by name, for the message about a
             # login that stops after it: a browser may send other fields.
-            if urlparse(action)[:2] == urlparse(login_final_url)[:2]:
+            if _same_server(action, login_final_url):
                 names = [
                     # a name that could be a token is not shown, as with paths
                     (
@@ -1616,9 +1632,7 @@ class HeadlessAuthenticator:
 
     def _url_matches(self, current, target):
         """Check if current URL matches the target (ignoring query params)."""
-        c = urlparse(current)
-        t = urlparse(target)
-        return c.scheme == t.scheme and c.netloc == t.netloc and c.path == t.path
+        return _same_server(current, target) and urlparse(current).path == urlparse(target).path
 
     def _extract_token(self, resp, token_cookie_name):
         """Try to extract the SSO token from response cookies or session cookies."""
@@ -1679,7 +1693,7 @@ class HeadlessAuthenticator:
             shown = [one for one in found if one[0] == self._token_name]
             shown += [one for one in found if one[0] != self._token_name]
             # The gateway's last word counts: it empties this cookie at the start.
-            if self._error_name and urlparse(resp.url)[:2] == urlparse(self._final_url)[:2]:
+            if self._error_name and _same_server(resp.url, self._final_url):
                 for name, value in found:
                     if name == self._error_name:
                         self._refused = bool(value)
@@ -1706,11 +1720,11 @@ class HeadlessAuthenticator:
         the page's scripts write a cookie and name it, and the gateway has
         not set it itself. No script is run and none is read further."""
         name = "CSRFtoken"
-        page, target = urlparse(current_url), urlparse(action)
+        page = urlparse(current_url)
         value = form_data.get("csrf_token")
         if (
-            page[:2] != urlparse(self._final_url)[:2]
-            or target[:2] != page[:2]
+            not _same_server(current_url, self._final_url)
+            or not _same_server(action, current_url)
             or form.get("id") != "samlform"
             or not value
             or name in (self._token_name, self._error_name)

@@ -90,3 +90,47 @@ def test_window_says_no_more_than_was_asked_for(level, shown):
         if line in result.stderr
     ]
     assert said == shown
+
+
+def test_lines_of_the_window_show_no_query_whoever_wrote_them():
+    child = CHILD + (
+        "webengine_process.logger.error('failed', error='for url: https://idp.example/a?b=s3cr3t')\n"
+        "logging.getLogger('urllib3.connectionpool').error('\"GET /a?b=s3cr3t HTTP/1.1\" 500 0')\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", child, str(logging.INFO)], capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+    assert "https://idp.example/a" in result.stderr and '"GET /a HTTP/1.1"' in result.stderr
+    assert "s3cr3t" not in result.stderr
+
+
+def test_error_nobody_caught_ends_the_window_and_shows_no_query():
+    child = (
+        "from openconnect_saml.browser import webengine_process\n"
+        "import sys\n"
+        "try:\n"
+        "    raise ValueError('https://idp.example/a?b=s3cr3t')\n"
+        "except ValueError:\n"
+        "    webengine_process._show_and_end(*sys.exc_info())\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", child], capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == -6
+    assert "ValueError: https://idp.example/a" in result.stderr and "s3cr3t" not in result.stderr
+
+
+def test_window_sets_that_end(monkeypatch):
+    for name in ("configure_webengine_logger", "QApplication", "QWebEngineProfile", "QTimer"):
+        monkeypatch.setattr(webengine_process, name, MagicMock())
+    monkeypatch.setattr(webengine_process, "WebBrowser", MagicMock())
+    monkeypatch.setattr(webengine_process.signal, "signal", MagicMock())
+    monkeypatch.setattr(webengine_process.config, "load", MagicMock())
+    monkeypatch.setattr(webengine_process.sys, "exit", MagicMock())
+    monkeypatch.setattr(sys, "excepthook", sys.excepthook)
+    window = webengine_process.Process(None, "shown")
+    window._commands = MagicMock()
+    window._commands.get.return_value = webengine_process.StartupInfo("https://gw.example/", None)
+    window.run()
+    assert sys.excepthook is webengine_process._show_and_end

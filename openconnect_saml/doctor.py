@@ -12,6 +12,7 @@ import importlib
 import json
 import os
 import platform
+import re
 import shutil
 import socket
 import subprocess  # nosec
@@ -21,6 +22,8 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import structlog
+
+from openconnect_saml.redact import text_for_log, url_for_log
 
 logger = structlog.get_logger()
 
@@ -483,7 +486,7 @@ def _check_saml_endpoint(host: str | None, timeout: float = 8.0) -> CheckResult:
         return CheckResult(
             "SAML endpoint",
             STATUS_FAIL,
-            f"TLS error: {exc}",
+            text_for_log(f"TLS error: {exc}"),
             hint=(
                 "Server certificate may be invalid or self-signed (try --no-cert-check)."
                 if "CERTIFICATE_VERIFY_FAILED" in str(exc)
@@ -495,7 +498,7 @@ def _check_saml_endpoint(host: str | None, timeout: float = 8.0) -> CheckResult:
         return CheckResult(
             "SAML endpoint",
             STATUS_FAIL,
-            str(exc),
+            text_for_log(str(exc)),
         )
 
     code = resp.status_code
@@ -504,19 +507,20 @@ def _check_saml_endpoint(host: str | None, timeout: float = 8.0) -> CheckResult:
     if code in (200, 302, 303, 307) or "anyconnect" in server_hdr:
         details = [f"HTTP {code}"]
         if location:
-            details.append(f"→ {location[:100]}")
+            shown = url_for_log(location) if "://" in location else location
+            details.append(f"→ {re.split('[?;#]', shown, maxsplit=1)[0][:100]}")
         if server_hdr:
             details.append(f"server={server_hdr}")
         return CheckResult(
             "SAML endpoint",
             STATUS_OK,
-            url,
+            url_for_log(url),
             details=details,
         )
     return CheckResult(
         "SAML endpoint",
         STATUS_WARN,
-        f"HTTP {code} from {url}",
+        f"HTTP {code} from {url_for_log(url)}",
         hint="Endpoint reachable but doesn't look like an AnyConnect SAML page.",
     )
 

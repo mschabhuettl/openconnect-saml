@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import re
+import sys
+import traceback
 from urllib.parse import urlsplit, urlunsplit
 
+import structlog
 import toml
 
 # openconnect options that carry a secret as their value.
@@ -45,6 +49,56 @@ def url_for_log(url: str) -> str:
         return "<invalid URL>"
     host = parts.netloc.rpartition("@")[2]
     return urlunsplit((parts.scheme, host, re.sub(r";[^/]*", "", parts.path), "", ""))
+
+
+# An address in running text: a scheme of any kind, then all that is no
+# blank, double quote, angle bracket or the escape sign that starts a colour.
+# Its last sign is none that can end a sentence or close a quotation.
+_ADDRESS = re.compile(
+    r"[a-z][a-z0-9+.-]{0,30}://[^\s\"<>\x1b]*[^\s\"<>\x1b'(),.\\\]}]", re.IGNORECASE
+)
+# How the HTTP library names a request or an address without a scheme: in
+# its errors ("... with url: /path?query", "Invalid URL '...'", "No
+# connection adapters were found for '...'") and in its own DEBUG lines
+# ('"GET /path?query HTTP/1.1"').
+_REQUEST = re.compile(
+    r"(with url: |adapters were found for \\?['\"]|Invalid URL \\?['\"]|\"[A-Z]+ )([^\s\"\x1b]*)"
+)
+
+
+def text_for_log(text: str) -> str:
+    """``text`` with every address in it as ``url_for_log`` gives it.
+
+    An error of the HTTP library names the address of its request in full.
+    """
+
+    def without_query(found):
+        start, address = found.groups()
+        shown = re.split(r"[?;#]", address, maxsplit=1)[0]
+        # the quotation mark that was cut off with the query
+        return start + shown + ("'" if start.endswith("'") and shown != address else "")
+
+    text = _ADDRESS.sub(lambda found: url_for_log(found.group()), text)
+    return _REQUEST.sub(without_query, text)
+
+
+def quiet_libraries() -> None:
+    """The HTTP library quotes the headers of an answer it cannot read in a
+    warning. Headers are not logged."""
+    logging.getLogger("urllib3.connection").setLevel(logging.ERROR)
+
+
+def show_uncaught(kind, exc, trace) -> None:
+    """``sys.excepthook``: the traceback of an error nobody caught, with its
+    addresses as in every other line."""
+    sys.stderr.write(text_for_log("".join(traceback.format_exception(kind, exc, trace))))
+
+
+class RedactingFormatter(structlog.stdlib.ProcessorFormatter):
+    """Writes no line with the query of an address in it, whoever logged it."""
+
+    def format(self, record):
+        return text_for_log(super().format(record))
 
 
 def path_for_log(url: str) -> str:

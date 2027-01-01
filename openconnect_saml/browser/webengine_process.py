@@ -38,11 +38,25 @@ except ImportError:  # pragma: no cover - depends on Qt build
     _HAS_WEBAUTHN_UX = False
 
 from openconnect_saml import config
-from openconnect_saml.redact import url_for_log
+from openconnect_saml.redact import (
+    RedactingFormatter,
+    quiet_libraries,
+    show_uncaught,
+    url_for_log,
+)
 
 app = None
 profile = None
 logger = structlog.get_logger("webengine")
+
+
+def _show_and_end(kind, exc, trace):
+    """An error nobody caught ends the window, as it does with no hook set:
+    shown like every other line, and then the end PyQt gives it."""
+    try:
+        show_uncaught(kind, exc, trace)
+    finally:
+        os.abort()
 
 
 def configure_webengine_logger(level):
@@ -57,7 +71,10 @@ def configure_webengine_logger(level):
         ],
         logger_factory=structlog.stdlib.LoggerFactory(),
     )
-    formatter = structlog.stdlib.ProcessorFormatter(processor=structlog.dev.ConsoleRenderer())
+    formatter = RedactingFormatter(
+        processor=structlog.dev.ConsoleRenderer(exception_formatter=structlog.dev.plain_traceback)
+    )
+    quiet_libraries()
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(formatter)
     root_logger = logging.getLogger()
@@ -129,6 +146,7 @@ class Process(multiprocessing.Process):
 
         # Redirect all logging to stderr to avoid polluting stdout
         configure_webengine_logger(self.log_level)
+        sys.excepthook = _show_and_end
 
         signal.signal(signal.SIGTERM, on_sigterm)
         signal.signal(signal.SIGINT, signal.SIG_DFL)

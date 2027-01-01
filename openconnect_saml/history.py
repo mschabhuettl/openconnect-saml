@@ -28,6 +28,8 @@ from pathlib import Path
 
 import structlog
 
+from openconnect_saml.redact import text_for_log, url_for_log
+
 logger = structlog.get_logger()
 
 APP_NAME = "openconnect-saml"
@@ -92,11 +94,11 @@ def log_event(
 
     entry = HistoryEntry(
         event=event,
-        server=server,
+        server=url_for_log(server),
         profile=profile,
         user=user,
         duration_seconds=duration_seconds,
-        message=message,
+        message=text_for_log(message),
     )
 
     try:
