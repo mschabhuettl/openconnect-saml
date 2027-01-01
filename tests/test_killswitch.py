@@ -666,3 +666,64 @@ class TestEnableThatFails:
         ):
             _switch(server_host="vpn.example.com").enable()
         assert tables.rules == {"iptables": None, "ip6tables": before}
+
+
+class TestPfThatFails:
+    """The same for pf. Only with answers made up here: not tried on a Mac."""
+
+    @pytest.fixture
+    def pf(self):
+        """Gives the answers in turn, the last one again and again."""
+        answers, calls = [], []
+
+        def run(command, **_):
+            calls.append(command)
+            return answers.pop(0) if len(answers) > 1 else answers[0]
+
+        with (
+            patch("openconnect_saml.killswitch.platform.system", return_value="Darwin"),
+            patch("openconnect_saml.killswitch.shutil.which", lambda tool, path=None: tool),
+            patch("openconnect_saml.killswitch.subprocess.run", run),
+        ):
+            yield MagicMock(answers=answers, calls=calls)
+
+    def test_status_is_unknown_when_the_question_fails(self, pf, capsys):
+        pf.answers.append(_mk(1, "", "pfctl: /dev/pf: Permission denied"))
+        args = MagicMock(killswitch_action="status", ks_sudo="sudo", ks_no_ipv6=False)
+        assert handle_killswitch_command(args) == 28
+        out = capsys.readouterr().out
+        assert "Kill-switch: unknown  (pf)" in out
+        assert "Permission denied" in out
+
+    def test_is_active_raises_when_the_question_fails(self, pf):
+        pf.answers.append(_mk(1, "", "sudo: a password is required"))
+        with pytest.raises(KillSwitchError, match="find out"):
+            _switch().is_active()
+
+    @pytest.mark.parametrize("stderr", ["", "pfctl: Anchor or Ruleset does not exist."])
+    def test_no_anchor_is_inactive(self, pf, stderr):
+        pf.answers.append(_mk(1, "", stderr))
+        assert _switch().is_active() is False
+        assert _switch().status()["active"] is False
+        _switch().disable()
+
+    def test_disable_fails_when_the_question_fails(self, pf):
+        pf.answers.append(_mk(1, "", "sudo: a password is required"))
+        with pytest.raises(KillSwitchError, match="find out"):
+            _switch().disable()
+        _switch().disable(silent=True)
+
+    def test_disable_fails_when_the_rules_stay(self, pf):
+        rules = _mk(0, "block return-icmp out all\n")
+        pf.answers.extend([rules, _mk(1, "", "pfctl: Operation not permitted"), rules])
+        with pytest.raises(KillSwitchError, match="could not be removed.*not permitted"):
+            _switch().disable()
+
+    def test_disable_checks_that_the_rules_are_gone(self, pf):
+        pf.answers.extend([_mk(0, "block return-icmp out all\n"), _mk(0), _mk(0)])
+        _switch().disable()
+        assert [command[-2:] for command in pf.calls] == [
+            ["openconnect-saml-killswitch", "-sr"],
+            ["-F", "all"],
+            ["openconnect-saml-killswitch", "-sr"],
+        ]

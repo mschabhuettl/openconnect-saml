@@ -12,8 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `openconnect-saml killswitch disable` said "Kill-switch disabled" when
   it could not ask `iptables` whether the kill switch was on, for
   example because `sudo` wanted a password it could not get. The rules
-  stayed. It now ends with the error and exit code 1. On macOS (`pf`)
-  nothing is changed.
+  stayed. It now ends with the error and exit code 1.
 - `killswitch disable` also said "Kill-switch disabled" when removing the
   rules failed. It now checks that they are gone, and ends with the
   reason and exit code 1 if they are not. A rule that was put in twice is
@@ -42,6 +41,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that it did not work. `connect --kill-switch` still goes on without a
   kill switch after such an error, as after any other one: before, the
   rules for IPv4 could stay in place then.
+- On macOS (`pf`) `killswitch status` and `killswitch disable` had the
+  same faults: "inactive" when `pfctl` could not be asked, and "disabled"
+  when the rules stayed. They are corrected in the same way, but this was
+  not tried on a Mac.
 - The kill switch ended with "iptables command not found" when
   `iptables` was installed but its folder (mostly `/usr/sbin`) was not on
   the `PATH`, as for a normal user on Debian. `iptables` and `ip6tables`

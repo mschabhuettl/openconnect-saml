@@ -43,6 +43,8 @@ _NO_CHAIN = ("No chain", "Table does not exist", "Address family not supported")
 # Where iptables and ip6tables are. A normal user's PATH may not have these.
 _SBIN = "/usr/local/sbin:/usr/sbin:/sbin"
 PF_ANCHOR_NAME = "openconnect-saml-killswitch"
+# What pfctl says when the anchor is not there.
+_NO_ANCHOR = ("does not exist", "DIOCGETRULES: Invalid argument")
 # The exit code of ``killswitch status`` when it could not find out.
 EXIT_UNKNOWN = 28
 DEFAULT_VPN_PORT = 443
@@ -604,33 +606,42 @@ class KillSwitch:
     def _pf_disable(self, silent: bool = False) -> None:
         self._ensure_pfctl_available()
 
-        if not self._pf_is_active():
+        if not self._pf_rules(strict=not silent):
             if not silent:
                 logger.info("Kill-switch was not active")
             return
 
         # Flush all rules from our anchor - leaves the empty anchor entry behind,
         # which is harmless. The anchor naturally goes away on reboot.
-        self._run(["pfctl", "-a", PF_ANCHOR_NAME, "-F", "all"], check=False)
+        result = self._run(["pfctl", "-a", PF_ANCHOR_NAME, "-F", "all"], check=False)
 
         if not silent:
+            if self._pf_rules(strict=True):
+                raise KillSwitchError(
+                    f"The kill switch could not be removed: pfctl -a {PF_ANCHOR_NAME} -F all "
+                    f"left its rules (exit {result.returncode}): {result.stderr.strip()}"
+                )
             logger.info("Kill-switch disabled", anchor=PF_ANCHOR_NAME)
 
     def _pf_is_active(self) -> bool:
         # Check whether our anchor has any rules loaded.
-        result = self._run(
-            ["pfctl", "-a", PF_ANCHOR_NAME, "-sr"],
-            check=False,
-        )
-        if result.returncode != 0:
-            return False
-        return bool(result.stdout.strip())
+        return bool(self._pf_rules(strict=True))
+
+    def _pf_rules(self, strict: bool) -> list[str]:
+        """The rules in our anchor. ``strict`` is as in ``_chain_exists``."""
+        result = self._run(["pfctl", "-a", PF_ANCHOR_NAME, "-sr"], check=False)
+        if result.returncode == 0:
+            return [line for line in result.stdout.splitlines() if line.strip()]
+        said = result.stderr.strip()
+        if strict and said and not any(no in said for no in _NO_ANCHOR):
+            raise KillSwitchError(
+                f"Could not find out whether the kill switch is on: pfctl -a {PF_ANCHOR_NAME} "
+                f"-sr failed (exit {result.returncode}): {said}"
+            )
+        return []
 
     def _pf_status(self) -> dict:
-        result = self._run(["pfctl", "-a", PF_ANCHOR_NAME, "-sr"], check=False)
-        rules: list[str] = []
-        if result.returncode == 0:
-            rules = [line for line in result.stdout.splitlines() if line.strip()]
+        rules = self._pf_rules(strict=True)
         return {
             "backend": "pf",
             "active": bool(rules),
