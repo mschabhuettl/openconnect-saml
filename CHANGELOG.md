@@ -73,17 +73,10 @@ password, read "Security".
 
 ### Not verified
 
-- The code of this version, but for the changes named in the next
-  point, was tried at one real gateway before the release, not with the
-  released package: one login with `--headless`, without a proxy and
-  without a tunnel, went through as before. No proxy was used there.
-- After that run two things changed in the texts of errors, and the
-  message about `--proxy` got a sign more: an error about a network
-  given with `--route` names it again, and the address in an error
-  about the version of a SOCKS proxy is not shown. `--proxy` now also
-  refuses an address with a `%` in the name of the host, but for the
-  zone of an IPv6 address, or with an `@` written as `%40` after the
-  host. They were tried in the tests only.
+- The code of this version was tried at one real gateway before the
+  release, not with the released package: one login with `--headless`,
+  without a proxy and without a tunnel, went through as before. No
+  proxy was used there.
 - The check of `--proxy` and the error texts were only tried in the
   tests and by hand on one Linux machine, with addresses that lead
   nowhere and against a stand-in proxy on the same machine. No real
@@ -106,6 +99,11 @@ password, read "Security".
   written as `%40` is refused like the others; in a proxy variable the
   whole login can then be taken for the name of the proxy, looked up
   and shown.
+- Three made-up forms of `--proxy` are still not recognised, all with a
+  password that starts with digits before a `/`: the `@` before the
+  host encoded twice (`%2540`), a full-width `＠` in its place, and
+  `/..` after the host. The user name is then taken for the name of the
+  proxy, looked up and shown. No part of the password is.
 - What you give to openconnect after `--`, such as `-- --proxy ...`, is
   not checked. openconnect gets the address of the proxy, login
   included, on its command line, where other users of the machine may
