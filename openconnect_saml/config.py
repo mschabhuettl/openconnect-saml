@@ -96,6 +96,14 @@ def load():
     return Config()
 
 
+def unreadable_mentions(word: str) -> Path | None:
+    """The config file, if the last ``load`` could not read it and its text
+    has this word."""
+    if _unreadable_path and word in _unreadable_path.read_text(errors="replace"):
+        return _unreadable_path
+    return None
+
+
 def save(config):
     """Write the configuration file, replacing it in one step.
 

@@ -149,6 +149,13 @@ def run(args):
         return rc
 
     connects = not (args.authenticate or getattr(args, "reset_credentials", False))
+    if connects and (unreadable := config.unreadable_mentions("kill_switch")):
+        logger.error(
+            f"The configuration file {unreadable} could not be read. The kill switch it may "
+            "ask for cannot be set up, so no connection was made. To see what is wrong: "
+            "openconnect-saml config validate"
+        )
+        return _bail(EXIT_NO_KILL_SWITCH)
     if connects and (running := _running_session(args)):
         logger.error(
             f"'{running.profile}' is already connected (process {running.pid}). End it first "
@@ -177,6 +184,13 @@ def run(args):
             local.close()
 
 
+def _kill_switch_section(args, cfg):
+    """The section with all settings of the kill switch for this connection:
+    that of the profile if it has one, or that of the whole file."""
+    profile = cfg.get_profile(getattr(args, "profile_name", None) or "")
+    return profile.kill_switch if profile and profile.kill_switch else cfg.kill_switch
+
+
 def _open_local_mode(args, cfg):
     """Open the ports of --socks and --forward, or return None without them."""
     profile = cfg.get_profile(getattr(args, "profile_name", None) or "")
@@ -188,7 +202,7 @@ def _open_local_mode(args, cfg):
             raise LocalModeError("--json needs --socks or --forward", 2)
         return None
 
-    ks_cfg = profile.kill_switch if profile and profile.kill_switch else cfg.kill_switch
+    ks_cfg = _kill_switch_section(args, cfg)
     for option, used in {
         "--route": getattr(args, "routes", None) or (profile and profile.routes),
         "--no-route": getattr(args, "no_routes", None) or (profile and profile.no_routes),
@@ -298,7 +312,7 @@ def _login_and_connect(args, cfg, local, _bail):
 
     # Kill-switch - resolve CLI > per-profile > top-level config
     ks_cli_enabled = getattr(args, "kill_switch", False)
-    ks_cfg = profile.kill_switch if profile and profile.kill_switch else cfg.kill_switch
+    ks_cfg = _kill_switch_section(args, cfg)
     ks_persisted = ks_cfg.enabled if ks_cfg else False
     killswitch_enabled = ks_cli_enabled or ks_persisted
     killswitch = None
@@ -315,8 +329,8 @@ def _login_and_connect(args, cfg, local, _bail):
             # It was asked for, so there is no connection without it.
             logger.error(
                 f"The kill switch could not be set up, so no connection was made: {exc} "
-                "To connect without rules for IPv6, use --ks-no-ipv6 or set ipv6 = false in "
-                "[kill_switch]. To connect without a kill switch, leave out --kill-switch or "
+                "To connect without rules for IPv6 on Linux, use --ks-no-ipv6 or set ipv6 = false "
+                "in [kill_switch]. To connect without a kill switch, leave out --kill-switch or "
                 "its enabled = true in the config file."
             )
             return _bail(EXIT_NO_KILL_SWITCH)
@@ -446,18 +460,12 @@ def _setup_killswitch(args, cfg, selected_profile):
     """Build a KillSwitch instance and enable it. Raises if that fails."""
     from openconnect_saml.killswitch import KillSwitch, KillSwitchConfig
 
+    section = _kill_switch_section(args, cfg)
     dns_servers: list[str] = list(getattr(args, "ks_allow_dns", None) or [])
-    if cfg.kill_switch and not dns_servers:
-        dns_servers = list(cfg.kill_switch.dns_servers)
-    allow_lan = getattr(args, "ks_allow_lan", False) or (
-        cfg.kill_switch.allow_lan if cfg.kill_switch else False
-    )
-    ipv6 = not getattr(args, "ks_no_ipv6", False)
-    if cfg.kill_switch:
-        ipv6 = ipv6 and cfg.kill_switch.ipv6
-    profile = cfg.get_profile(getattr(args, "profile_name", None) or "")
-    if profile and profile.kill_switch:
-        ipv6 = ipv6 and profile.kill_switch.ipv6
+    if section and not dns_servers:
+        dns_servers = list(section.dns_servers)
+    allow_lan = getattr(args, "ks_allow_lan", False) or (section.allow_lan if section else False)
+    ipv6 = not getattr(args, "ks_no_ipv6", False) and (section.ipv6 if section else True)
 
     ks_config = KillSwitchConfig(
         server_host=selected_profile.vpn_url,
@@ -472,6 +480,22 @@ def _setup_killswitch(args, cfg, selected_profile):
     ks.enable()
     logger.info("Kill-switch active - traffic locked to VPN")
     return ks
+
+
+def _keep_killswitch(killswitch) -> str | None:
+    """Before another attempt: set the kill switch up again if it is not on
+    any more, or if that is not known. Returns the reason if it fails."""
+    try:
+        if killswitch.status()["active"]:
+            return None
+        logger.warning("The kill switch is not on any more, setting it up again")
+    except (KillSwitchError, OSError) as exc:
+        logger.warning(f"It is set up again, because its state is not known: {exc}")
+    try:
+        killswitch.enable()
+    except (KillSwitchError, OSError) as exc:
+        return str(exc)
+    return None
 
 
 # Backoff schedule for reconnection (seconds)
@@ -530,6 +554,17 @@ def _run_with_reconnect(
             if local:
                 local.was_up = False
             try:
+                if attempt and killswitch and (reason := _keep_killswitch(killswitch)):
+                    logger.error(
+                        "The kill switch could not be set up again, so there is no further "
+                        f"connection: {reason}"
+                    )
+                    if notify:
+                        notify_error(selected_profile.vpn_url, "The kill switch is not on")
+                    if tracker:
+                        tracker.error("kill switch could not be set up again")
+                    handle_disconnect(cfg.on_disconnect)
+                    return EXIT_NO_KILL_SWITCH
                 rc = run_openconnect(
                     auth_response,
                     selected_profile,
@@ -668,11 +703,8 @@ def _run_with_reconnect(
                 continue
     finally:
         # Only clear transient kill-switch - persistent ones stay.
-        if (
-            killswitch
-            and getattr(args, "kill_switch", False)
-            and not (cfg.kill_switch and cfg.kill_switch.enabled)
-        ):
+        section = _kill_switch_section(args, cfg)
+        if killswitch and getattr(args, "kill_switch", False) and not (section and section.enabled):
             try:
                 killswitch.disable()
             except (Exception, KeyboardInterrupt) as exc:

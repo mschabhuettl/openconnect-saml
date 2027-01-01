@@ -1,11 +1,12 @@
 """``connect`` with a kill switch: without it there is no connection."""
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from structlog.testing import capture_logs
 
 from openconnect_saml import app, cli, doctor, service
+from openconnect_saml import config as config_module
 from openconnect_saml.config import Config
 from openconnect_saml.killswitch import KillSwitchError, KillSwitchNotSupported
 
@@ -13,15 +14,19 @@ BACK = "not today. The rules that were there before are back, and in use."
 ON = {"enabled": True}
 
 
-def _connect(*argv, config=None, enable=None, openconnect=(0,)):
+def _connect(*argv, config=None, enable=None, openconnect=(0,), later=None):
     """Run ``connect work`` up to the kill switch and openconnect, which are
-    stand-ins. Returns the exit code, what happened in turn, and the log."""
+    stand-ins. Returns the exit code, what happened in turn, and the log.
+    ``enable`` is the error of the first time the kill switch is switched on,
+    or a list with one for each time. ``later`` is what the kill switch says
+    about itself after that: an error, or whether it is on."""
     cfg = Config.from_dict({"profiles": {"work": {"server": "vpn.example.com"}}, **(config or {})})
     args = cli.create_argparser().parse_args(["connect", "work", "--no-history", *argv])
     args.openconnect_args = []
     args.server = "vpn.example.com"
     happened = []
     ends = iter(openconnect)
+    errors = iter(enable if isinstance(enable, list) else [enable])
 
     def step(name, result=lambda: None):
         def run(*_, **__):
@@ -32,8 +37,13 @@ def _connect(*argv, config=None, enable=None, openconnect=(0,)):
 
     def switched_on(self):
         happened.append("enable")
-        if enable:
-            raise enable
+        if error := next(errors, None):
+            raise error
+
+    def status(self):
+        if isinstance(later, Exception):
+            raise later
+        return {"state": "off" if later is False else "on", "active": later is not False}
 
     async def login(args, cfg):
         return MagicMock(), MagicMock(vpn_url="https://vpn.example.com")
@@ -48,6 +58,7 @@ def _connect(*argv, config=None, enable=None, openconnect=(0,)):
         patch("time.sleep", step("pause")),
         patch("openconnect_saml.killswitch.KillSwitch.enable", switched_on),
         patch("openconnect_saml.killswitch.KillSwitch.disable", step("disable")),
+        patch("openconnect_saml.killswitch.KillSwitch.status", status),
         capture_logs() as logs,
     ):
         args.on_error = "hook"
@@ -93,6 +104,130 @@ def test_the_kill_switch_stays_between_two_attempts():
     assert happened == [
         *("enable", "openconnect", "pause", "openconnect", "pause", "openconnect", "disable")
     ]
+
+
+@pytest.mark.parametrize("later", [False, KillSwitchError("cannot tell"), OSError("no sudo")])
+def test_a_kill_switch_that_is_gone_is_set_up_again_before_the_next_attempt(later):
+    code, happened, _, _ = _connect("--kill-switch", "--reconnect", openconnect=(1, 0), later=later)
+    assert code == 0
+    assert happened == ["enable", "openconnect", "pause", "enable", "openconnect", "disable"]
+
+
+@pytest.mark.parametrize("error", [KillSwitchError("not today"), OSError("not today")])
+def test_no_further_attempt_without_the_kill_switch(error):
+    code, happened, logs, _ = _connect(
+        "--kill-switch", "--reconnect", openconnect=(1, 0), later=False, enable=[None, error]
+    )
+    assert code == 29
+    assert happened == ["enable", "openconnect", "pause", "enable", "disable"]
+    assert any("not today" in entry["event"] for entry in logs)
+
+
+def test_ctrl_c_while_it_is_set_up_again():
+    code, happened, _, _ = _connect(
+        "--kill-switch",
+        "--reconnect",
+        openconnect=(1, 0),
+        later=False,
+        enable=[None, KeyboardInterrupt()],
+    )
+    assert code == 0
+    assert happened == ["enable", "openconnect", "pause", "enable", "disable"]
+
+
+def _profile(**settings):
+    return {"profiles": {"work": {"server": "vpn.example.com", "kill_switch": settings}}}
+
+
+@pytest.mark.parametrize("how", [[], ["--reconnect"]])
+@pytest.mark.parametrize(
+    ("config", "stays"),
+    [
+        ({}, False),
+        (_profile(enabled=True), True),
+        ({"kill_switch": ON}, True),
+        ({"kill_switch": ON, **_profile(enabled=False)}, False),
+    ],
+    ids=["option only", "profile", "config file", "off in the profile"],
+)
+def test_one_that_the_config_file_asks_for_stays_at_the_end(how, config, stays):
+    _, happened, _, _ = _connect("--kill-switch", *how, config=config)
+    assert ("disable" not in happened) is stays
+
+
+@pytest.mark.parametrize(
+    ("argv", "config", "expected"),
+    [
+        ([], _profile(dns_servers=["192.0.2.1"], allow_lan=True), (["192.0.2.1"], True, True)),
+        ([], _profile(enabled=True), ([], False, True)),
+        ([], {}, (["192.0.2.9"], True, False)),
+        (["--ks-allow-dns", "192.0.2.5"], _profile(ipv6=False), (["192.0.2.5"], False, False)),
+        (["--ks-allow-lan", "--ks-no-ipv6"], _profile(enabled=True), ([], True, False)),
+    ],
+)
+def test_all_settings_come_from_the_section_that_switches_it_on(argv, config, expected):
+    top = {"enabled": True, "dns_servers": ["192.0.2.9"], "allow_lan": True, "ipv6": False}
+    plain = {"profiles": {"work": {"server": "vpn.example.com"}}}
+    cfg = Config.from_dict({"kill_switch": top, **plain, **config})
+    args = cli.create_argparser().parse_args(["connect", "work", *argv])
+    with patch("openconnect_saml.killswitch.KillSwitch.enable"):
+        switch = app._setup_killswitch(args, cfg, MagicMock(vpn_url="https://vpn.example.com"))
+    assert (switch.config.dns_servers, switch.config.allow_lan, switch.config.ipv6) == expected
+
+
+@pytest.fixture
+def command_line(tmp_path, monkeypatch):
+    """Run the program with these arguments and this config file."""
+
+    def run(text, *argv):
+        file = tmp_path / "config.toml"
+        file.write_text(text)
+        monkeypatch.setenv("OPENCONNECT_SAML_CONFIG", str(file))
+        monkeypatch.setattr(config_module, "_unreadable_path", None)
+        monkeypatch.setattr("sys.argv", ["openconnect-saml", *argv])
+        answer = MagicMock(session_token="cookie", server_cert_hash="hash")
+        login = AsyncMock(return_value=(answer, MagicMock(vpn_url="https://192.0.2.1")))
+        with (
+            patch.object(app, "_run", login),
+            patch.object(app, "configure_logger"),
+            patch.object(app, "run_openconnect", return_value=0) as openconnect,
+            patch.object(app.config, "save"),
+        ):
+            code = cli.main()
+        return code, login.called or openconnect.called
+
+    return run
+
+
+CONNECT = ("connect", "--server", "vpn.example.com", "--no-history")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[kill_switch]\nenabled = true\nnot_known = 1\n",
+        "[kill_switch]\nenabled = true\nthis is not TOML\n",
+        "[profiles.a]\nserver = 1\nnot_known = 1\n[profiles.a.kill_switch]\nenabled = true\n",
+    ],
+)
+def test_no_connection_when_the_file_that_may_ask_for_it_cannot_be_read(command_line, capfd, text):
+    code, connected = command_line(text, *CONNECT)
+    assert code == 29
+    assert not connected
+    message = capfd.readouterr().err.splitlines()[-1]
+    for part in ("could not be read", "config.toml", "kill switch", "no connection was made"):
+        assert part in message
+
+
+def test_another_file_that_cannot_be_read_is_left_out_as_before(command_line):
+    code, connected = command_line("this is not TOML", *CONNECT)
+    assert (code, connected) == (0, True)
+
+
+def test_a_login_alone_needs_no_kill_switch(command_line, capsys):
+    text = "[kill_switch]\nenabled = true\nnot_known = 1\n"
+    code, connected = command_line(text, *CONNECT, "--authenticate", "json")
+    assert (code, connected) == (0, True)
 
 
 @pytest.mark.parametrize("where", ["top", "profile"])
