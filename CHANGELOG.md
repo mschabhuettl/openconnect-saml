@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- An address in a log line or in an entry of the connection history is
+  shown with its host and path only, wherever the line comes from. The
+  lines the program writes itself already did that; lines with the text
+  of an error, and the lines of the HTTP library with `--log-level
+  DEBUG`, now do it too.
+
+### Fixed
+
+- `--headless` did not see that a login had come back to the gateway if
+  the gateway wrote its address in another way than the page it came
+  back to, with capitals in the host name or with `:443` written out.
+
 ## [0.34.0] – 2026-12-31
 
 Fixes for `--headless`, `--no-totp`, `--wait` and Ctrl-C at the kill

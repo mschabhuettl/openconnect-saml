@@ -207,6 +207,38 @@ class TestUrlMatching:
             "https://vpn.example.com/path",
         )
 
+    @pytest.mark.parametrize(
+        "current",
+        [
+            "https://VPN.Example.com/path",
+            "https://vpn.example.com:443/path",
+            "HTTPS://vpn.example.com/path?a=b",
+        ],
+    )
+    def test_same_server_written_another_way(self, current):
+        assert HeadlessAuthenticator()._url_matches(current, "https://vpn.example.com:443/path")
+        assert HeadlessAuthenticator()._url_matches(current, "https://vpn.example.com/path")
+
+    @pytest.mark.parametrize(
+        "current",
+        [
+            "http://vpn.example.com/path",
+            "http://vpn.example.com:443/path",
+            "https://vpn.example.com:8443/path",
+            "https://vpn.example.com.other.example/path",
+            "https://other.example/path#vpn.example.com/path",
+            "https://vpn.example.com@other.example/path",
+            "https://other.example/https://vpn.example.com/path",
+            "https://vpn.example.com:x/path",
+            "https://vpn.example.com/PATH",
+            "/path",
+            "",
+        ],
+    )
+    def test_another_server_is_never_the_same(self, current):
+        assert not HeadlessAuthenticator()._url_matches(current, "https://vpn.example.com/path")
+        assert not HeadlessAuthenticator()._url_matches("https://vpn.example.com/path", current)
+
 
 class TestHandingOverTheCookie:
     """The login in the user's own browser: the value of the cookie comes to

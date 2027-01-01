@@ -1614,10 +1614,20 @@ class HeadlessAuthenticator:
         return (action, data)
 
     def _url_matches(self, current, target):
-        """Check if current URL matches the target (ignoring query params)."""
+        """Check if current URL matches the target (ignoring query params).
+        The host is compared as a server reads it: in any case, and with
+        the port of the scheme whether it is written out or not."""
         c = urlparse(current)
         t = urlparse(target)
-        return c.scheme == t.scheme and c.netloc == t.netloc and c.path == t.path
+        ports = {"https": 443, "http": 80}
+        try:
+            same_server = (c.hostname, c.port or ports.get(c.scheme)) == (
+                t.hostname,
+                t.port or ports.get(t.scheme),
+            )
+        except ValueError:  # a port that is no number
+            return False
+        return c.scheme == t.scheme and same_server and c.path == t.path
 
     def _extract_token(self, resp, token_cookie_name):
         """Try to extract the SSO token from response cookies or session cookies."""
