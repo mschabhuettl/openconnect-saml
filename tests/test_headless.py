@@ -295,6 +295,28 @@ class TestHandingOverTheCookie:
         requests.get(f"{address}{secret}?sso=mine", timeout=5)
         assert end() == "mine"
 
+    @pytest.mark.parametrize("method", [b"GET", b"POST"])
+    def test_what_a_page_sends_along_to_a_wrong_address_is_read(self, waiting, method):
+        """The connection is not ended while the page still sends: on Windows
+        that loses the answer, and the page's request ends in an error."""
+        import requests
+
+        address, secret, end, _, _ = waiting
+        port = int(address.rsplit(":", 1)[1])
+        with socket.create_connection(("127.0.0.1", port), timeout=1) as sender:
+            sender.sendall(method + b" /callback HTTP/1.0\r\nContent-Length: 11\r\n\r\n")
+            answer = b""
+            with pytest.raises(socket.timeout):  # still open: it waits for the rest
+                while part := sender.recv(4096):
+                    answer += part
+            assert answer.startswith(b"HTTP/1.0 404")
+            sender.sendall(b"sso=planted")
+            while part := sender.recv(4096):
+                answer += part
+        assert answer.startswith(b"HTTP/1.0 404")
+        requests.get(f"{address}{secret}?sso=mine", timeout=5)
+        assert end() == "mine"
+
     def test_address_as_printed_is_not_taken_for_a_value(self, waiting):
         import requests
 
