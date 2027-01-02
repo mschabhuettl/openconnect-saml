@@ -794,12 +794,15 @@ def pf():
 
 
 def _pf_command(action, capsys):
+    """The exit code, and what was printed and logged. Where a log line is
+    printed depends on the tests before: ``main()`` sends them to stderr."""
     args = MagicMock(
         killswitch_action=action, server="192.0.2.1", ks_sudo="sudo", ks_allow_dns=[], ks_port=443
     )
     capsys.readouterr()
-    code = handle_killswitch_command(args)
-    return code, capsys.readouterr().out
+    with capture_logs() as logs:
+        code = handle_killswitch_command(args)
+    return code, "\n".join([capsys.readouterr().out, *(entry["event"] for entry in logs)])
 
 
 class TestPfQuestions:
@@ -971,6 +974,15 @@ class TestPfInUse:
         assert "left on" in out
         assert pf.main == PF_MAIN
         assert pf.anchor == []
+
+    def test_the_command_line_shows_that_pf_was_left_on(self, pf, capsys, monkeypatch):
+        from openconnect_saml import cli
+
+        _switch().enable()
+        killswitch._pf_token_file().unlink()
+        monkeypatch.setattr("sys.argv", ["openconnect-saml", "killswitch", "disable"])
+        assert cli.main() == 0
+        assert "pf was left on" in capsys.readouterr().err
 
     def test_disable_after_an_older_version(self, pf, capsys):
         # Rules in the anchor, no reference, and pf switched on for good.
