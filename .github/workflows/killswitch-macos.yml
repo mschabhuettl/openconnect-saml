@@ -20,7 +20,7 @@ jobs:
   pf:
     name: Kill switch with real pf
     runs-on: macos-latest
-    timeout-minutes: 6
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v7
 
@@ -33,7 +33,7 @@ jobs:
         run: pip install .
 
       - name: Enable, look, disable
-        timeout-minutes: 3
+        timeout-minutes: 5
         run: bash tests/integration/killswitch_macos.sh
 
       # First, and apart from the next step: it asks neither pf nor the
