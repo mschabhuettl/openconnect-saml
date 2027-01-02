@@ -783,11 +783,16 @@ class FakePf:
             if not line.startswith(known):
                 return _mk(1, "", f"stdin:{number}: syntax error")
         # Without "-o none" pfctl makes one rule of several like ones, and needs
-        # a table for that. With -R alone it must not load one. Then it loads
-        # nothing, and still ends with 0.
+        # a table for that. With -R alone it must not load one. Then the filter
+        # rules that were there are gone, only those for scrub are loaded, and
+        # it still ends with 0.
         pairs = zip(lines, lines[1:], strict=False)
         alike = "{" in text or any(a[:4] == b[:4] == "pass" for a, b in pairs)
         if "-R" in options and "-o" not in options and alike:
+            if anchor and "-n" not in options:
+                self.anchor = []
+            elif "-n" not in options:
+                self.main = [line for line in lines if line.startswith("scrub")]
             return _mk(0, "", PF_OPTIMIZER)
         if "-n" in options:
             return _mk(0)
@@ -814,6 +819,10 @@ def pf():
         patch("openconnect_saml.killswitch.subprocess.run", fake.run),
     ):
         yield fake
+
+
+def _loads_main(command):
+    return command[-2:] == ["-f", "-"] and not {"-a", "-n", "-N"} & set(command)
 
 
 def _pf_command(action, capsys):
@@ -1062,9 +1071,12 @@ class TestPfInUse:
             if command[-2:] == (["-f", "-"] if part == "reference" else ["-F", "rules"])
             else None
         )
-        with pytest.raises(KillSwitchError, match="could not be removed.*not permitted"):
+        with pytest.raises(KillSwitchError, match="could not be removed.*not permitted") as error:
             _switch().disable()
         # The other part is removed all the same, so traffic is not blocked.
+        assert ("Traffic is not blocked any more" in str(error.value)) is (part == "reference")
+        assert ("To open the network" in str(error.value)) is (part == "anchor")
+        assert "sudo pfctl -d, then sudo pfctl -f /etc/pf.conf" in str(error.value)
         assert _switch().status()["state"] == "unused"
         assert not pf.anchor if part == "reference" else pf.main == PF_MAIN
 
@@ -1074,8 +1086,22 @@ class TestPfInUse:
         with pytest.raises(KillSwitchError, match="could not be removed"):
             _switch().disable()
 
+    @pytest.mark.parametrize("meanwhile", [False, True])
+    def test_a_main_rule_set_with_like_rules(self, pf, meanwhile):
+        like = ["pass out on en0 all", "pass out on en1 all"]
+        if meanwhile:
+            _switch().enable()
+        pf.main += like
+        if not meanwhile:
+            _switch().enable()
+        assert _switch().status()["state"] == "on"
+        _switch().disable()
+        assert pf.main == [*PF_MAIN, *like]
+        assert not pf.on
+
     def test_disable_does_not_load_what_pf_would_not_take(self, pf):
         _switch().enable()
+        pf.knows_o = False
         pf.main += ["pass out on en0 all", "pass out on en1 all"]
         before = list(pf.main)
         with pytest.raises(KillSwitchError, match="could not be removed.*Must enable table"):
@@ -1138,7 +1164,7 @@ class TestPfEnableThatFails:
         def once(command):
             wanted = {
                 "anchor": command[0] == "-a" and command[-1] == "-" and "-n" not in command,
-                "main": command == ["-R", "-f", "-"],
+                "main": _loads_main(command),
                 "switch on": command == ["-E"],
             }[step]
             # The anchor is loaded in a second way when the first one fails.
@@ -1174,7 +1200,8 @@ class TestPfEnableThatFails:
         assert ("there before are back" if refresh else "No rules were left behind") in text
 
     def test_a_main_rule_set_that_pf_would_not_load(self, pf):
-        # Two like rules in it are enough. That it ends with 0 says nothing.
+        # Two like rules in it are enough, and the whole rule set would be gone.
+        pf.knows_o = False
         pf.main += ["pass out on en0 all", "pass out on en1 all"]
         self._fails(pf, "Nothing was changed.*Must enable table loading")
         assert pf.changes() == []
@@ -1194,7 +1221,7 @@ class TestPfEnableThatFails:
 
     def test_rules_that_come_back_changed(self, pf):
         def lose_one(command):
-            if command == ["-R", "-f", "-"] and not pf.refused:
+            if _loads_main(command) and not pf.refused:
                 pf.refused = True
                 pf.main = [PF_REFERENCE]
                 return _mk(0)
@@ -1206,7 +1233,7 @@ class TestPfEnableThatFails:
 
     def test_translation_rules_that_are_gone_are_put_back(self, pf):
         def lose_them(command):
-            if command == ["-R", "-f", "-"]:
+            if _loads_main(command):
                 pf.nat = []
             return None
 

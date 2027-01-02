@@ -72,10 +72,8 @@ DEFAULT_VPN_INTERFACES = ("tun+", "utun+", "ppp+")
 # macOS has some utun devices of its own, and the VPN gets the next number.
 DEFAULT_PF_TUNNEL_INTERFACES = tuple(f"utun{number}" for number in range(16))
 # What to do when the kill switch cannot be removed. Uses none of its steps.
-_PF_WAY_OUT = (
-    "To open the network at once: sudo pfctl -d, then sudo pfctl -f /etc/pf.conf. "
-    "A restart of the Mac does it as well."
-)
+_PF_RESET = "sudo pfctl -d, then sudo pfctl -f /etc/pf.conf. A restart of the Mac does it as well."
+_PF_WAY_OUT = f"To open the network at once: {_PF_RESET}"
 
 
 class KillSwitchError(Exception):
@@ -732,7 +730,7 @@ class KillSwitch:
         main = self._pf_with_reference(main_before)
         try:
             self._pf_check_anchor(rules)
-            self._pf_load("\n".join(main), "-n", "-R")
+            self._pf_way_to_load_main(main)
             if rules_before:
                 self._pf_check_anchor("\n".join(rules_before))
         except KillSwitchError as exc:
@@ -822,8 +820,11 @@ class KillSwitch:
         try:
             self._pf_remove()
         except KillSwitchError as exc:
-            if not silent:
-                raise KillSwitchError(f"{str(exc).rstrip('.')}. {_PF_WAY_OUT}") from exc
+            if silent:
+                return
+            if _PF_RESET in str(exc):
+                raise
+            raise KillSwitchError(f"{str(exc).rstrip('.')}. {_PF_WAY_OUT}") from exc
 
     def _pf_remove(self) -> None:
         token = _read_pf_token()
@@ -836,7 +837,6 @@ class KillSwitch:
         if PF_REFERENCE in main:
             main = [line for line in main if line != PF_REFERENCE]
             try:
-                self._pf_load("\n".join(main), "-n", "-R")
                 self._pf_load_main(main)
             except KillSwitchError as exc:
                 failed.append(str(exc))
@@ -844,9 +844,17 @@ class KillSwitch:
         result = self._run(["pfctl", "-a", PF_ANCHOR_NAME, "-F", "rules"], check=False)
         if result.returncode != 0:
             failed.append(f"pfctl -F rules: {_said(result.stderr)}")
-        if self._pf_rules() or PF_REFERENCE in self._pf_main_rules():
+        blocks = bool(self._pf_rules())
+        if blocks or PF_REFERENCE in self._pf_main_rules():
             reasons = "; ".join(failed) or "pfctl reported no error"
-            raise KillSwitchError(f"The kill switch could not be removed: {reasons}")
+            text = f"The kill switch could not be removed: {reasons}"
+            if not blocks:
+                text = (
+                    f"{text.rstrip('.')}. Traffic is not blocked any more, but the line that "
+                    "refers to the rules is still in pf's main rule set. To remove it as well: "
+                    f"{_PF_RESET}"
+                )
+            raise KillSwitchError(text)
 
         given_back = token and self._run(["pfctl", "-X", token], check=False).returncode == 0
         try:
@@ -931,8 +939,8 @@ class KillSwitch:
 
     def _pf_load_anchor(self, rules: str) -> None:
         """Load our anchor, and make sure that the rules are there. With ``-R``
-        alone pfctl may load nothing: it wants to put like rules into a table,
-        and ``-R`` keeps it from loading one. So it is told not to, and if it
+        alone they may not be: pfctl wants to put like rules into a table, and
+        ``-R`` keeps it from loading one. So it is told not to, and if it
         cannot do that, it gets the rules without ``-R``."""
         rules = _without_options(rules)
         needed = "block " if re.search("^block ", rules, re.MULTILINE) else ""
@@ -949,10 +957,24 @@ class KillSwitch:
                 failed.append(str(exc).rstrip("."))
         raise KillSwitchError(f"pf does not use the rules that were loaded: {'; '.join(failed)}")
 
+    def _pf_way_to_load_main(self, rules: list[str]) -> list[str]:
+        """The options that pf takes the main rule set with. Nothing is loaded.
+        This must come first: with ``-R`` alone and like rules, see above, all
+        filter rules of the main rule set would be gone."""
+        failed = []
+        for options in (["-o", "none", "-R"], ["-R"]):
+            try:
+                self._pf_load("\n".join(rules), "-n", *options)
+                return options
+            except KillSwitchError as exc:
+                failed.append(str(exc).rstrip("."))
+        raise KillSwitchError("; ".join(failed))
+
     def _pf_load_main(self, rules: list[str]) -> None:
         """Load the main rule set, and make sure that nothing else changed."""
+        options = self._pf_way_to_load_main(rules)
         translation = self._pf_ask("-sn").stdout
-        self._pf_load("\n".join(rules), "-R")
+        self._pf_load("\n".join(rules), *options)
         if self._pf_ask("-sn").stdout != translation:
             self._run(["pfctl", "-N", "-f", "-"], stdin=translation)
             raise KillSwitchError("pf lost its translation rules. They were loaded again")
