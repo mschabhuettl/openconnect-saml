@@ -30,6 +30,7 @@ import requests
 import structlog
 
 from openconnect_saml import once
+from openconnect_saml.host_scan import script_kind
 from openconnect_saml.redact import path_for_log, url_for_log
 
 if TYPE_CHECKING:
@@ -2058,6 +2059,13 @@ class HeadlessAuthenticator:
 
         username = self.credentials.username
         script_path = self.auth_script
+        if _os.name == "nt" and script_kind(script_path) in (".cmd", ".bat"):
+            # cmd.exe reads the arguments of a batch file again and ends the
+            # line at the first & of the address.
+            raise HeadlessAuthError(
+                f"A .cmd or .bat file cannot be used for --auth-script on Windows: {script_path!r}. "
+                "The address of the login would be cut there. Use a program (.exe) instead."
+            )
         cmd = [script_path, login_url, token_cookie_name, username]
 
         # Minimal env: PATH so common tools resolve, HOME for ssh / pass /

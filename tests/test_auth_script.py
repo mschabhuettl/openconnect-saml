@@ -141,6 +141,48 @@ class TestRunAuthScriptExecution:
                 str(mock_auth_response.token_cookie_name),
             )
 
+    @pytest.mark.parametrize(
+        "name", ["login.cmd", "LOGIN.BAT", ".cmd", "..bat", "login.cmd.", "login.bat. ."]
+    )
+    def test_a_batch_file_is_not_started_on_windows(
+        self, headless_auth_with_script, mock_auth_response, name
+    ):
+        headless_auth_with_script.auth_script = name
+        with (
+            patch("os.name", "nt"),
+            patch("subprocess.run") as mock_run,
+            pytest.raises(HeadlessAuthError, match=r"\.cmd or \.bat file.*\(\.exe\)"),
+        ):
+            headless_auth_with_script._run_auth_script(
+                mock_auth_response.login_url,
+                mock_auth_response.login_final_url,
+                mock_auth_response.token_cookie_name,
+            )
+        mock_run.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("system", "name"),
+        [("posix", "login.bat"), ("posix", "login.cmd"), ("nt", "login.exe"), ("nt", "login")],
+    )
+    def test_any_other_script_is_started_as_it_is(
+        self, headless_auth_with_script, mock_auth_response, system, name
+    ):
+        headless_auth_with_script.auth_script = name
+        done = MagicMock(returncode=0, stdout="token\n", stderr="")
+        with patch("os.name", system), patch("subprocess.run", return_value=done) as mock_run:
+            token = headless_auth_with_script._run_auth_script(
+                mock_auth_response.login_url,
+                mock_auth_response.login_final_url,
+                mock_auth_response.token_cookie_name,
+            )
+        assert token == "token"
+        assert mock_run.call_args.args[0] == [
+            name,
+            mock_auth_response.login_url,
+            "sso-token",
+            "testuser@example.com",
+        ]
+
 
 # Async authenticate integration
 
