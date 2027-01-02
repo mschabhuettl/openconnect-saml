@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.35.0] – 2027-01-02
+
 ### Security
 
 - **On macOS the kill switch said that it was on, but blocked nothing.**
@@ -38,15 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   What to do: update. Until then, do not rely on the kill switch on macOS.
   If you used it, run `openconnect-saml killswitch disable` once after the
   update; pf stays on then, and `sudo pfctl -d` switches it off.
-  Not verified: the macOS kill switch was seen to block on a CI runner with
-  macOS 26.7.3 (one kind of machine, a fresh pf with Apple's own rules
-  only), by no person on a Mac of their own. Not tried: a Mac with its own
-  rules in `/etc/pf.conf`, a VPN that is up, IPv6, a long session (DHCP
-  renewal), a new connection from outside that another rule lets in, macOS
-  versions before 26.
-  The Linux kill switch was run against real `iptables` and `ip6tables`
-  rules (nf_tables backend, 1.8.11) in a network namespace, not against
-  iptables-legacy and not with `doas`.
+  "Not verified" below says on which machine this was seen and what was
+  not tried.
 
 ### Changed
 
@@ -169,6 +164,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `iptables` was installed but its folder (mostly `/usr/sbin`) was not on
   the `PATH`, as for a normal user on Debian. `iptables` and `ip6tables`
   are now also looked for in `/usr/local/sbin`, `/usr/sbin` and `/sbin`.
+
+### Not verified
+
+- The kill switch on macOS was seen to block on a CI runner with macOS
+  26.7.3: one kind of machine, and a fresh pf with Apple's own rules
+  only. There, while it was on, the allowed server was reached, another
+  address was not, and connections inside the machine went on; after
+  `disable` the rules of pf and its state were the same as before. No
+  person has tried it on a Mac of their own. Not tried: a Mac with its
+  own rules in `/etc/pf.conf`, a VPN that is up, IPv6, a long session
+  (DHCP renewal), a new connection from outside that another rule lets
+  in, macOS versions before 26, and a `pfctl` that does not know the
+  option `-o` (that path was only run against a stand-in).
+- The kill switch on Linux was run against real `iptables` and
+  `ip6tables` rules (nf_tables backend, 1.8.11) in a network namespace
+  of its own, not against iptables-legacy, not with `doas`, and not with
+  a `sudo` that asks for a password.
+- No connection to a real gateway was made with a kill switch. That a
+  connection does not start without the kill switch that was asked for
+  was tried with stand-ins for the login and for openconnect. A systemd
+  unit that ends with exit code 29 was not run under systemd. The error
+  box of the `gui` window for a config file that cannot be read was not
+  tried.
+- Limits: the kill switch is set up after the login. A run that ends
+  with exit code 29 because the kill switch cannot be set up has
+  already logged in. (With a config file that cannot be read it ends
+  before the login.) On macOS a connection that another rule of pf lets
+  through and keeps a state for goes on, as said above, and on both
+  systems a rule of another program that stands before the rules of the
+  kill switch and lets traffic through is not noticed: the kill switch
+  is shown as active. On macOS only `utun0` to `utun15` are let through
+  as tunnels.
 
 ## [0.34.2] – 2027-01-01
 
