@@ -26,13 +26,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   While it is on, only traffic to the VPN server, to the allowed DNS servers,
   to private networks with `allow_lan`, through `utun0` to `utun15` and
   inside the Mac itself goes on, also over connections that are there
-  already. Everything else is blocked, and other connections are cut at
-  once, with one limit: a connection that another rule of pf let through
-  before, and that pf keeps a state for, goes on until it ends, because pf
-  looks at its states before the rules. All IPv6 traffic outside the VPN is
-  blocked, so `enable` fails for a server without an IPv4 address. If the
-  kill switch cannot be removed, the message says how to open the network
-  without it.
+  already. Everything else is blocked, and other connections that are there
+  already are cut at once, with one exception: a connection that another rule
+  of pf lets through, and that pf keeps a state for, goes on until it ends:
+  one that was there before, or a new one from outside. pf looks at its
+  states before the rules. Close programs with such connections before the
+  kill switch is switched on. No rule of the kill switch lets IPv6 traffic
+  outside the VPN through, so `enable` fails for a server without an IPv4
+  address. If the kill switch cannot be removed, the message says how to open
+  the network.
   What to do: update. Until then, do not rely on the kill switch on macOS.
   If you used it, run `openconnect-saml killswitch disable` once after the
   update; pf stays on then, and `sudo pfctl -d` switches it off.
