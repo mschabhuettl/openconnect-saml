@@ -262,6 +262,12 @@ read it.
   `ip6tables` rules (nf_tables backend, 1.8.11) in a network namespace
   of its own, not against iptables-legacy, not with `doas`, and not with
   a `sudo` that asks for a password.
+- The code of this version was tried at one real gateway before the
+  release, not with the released package: one login on Linux with
+  `--headless` and `--authenticate`, with a one-time code, without a
+  host scan and without a kill switch, went through as before, and the
+  new check took the certificate hash of that gateway. No tunnel was
+  set up there, and the browser was not used.
 - No connection to a real gateway was made with a kill switch. That a
   connection does not start without the kill switch that was asked for
   was tried with stand-ins for the login and for openconnect. A systemd
