@@ -233,7 +233,8 @@ load_anchor() {
     grep -q '^block ' "$DIR/test-anchor"
 }
 
-# load_main OPTIONS: the same for a main rule set that has two like rules.
+# load_main OPTIONS: the same for a main rule set that has two like rules. When
+# pfctl does not load it, the filter rules that were there can be gone.
 load_main() {
     echo "--- load a main rule set with two like rules: pfctl ${1:+$1 }-f -"
     # shellcheck disable=SC2086
@@ -243,10 +244,10 @@ load_main() {
     sudo pfctl -sr | tee "$DIR/main-rules"
     if grep -q '192\.0\.2\.2' "$DIR/main-rules"; then
         echo "INFO phase 0: main rule set with two like rules, pfctl ${1:+$1 }-f -: loaded"
-    elif [ -s "$DIR/main-rules" ]; then
+    elif diff "$DIR/rules" "$DIR/main-rules"; then
         echo "INFO phase 0: main rule set with two like rules, pfctl ${1:+$1 }-f -: NOT loaded, the old one stays"
     else
-        echo "INFO phase 0: main rule set with two like rules, pfctl ${1:+$1 }-f -: NOT loaded, and the old one is GONE"
+        echo "INFO phase 0: main rule set with two like rules, pfctl ${1:+$1 }-f -: NOT loaded, and the old one is NOT there any more"
     fi
     sudo pfctl -R -f - <"$usable"
     echo "exit code: $?"
@@ -261,12 +262,15 @@ phase_0() {
     fi
     [ "$usable" = "$DIR/rules" ] ||
         problem "phase 0: pfctl does not take the main rule set as it shows it"
-    echo "--- load $(basename "$usable") without a change"
     snapshot >"$DIR/before0"
-    sudo pfctl -R -f - <"$usable"
-    echo "exit code: $?"
-    snapshot >"$DIR/loaded0"
-    same "$DIR/before0" "$DIR/loaded0" "phase 0: after loading the same again"
+    for options in "-R" "-o none -R"; do
+        echo "--- load $(basename "$usable") without a change: pfctl $options -f -"
+        # shellcheck disable=SC2086
+        sudo pfctl $options -f - <"$usable"
+        echo "exit code: $?"
+        snapshot >"$DIR/loaded0"
+        same "$DIR/before0" "$DIR/loaded0" "phase 0: after loading the same again, pfctl $options -f -"
+    done
 
     load_main "-R"
     load_main "-o none -R"
@@ -345,6 +349,10 @@ phase_1() {
         measure 1
         killswitch enable --server "$ALLOWED"
         expect 0 "phase 1: a second enable"
+        other=$(reach "https://$OTHER/")
+        echo "after the second enable: other address $other"
+        [ "$other" = "not reached" ] ||
+            problem "phase 1: the other address is NOT blocked after a second enable"
     fi
     killswitch disable
     expect 0 "phase 1: disable"
@@ -357,10 +365,11 @@ phase_1() {
 }
 
 phase_2() {
-    echo "=== phase 2: pf on before, with a rule of another program that keeps states"
+    echo "=== phase 2: pf on before, with two like rules of another program that keep states"
     sudo pfctl -e
     if [ -n "$usable" ]; then
-        echo "pass out proto tcp to $OTHER port 80" | cat "$usable" - | sudo pfctl -R -f -
+        printf 'pass out proto tcp to %s port 80\n' "$OTHER" 192.0.2.1 |
+            cat "$usable" - | sudo pfctl -o none -R -f -
         echo "exit code: ${PIPESTATUS[2]}"
     fi
     snapshot | tee "$DIR/before2"
@@ -411,7 +420,8 @@ server.serve_forever()' "$DIR/www" >"$DIR/server" 2>&1 &
 server=$!
 PORT=
 loopback_before="not reached"
-for _ in $(seq 40); do
+begin=$SECONDS
+while [ $((SECONDS - begin)) -lt 30 ]; do
     PORT=$(sed -n 's/^port \([0-9][0-9]*\)$/\1/p' "$DIR/server" | head -1)
     [ -z "$PORT" ] || loopback_before=$(reach "http://127.0.0.1:$PORT/")
     [ "$loopback_before" != reached ] || break
