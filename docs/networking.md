@@ -122,6 +122,11 @@ on a Mac of their own. Not tried: a Mac with its own rules in `/etc/pf.conf`, a
 VPN that is up, IPv6, a long session (DHCP renewal), a new connection from
 outside that another rule lets in, macOS versions before 26.
 
+With `enabled = true` in `[kill_switch]`, or after `--detach`, the kill-switch
+stays on when the VPN ends. The machine then has no network outside the VPN,
+and a new login can fail because DNS or the login page is blocked.
+`openconnect-saml killswitch disable` opens the network again.
+
 ## Proxy
 
 ```bash

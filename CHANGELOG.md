@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.35.0] – 2027-01-02
 
+A security fix for the kill switch on macOS, and a change for everybody
+who uses a kill switch: there is no connection any more if it cannot be
+set up. If you use one, read "Security" and "Changed" before you update.
+If you do not, logins and connections work as before. Two things can
+differ: what `doctor` and `status` say about the kill switch where `sudo`
+wants a password (see "Fixed"), and a config file that cannot be read now
+stops the program if it mentions `kill_switch` or if you have no right to
+read it.
+
 ### Security
 
 - **On macOS the kill switch said that it was on, but blocked nothing.**
@@ -39,7 +48,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the network.
   What to do: update. Until then, do not rely on the kill switch on macOS.
   If you used it, run `openconnect-saml killswitch disable` once after the
-  update; pf stays on then, and `sudo pfctl -d` switches it off.
+  update; pf stays on then. If nothing else on your Mac uses pf,
+  `sudo pfctl -d` switches it off.
+  From this version on the kill switch really blocks on macOS. With
+  `enabled = true` in `[kill_switch]`, or after `--detach`, it stays on
+  when the VPN ends: the Mac then has no network outside the VPN, and a
+  new login can fail because DNS or the login page is blocked.
+  `openconnect-saml killswitch disable` opens the network again.
   "Not verified" below says on which machine this was seen and what was
   not tried.
 
@@ -58,7 +73,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unit uses the kill switch, run the same `service install` command again,
   then `service stop` and `service start`: otherwise systemd starts it
   again every 30 seconds after this error, and each start logs in again.
-  `doctor` shows such units.
+  This writes the unit anew. If you added `--kill-switch` to the unit by
+  hand, set `enabled = true` in `[kill_switch]` first: the option is gone
+  afterwards. On a machine without `ip6tables`, set `ipv6 = false` in
+  `[kill_switch]` (or install `ip6tables`) before that. An older version
+  may have left rules for IPv4 there: if you no longer want a kill switch,
+  run `openconnect-saml killswitch disable` once.
+  `doctor` shows such units; run it with `sudo` for a unit of the whole
+  system.
 - **All settings of the kill switch come from one section.** With a
   `[profiles.NAME.kill_switch]` section, `dns_servers`, `allow_lan` and
   `ipv6` were still taken from `[kill_switch]`, and those of the profile
@@ -84,7 +106,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its own traceback only.
 - A path given for AnyConnect profiles that is neither a file nor a
   folder ended with the name of the path as the exit value. It now ends
-  with exit code 17, and the message names the path.
+  with exit code 17, and the message names the file.
 - `killswitch status` said "inactive" when it could not ask `iptables`,
   for example because `sudo` wanted a password it could not get. It now
   says "unknown" with the reason, and ends with the new exit code 28.
@@ -93,6 +115,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `openconnect-saml status` the kill switch is "unknown" then, and
   `kill_switch` is `null` with `--json`. `doctor` also said "iptables not
   installed" when only its folder was not on the `PATH`.
+  This also holds if you never used the kill switch: where `sudo` wants a
+  password, `doctor` now ends with exit code 2, on macOS as well. Run it
+  with `sudo`, or adapt a script that relies on exit code 0 or on
+  `kill_switch` being `false`.
 - `killswitch status`, `doctor` and `openconnect-saml status` said that
   the kill switch was active as soon as its chain was there, also when
   nothing was blocked because another program had removed the jump from
@@ -112,8 +138,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is `true` for `on` and `ipv4`.
 - A config file that could not be read was left out with an error in the
   log, and `--server` connected without the kill switch that the file asked
-  for. If such a file mentions `kill_switch`, also with another spelling such
-  as `kill-switch`, or may not be read at all, the program now ends with
+  for. If such a file mentions `kill_switch` (also in a comment, with
+  `enabled = false` or with another spelling such as `kill-switch`), or may
+  not be read at all, the program now ends with
   exit code 29 before the login, also with `--authenticate`. (`connect NAME`
   does not find the profile then and ends with exit code 1, as before.) What
   to do: correct the file;
@@ -168,14 +195,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Not verified
 
 - The kill switch on macOS was seen to block on a CI runner with macOS
-  26.7.3: one kind of machine, and a fresh pf with Apple's own rules
-  only. There, while it was on, the allowed server was reached, another
+  26.7.3: one kind of machine, and a fresh pf with Apple's own rules,
+  once with two more rules loaded by hand. Only `killswitch enable`,
+  `status` and `disable` were run there, with a `sudo` that does not ask
+  for a password. There, while it was on, the allowed server was reached, another
   address was not, and connections inside the machine went on; after
   `disable` the rules of pf and its state were the same as before. No
   person has tried it on a Mac of their own. Not tried: a Mac with its
   own rules in `/etc/pf.conf`, a VPN that is up, IPv6, a long session
   (DHCP renewal), a new connection from outside that another rule lets
-  in, macOS versions before 26, and a `pfctl` that does not know the
+  in, macOS versions before 26, a connection with `--kill-switch` or
+  `[kill_switch]`, `doctor` and `openconnect-saml status`, traffic to an
+  allowed DNS server or a private network, `killswitch disable` after an
+  older version had switched it on, and a `pfctl` that does not know the
   option `-o` (that path was only run against a stand-in).
 - The kill switch on Linux was run against real `iptables` and
   `ip6tables` rules (nf_tables backend, 1.8.11) in a network namespace
@@ -186,16 +218,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was tried with stand-ins for the login and for openconnect. A systemd
   unit that ends with exit code 29 was not run under systemd. The error
   box of the `gui` window for a config file that cannot be read was not
-  tried.
+  tried. Nothing was tried on Windows or on a Mac by a person.
 - Limits: the kill switch is set up after the login. A run that ends
   with exit code 29 because the kill switch cannot be set up has
   already logged in. (With a config file that cannot be read it ends
-  before the login.) On macOS a connection that another rule of pf lets
+  before the login.) On Linux all connections that are there already go
+  on until they end, as before. On macOS a connection that another rule of pf lets
   through and keeps a state for goes on, as said above, and on both
   systems a rule of another program that stands before the rules of the
   kill switch and lets traffic through is not noticed: the kill switch
   is shown as active. On macOS only `utun0` to `utun15` are let through
-  as tunnels.
+  as tunnels, also those of other programs, and "traffic to the VPN
+  server" means its port only.
 
 ## [0.34.2] – 2027-01-01
 
