@@ -68,7 +68,8 @@ More settings: [profiles](profiles.md#in-the-config-file),
 [kill-switch](networking.md#kill-switch).
 
 If the file contains an error or an unknown setting, the program reports it
-and continues without the file.
+and continues without the file. If the file mentions `kill_switch`, it makes
+no connection instead and ends with exit code 29.
 
 ## Auto-fill rules
 

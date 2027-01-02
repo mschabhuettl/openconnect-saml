@@ -41,7 +41,7 @@ sudo openconnect-saml killswitch disable
 |---|---|
 | `--ks-allow-dns IP` | Allow this DNS server. Can be repeated. |
 | `--ks-allow-lan` | Allow private networks (RFC 1918) |
-| `--ks-no-ipv6` | Do not add rules for IPv6. IPv6 traffic is then not blocked. |
+| `--ks-no-ipv6` | Linux: do not add rules for IPv6. IPv6 traffic is then not blocked. No effect on macOS. |
 | `--ks-port PORT` | Port of the VPN server, default 443 |
 | `--ks-sudo TOOL` | Use this instead of `sudo` or `doas` |
 
@@ -58,14 +58,19 @@ dns_servers = ["192.0.2.53"]
 If the kill-switch was asked for and cannot be set up, the program does not
 connect. It ends with exit code 29 and says why. This also holds for
 `--detach`, `--reconnect` and systemd units, and on a system that has no
-kill-switch. Between two attempts of `--reconnect` the kill-switch stays on.
+kill-switch. It is the same if the config file cannot be read and mentions
+`kill_switch`: correct the file, `openconnect-saml config validate` shows what
+is wrong. Between two attempts of `--reconnect` the kill-switch stays on. If
+it is not on any more before an attempt, it is set up again, and if that fails
+the program ends with exit code 29.
 
 If the network is still blocked after a crash, run
 `sudo openconnect-saml killswitch disable`. It ends with an error if the
 rules could not be removed.
 
-Without `ip6tables`, or on a system without IPv6, the kill-switch needs
-`--ks-no-ipv6`, or `ipv6 = false` in the config file. If it cannot be
+On Linux without `ip6tables` or without IPv6, the kill-switch needs
+`--ks-no-ipv6`, or `ipv6 = false` in the config file. `killswitch status` then
+says "ACTIVE for IPv4, IPv6 is not blocked" and ends with 0. If it cannot be
 switched on, the rules that were put in are removed again, or the old ones
 are put back if it was on before. The error says so, and also if that failed.
 
@@ -74,6 +79,11 @@ not find out whether the kill switch is on, for example without the rights
 to ask. It says "NOT IN USE" or "PARTLY ON" and ends with exit code 30 if
 rules are there but do not block all of the traffic, for example because
 another program flushed the firewall. Disable it then and enable it again.
+
+`killswitch status` looks only at the rules of the kill-switch. It does not
+notice a rule of another program that lets traffic through before them: one
+before the jump in the `OUTPUT` chain of iptables, or a `pass out quick` before
+the reference in the main rule set of pf.
 
 ### Kill-switch on macOS
 
@@ -89,8 +99,14 @@ it stays on, and the program says so.
   set, removes the line. Traffic is then not blocked any more, and
   `killswitch status` says "NOT IN USE". Enable the kill-switch again.
 - After a restart of the Mac the kill-switch is off.
-- Traffic is let through on `utun0` to `utun5` only. The VPN server must have
-  an IPv4 address.
+- If it cannot be removed, this opens the network at once: `sudo pfctl -d`,
+  then `sudo pfctl -f /etc/pf.conf`. A restart does it as well.
+- Traffic is let through on `utun0` to `utun15` only. A VPN that gets a higher
+  number is blocked too. `ifconfig -l` lists the ones in use.
+- All IPv6 traffic outside the VPN is blocked, also with `--ks-no-ipv6` or
+  `ipv6 = false`. IPv6 addresses given with `--ks-allow-dns` and IPv6 in the
+  private network are not let through. The VPN server must have an IPv4
+  address, or the kill-switch is not switched on.
 
 ## Proxy
 

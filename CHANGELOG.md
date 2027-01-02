@@ -23,10 +23,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only if pf is on, refers to the rules and has one that blocks.
   `disable` also left pf switched on. It now switches it off again if it
   was off before, and says so if that is not known.
+  Connections that are there already, and programs that talk to each other
+  on the Mac itself, go on while it is on. `utun0` to `utun15` are let
+  through. All IPv6 traffic outside the VPN is blocked, so `enable` fails
+  for a server without an IPv4 address. If the kill switch cannot be
+  removed, the message says how to open the network without it.
   What to do: update. Until then, do not rely on the kill switch on macOS.
   If you used it, run `openconnect-saml killswitch disable` once after the
   update; pf stays on then, and `sudo pfctl -d` switches it off.
-  Not verified: TO BE FILLED AFTER THE RUN ON MACOS.
+  Not verified: on a Mac of a person; see the release notes.
 
 ### Changed
 
@@ -43,6 +48,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unit uses the kill switch, run the same `service install` command again,
   then `service stop` and `service start`: otherwise systemd starts it
   again every 30 seconds after this error, and each start logs in again.
+- **All settings of the kill switch come from one section.** With a
+  `[profiles.NAME.kill_switch]` section, `dns_servers` and `allow_lan` were
+  still taken from `[kill_switch]`, and those of the profile were ignored.
+  Now the section of the profile counts alone, as it did for `enabled`. If
+  you relied on the other settings of `[kill_switch]` there, copy them to
+  the section of the profile.
   `doctor` shows such units.
 
 ### Fixed
@@ -77,9 +88,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the traffic is not blocked. When only the rules for IPv6 were left, or
   only one of two chains was in use, they said "inactive" or "ACTIVE".
   They now say "partly on". In both cases `killswitch status` ends with
-  the new exit code 30. With `--ks-no-ipv6` it is "ACTIVE" as before.
-  `status --json` has the new field `kill_switch_state`: `on`, `partly`,
-  `unused`, `off` or `unknown`; `kill_switch` is `true` only for `on`.
+  the new exit code 30.
+- They also said "ACTIVE" without a limit when there were no rules for
+  IPv6, as with `--ks-no-ipv6`. They now say "ACTIVE for IPv4, IPv6 is not
+  blocked", and `killswitch enable --ks-no-ipv6` says the same instead of
+  "All non-VPN traffic will be blocked". The exit code of
+  `killswitch status` stays 0. When the rules for IPv6 could not be asked
+  for, the kill switch is "unknown" (exit code 28).
+- `status --json` has the new field `kill_switch_state`: `on`, `ipv4` (only
+  IPv4 is blocked), `partly`, `unused`, `off` or `unknown`; `kill_switch`
+  is `true` for `on` and `ipv4`.
+- A config file that could not be read was left out with an error in the
+  log, and the program connected without the kill switch that the file asked
+  for. If such a file mentions `kill_switch`, the program now ends with exit
+  code 29 before the login.
+- `--reconnect` did not notice when the kill switch was gone, for example
+  because another program had flushed the firewall. It now looks before each
+  attempt and sets it up again. If that fails, it ends with exit code 29.
+- `--kill-switch --reconnect` removed the kill switch at the end also when
+  the profile has it switched on. It now stays, as without `--reconnect`.
+- A malformed name of the VPN server, such as `vpn..example.com`, ended in a
+  traceback when the kill switch was switched on, and one that was on was
+  gone. It now ends with a message. The name is looked up before any rule is
+  changed, so the old rules stay in place during that time.
+- `doctor`, `openconnect-saml status` and `killswitch status` no longer
+  write their questions to the firewall to the log, and ask fewer of them.
 - `doctor` and `openconnect-saml status`, also with `--watch`, and the
   window of `gui` no longer ask for the password of `sudo` or `doas` to
   find out about the kill switch. Where one is needed, the kill switch is

@@ -390,7 +390,7 @@ def _add_connection_args(parser):
         dest="ks_no_ipv6",
         action="store_true",
         default=False,
-        help="Don't install ip6tables kill-switch rules",
+        help="Don't install ip6tables kill-switch rules (Linux; no effect on macOS)",
     )
     ks_group.add_argument(
         "--ks-port",
@@ -403,7 +403,7 @@ def _add_connection_args(parser):
         "--ks-sudo",
         dest="ks_sudo",
         default=None,
-        help="Privilege-escalation tool for iptables (default: autodetect sudo/doas)",
+        help="Privilege-escalation tool for iptables or pfctl (default: autodetect sudo/doas)",
     )
 
     connection_group = parser.add_argument_group("Connection options")
