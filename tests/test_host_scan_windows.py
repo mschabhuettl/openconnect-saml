@@ -119,7 +119,21 @@ def test_a_batch_file_goes_through_cmd_with_the_values_in_quotes(system32, tmp_p
     )
 
 
-@pytest.mark.parametrize("name", ["scan.exe", "scan", "scan.ps1.exe", "scan.py"])
+# Windows takes each of these for a batch file, and Python finds no such ending.
+@pytest.mark.parametrize(
+    "name", [".cmd", ".CMD", ".bat", "..bat", "x.cmd.", "x.cmd ", "x.cmd. .", "X.BAT .."]
+)
+def test_a_batch_file_with_an_unusual_name_goes_through_cmd_as_well(system32, tmp_path, name):
+    script = made(tmp_path, name)
+    line = f'"{system32 / "cmd.exe"}" /d /e:on /v:off /s /c ""{script}" "" -ticket '
+    assert isinstance(started(script), str) and started(script).startswith(line)
+    with pytest.raises(HostScanError, match="batch file.*-group"):
+        started(script, with_value("-group", "a&b"))
+
+
+@pytest.mark.parametrize(
+    "name", ["scan.exe", "scan", "scan.ps1.exe", "scan.py", "cmd", "a.cmd.exe"]
+)
 def test_any_other_file_is_started_directly_on_windows(system32, tmp_path, name):
     script = made(tmp_path, name)
     assert started(script) == [script, *ARGUMENTS]
@@ -136,20 +150,31 @@ def test_elsewhere_every_file_is_started_directly(system32, tmp_path, platform, 
         ]
 
 
+@pytest.mark.parametrize("name", ["pwsh.exe", "pwsh.EXE"])
 def test_powershell_7_is_taken_only_if_there_is_no_windows_powershell(
-    system32, tmp_path, monkeypatch
+    system32, tmp_path, monkeypatch, name
 ):
     script = made(tmp_path, "scan.ps1")
-    pwsh = str(tmp_path / "pwsh.exe")
-    monkeypatch.setattr(host_scan.shutil, "which", {"pwsh": pwsh}.get)
+    pwsh = str(tmp_path / name)
+    monkeypatch.setattr(host_scan.shutil, "which", {"pwsh.exe": pwsh}.get)
     assert started(script)[0].endswith("powershell.exe")
     (system32 / "WindowsPowerShell" / "v1.0" / "powershell.exe").unlink()
     assert started(script)[:5] == [pwsh, "-NoProfile", "-NonInteractive", "-File", script]
 
 
-@pytest.mark.parametrize("found", [None, os.path.join(".", "pwsh.EXE")])
+@pytest.mark.parametrize(
+    "found",
+    [
+        None,
+        os.path.join(".", "pwsh.EXE"),
+        os.path.abspath("pwsh.cmd"),
+        os.path.abspath("pwsh.exe.cmd"),
+    ],
+    ids=["none", "current directory", "pwsh.cmd", "pwsh.exe.cmd"],
+)
 def test_without_powershell_the_scan_ends(system32, tmp_path, monkeypatch, found):
-    # A pwsh in the current directory is not the installed one.
+    # A pwsh in the current directory is not the installed one, and a batch
+    # file of that name would hand the values to cmd.exe.
     monkeypatch.setattr(host_scan.shutil, "which", lambda name: found)
     (system32 / "WindowsPowerShell" / "v1.0" / "powershell.exe").unlink()
     with pytest.raises(HostScanError, match="PowerShell was not found"):
@@ -160,6 +185,17 @@ def test_without_cmd_the_scan_ends(system32, tmp_path):
     (system32 / "cmd.exe").unlink()
     with pytest.raises(HostScanError, match="cmd.exe was not found"):
         started(made(tmp_path, "scan.cmd"))
+
+
+@pytest.mark.parametrize(
+    ("name", "program"), [("scan.ps1", "powershell.exe"), ("scan.cmd", "cmd.exe")]
+)
+def test_an_empty_systemroot_counts_as_none(system32, monkeypatch, name, program):
+    monkeypatch.setenv("SYSTEMROOT", "")
+    with patch.object(host_scan.os.path, "isfile", return_value=True):
+        command = started(f"/scripts/{name}")
+    first = command[0] if isinstance(command, list) else command.split('"')[1]
+    assert first.startswith(os.path.join("C:\\Windows", "System32")) and first.endswith(program)
 
 
 @pytest.mark.parametrize("name", ["missing.ps1", "missing.cmd"])

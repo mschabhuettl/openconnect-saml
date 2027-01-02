@@ -135,24 +135,33 @@ def _public_key_pin(certificate):
     return base64.b64encode(hashlib.sha256(public).digest()).decode("ascii")
 
 
+def script_kind(script):
+    """``.ps1``, ``.cmd`` or ``.bat`` if Windows takes *script* for such a
+    file, or an empty text. Windows leaves out dots and spaces at the end of
+    a name, and a name may be nothing but the ending."""
+    name = script.lower().rstrip(". ")
+    return next((kind for kind in (".ps1", ".cmd", ".bat") if name.endswith(kind)), "")
+
+
 def _to_start(argv, env):
     """What starts the script *argv* begins with: *argv* itself, but Windows
     starts only programs, and needs PowerShell or cmd.exe for a script."""
     script = argv[0]
-    kind = os.path.splitext(script)[1].lower()
-    if sys.platform != "win32" or kind not in (".ps1", ".cmd", ".bat"):
+    kind = script_kind(script)
+    if sys.platform != "win32" or not kind:
         return argv
     failed = f"Could not run the host scan script {script}"
     if not os.path.isfile(script):
         # The interpreter would start, and only end with an error code.
         raise HostScanError(f"{failed}: there is no such file.")
     # Not by name: Windows looks for that in the current directory as well.
-    system = os.path.join(os.environ.get("SYSTEMROOT", "C:\\Windows"), "System32")
+    system = os.path.join(os.environ.get("SYSTEMROOT") or "C:\\Windows", "System32")
     if kind == ".ps1":
         powershell = os.path.join(system, "WindowsPowerShell", "v1.0", "powershell.exe")
         if not os.path.isfile(powershell):
-            powershell = shutil.which("pwsh")
-            if not powershell or not os.path.isabs(powershell):
+            # It may find a batch file of that name, which is not PowerShell itself.
+            powershell = shutil.which("pwsh.exe") or ""
+            if not powershell.lower().endswith(".exe") or not os.path.isabs(powershell):
                 raise HostScanError(f"{failed}: PowerShell was not found.")
         return [powershell, "-NoProfile", "-NonInteractive", "-File", *argv]
 
