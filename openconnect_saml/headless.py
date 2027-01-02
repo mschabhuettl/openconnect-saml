@@ -2048,7 +2048,8 @@ class HeadlessAuthenticator:
         newline added). The script must print the SSO token to stdout.
         Stderr is captured for logging/debugging but not parsed.
 
-        Environment is restricted to ``PATH`` and ``HOME`` only - the
+        Environment is restricted to ``PATH`` and ``HOME`` only (on
+        Windows also ``SYSTEMROOT``) - the
         script doesn't need to inherit our potentially-sensitive env
         (``REQUESTS_CA_BUNDLE``, AWS credentials, keyring tokens, …).
         Add what you need explicitly inside the script.
@@ -2075,6 +2076,9 @@ class HeadlessAuthenticator:
             "PATH": _os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
             "HOME": _os.environ.get("HOME", ""),
         }
+        if _os.name == "nt" and "SYSTEMROOT" in _os.environ:
+            # Many programs do not start on Windows without it.
+            env["SYSTEMROOT"] = _os.environ["SYSTEMROOT"]
 
         # Don't log the cmd at INFO - it contains the username (and the
         # path to the user's auth script which is itself a hint about

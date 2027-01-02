@@ -279,7 +279,7 @@ openconnect-saml connect work --headless --auth-script /usr/local/bin/my-login
 The script is called with the login address, the name of the token cookie and
 the user name. It reads the password from standard input and prints the
 token to standard output. Only `PATH` and `HOME` are set in its
-environment.
+environment, on Windows also `SYSTEMROOT`.
 
 On Windows it must be a program (`.exe`). A `.cmd` or `.bat` file is not
 started, because `cmd.exe` would cut the login address at its first `&`, and

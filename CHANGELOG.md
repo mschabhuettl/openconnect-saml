@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   more: `cmd.exe` cuts the address of the login at its first `&`. The
   log says so, and the login goes on as after any other failure of the
   script. Use a program (`.exe`) instead.
+- On Windows the program given with `--auth-script` now also gets the
+  variable `SYSTEMROOT`, without which many programs do not start there.
 
 ### Not verified
 

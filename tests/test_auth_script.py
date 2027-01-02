@@ -69,7 +69,10 @@ class TestRunAuthScriptExecution:
         mock_result.stdout = "  my-sso-token-value  \n"
         mock_result.stderr = ""
 
-        with patch("subprocess.run", return_value=mock_result) as mock_run:
+        with (
+            patch("os.name", "posix"),
+            patch("subprocess.run", return_value=mock_result) as mock_run,
+        ):
             token = headless_auth_with_script._run_auth_script(
                 str(mock_auth_response.login_url),
                 str(mock_auth_response.login_final_url),
@@ -94,6 +97,31 @@ class TestRunAuthScriptExecution:
             # / keyring tokens etc.
             env = call_args[1]["env"]
             assert set(env.keys()) == {"PATH", "HOME"}
+
+    @pytest.mark.parametrize(
+        ("system", "value", "expected"),
+        [
+            ("nt", "C:\\Windows", {"SYSTEMROOT": "C:\\Windows"}),
+            ("nt", None, {}),
+            ("posix", "C:\\Windows", {}),
+        ],
+    )
+    def test_systemroot_is_passed_on_windows_only(
+        self, headless_auth_with_script, mock_auth_response, monkeypatch, system, value, expected
+    ):
+        monkeypatch.setenv("PATH", "programs")
+        monkeypatch.setenv("HOME", "home")
+        monkeypatch.delenv("SYSTEMROOT", raising=False)
+        if value:
+            monkeypatch.setenv("SYSTEMROOT", value)
+        done = MagicMock(returncode=0, stdout="token\n", stderr="")
+        with patch("os.name", system), patch("subprocess.run", return_value=done) as mock_run:
+            headless_auth_with_script._run_auth_script(
+                mock_auth_response.login_url,
+                mock_auth_response.login_final_url,
+                mock_auth_response.token_cookie_name,
+            )
+        assert mock_run.call_args.kwargs["env"] == {"PATH": "programs", "HOME": "home", **expected}
 
     def test_script_falls_back_on_nonzero_exit(self, headless_auth_with_script, mock_auth_response):
         """Test that a non-zero exit code raises HeadlessAuthError."""
