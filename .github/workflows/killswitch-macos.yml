@@ -36,12 +36,21 @@ jobs:
         timeout-minutes: 3
         run: bash tests/integration/killswitch_macos.sh
 
-      - name: Switch off whatever is left, and show the log of each phase
+      # First, and apart from the next step: it asks neither pf nor the
+      # network, so it cannot hang, and the log is safe if the next one does.
+      - name: Show the log of each phase
         if: always()
         run: |
+          cat "$RUNNER_TEMP"/killswitch/*.log || true
+          cat "$RUNNER_TEMP"/killswitch/problems || true
+
+      - name: Switch off whatever is left
+        if: always()
+        timeout-minutes: 1
+        run: |
+          sudo pkill -9 pfctl || true
           sudo pfctl -d || true
           sudo pfctl -f /etc/pf.conf || true
           sudo pfctl -a openconnect-saml-killswitch -F rules || true
           sudo pfctl -a openconnect-saml-test -F rules || true
           sudo pfctl -sr || true
-          cat "$RUNNER_TEMP"/killswitch/*.log || true

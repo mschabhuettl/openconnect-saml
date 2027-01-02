@@ -31,22 +31,25 @@ problem() {
 }
 
 reach() {
-    if curl --silent --output /dev/null --max-time 5 "$1"; then
+    if curl --silent --insecure --output /dev/null --max-time 5 "$1"; then
         echo reached
     else
         echo "not reached"
     fi
 }
 
-# A connection over loopback that is there before the rules are, and whether
-# an answer still comes through it.
+# Connections that are there before the rules are: 3 over loopback, 4 to the
+# address that will be blocked.
 hold() {
-    { exec 3<>"/dev/tcp/127.0.0.1/$PORT"; } 2>/dev/null || echo "no connection to hold"
+    { exec 3<>"/dev/tcp/127.0.0.1/$PORT"; } 2>/dev/null || echo "no old connection on loopback"
+    [ "$other_http" = reached ] || return
+    { exec 4<>"/dev/tcp/$OTHER/80"; } 2>/dev/null || other_http="not reached"
 }
+
+# held NUMBER: whether an answer still comes through it.
 held() {
     local line=
-    { printf 'GET / HTTP/1.0\r\n\r\n' >&3 && read -r -t 5 line <&3; } 2>/dev/null
-    { exec 3>&-; } 2>/dev/null
+    { printf 'GET / HTTP/1.0\r\n\r\n' >&"$1" && read -r -t 5 line <&"$1"; } 2>/dev/null
     if [ -n "$line" ]; then echo "goes on"; else echo cut; fi
 }
 
@@ -56,9 +59,15 @@ measure() {
     allowed=$(reach "https://$ALLOWED/")
     other=$(reach "https://$OTHER/")
     loopback=$(reach "http://127.0.0.1:$PORT/")
-    old=$(held)
+    old=$(held 3)
     echo "--- connections while it is on"
     echo "allowed server $allowed, other address $other, loopback $loopback, old connection $old"
+    if [ "$other_http" = reached ]; then
+        echo "INFO phase $1: an old connection to the other address: $(held 4)"
+    else
+        echo "INFO phase $1: an old connection to the other address: not tested, there was none"
+    fi
+    { exec 3>&- 4>&-; } 2>/dev/null
     [ "$other" = "not reached" ] || problem "phase $1: the other address is NOT blocked"
     [ "$allowed" = reached ] || problem "phase $1: the allowed server is blocked"
     [ "$loopback" = reached ] || problem "phase $1: loopback is blocked"
@@ -100,25 +109,45 @@ same() {
     fi
 }
 
-# Opens the network again, whatever state the rules are in.
+# Opens the network again, whatever state the rules are in. pf is switched on
+# again if it was on when this script started.
 reopen() {
     sudo pfctl -d
     sudo pfctl -f /etc/pf.conf
     sudo pfctl -a "$ANCHOR" -F rules
     sudo pfctl -a "$TEST_ANCHOR" -F rules
+    [ -z "$on_at_start" ] || sudo pfctl -e
 }
 
-# phase NUMBER: runs it, with the network open again after a minute in any case.
-phase() {
-    (sleep 60; touch "$DIR/watchdog$1"; reopen) >/dev/null 2>&1 &
-    local watchdog=$!
-    "phase_$1" >"$DIR/phase$1.log" 2>&1
+# watch NAME, unwatch NAME: between them the network is opened again after a
+# minute, and then every 20 seconds, because rules can be loaded after the
+# first time. A pfctl that hangs is ended, so that the next step can run.
+watch() {
+    (
+        sleep 60
+        while :; do
+            touch "$DIR/watchdog-$1"
+            sudo pkill -9 pfctl
+            reopen
+            sleep 20
+        done
+    ) >/dev/null 2>&1 &
+    watchdog=$!
+}
+unwatch() {
     { kill "$watchdog" && wait "$watchdog"; } 2>/dev/null
-    reopen >/dev/null 2>&1
-    cat "$DIR/phase$1.log"
-    if [ -e "$DIR/watchdog$1" ]; then
-        problem "phase $1: inconclusive, it took too long and the watchdog opened the network"
+    if [ -e "$DIR/watchdog-$1" ]; then
+        problem "$1: inconclusive, it took too long and the watchdog opened the network"
     fi
+}
+
+# phase NUMBER
+phase() {
+    watch "phase $1"
+    "phase_$1" >"$DIR/phase$1.log" 2>&1
+    reopen >/dev/null 2>&1
+    unwatch "phase $1" >>"$DIR/phase$1.log"
+    cat "$DIR/phase$1.log"
 }
 
 # try WHAT ARGUMENTS: whether pfctl takes the text from stdin. All of these
@@ -144,13 +173,24 @@ checks() {
         usable=${usable:-$DIR/rules-short}
     try "the same without scrub-anchor, -R" -n -R <"$DIR/rules-filter" &&
         usable=${usable:-$DIR/rules-filter}
-    try "translation rules as shown, -N" -n -N <"$DIR/translation"
-    try "the reference alone, -R" -n -R <<<"anchor \"$ANCHOR\" all"
+    try "translation rules as shown, -N" -n -N <"$DIR/translation" ||
+        problem "phase 0: pfctl does not take the translation rules as it shows them"
+    try "the reference alone, -R" -n -R <<<"anchor \"$ANCHOR\" all" ||
+        problem "phase 0: pfctl does not take the reference"
     try "rule for an interface" -n -R <<<"pass out quick on utun15 all flags any no state"
     try "rule for a server" -n -R \
         <<<"pass out quick proto { tcp udp } to $ALLOWED port 443 flags any no state"
     try "rule for a network" -n -R <<<"pass out quick to 10.0.0.0/8 flags any no state"
     try "rule that blocks" -n -R <<<"block return-icmp out quick all"
+    try "set skip on lo0, in the anchor" -a "$ANCHOR" -n -R <<<"set skip on lo0"
+    python3 -c '
+import sys
+from openconnect_saml.killswitch import KillSwitch, KillSwitchConfig
+config = KillSwitchConfig(dns_servers=["192.0.2.53"], allow_lan=True, sudo="")
+print(KillSwitch(config)._pf_render_rules([sys.argv[1]]))' "$ALLOWED" >"$DIR/program-rules"
+    cat "$DIR/program-rules"
+    try "all rules of the program, in the anchor" -a "$ANCHOR" -n -R <"$DIR/program-rules" ||
+        problem "phase 0: pfctl does not take the rules of the program"
     grep '^scrub' "$DIR/rules" | cat - "$DIR/translation" "$DIR/rules-filter" >"$DIR/all"
     try "everything in one text, without -R and -N" -n <"$DIR/all"
     echo "--- check: an anchor that was never there"
@@ -247,8 +287,31 @@ phase_1() {
 }
 
 phase_2() {
-    echo "=== phase 2: pf on before, and the main rule set loaded anew meanwhile"
+    echo "=== phase 2: pf on before, with a rule of another program that keeps states"
     sudo pfctl -e
+    if [ -n "$usable" ]; then
+        echo "pass out proto tcp to $OTHER port 80" | cat "$usable" - | sudo pfctl -R -f -
+        echo "exit code: ${PIPESTATUS[2]}"
+    fi
+    snapshot | tee "$DIR/before2"
+    hold
+    echo "[states to the other address]"
+    sudo pfctl -s states 2>/dev/null | grep -F "$OTHER"
+    killswitch enable --server "$ALLOWED"
+    expect 0 "phase 2: enable"
+    if [ "$rc" -eq 0 ]; then
+        snapshot
+        measure 2
+        [ "$(reach "http://$OTHER/")" = "not reached" ] ||
+            problem "phase 2: the rule of another program lets new traffic through"
+    fi
+    killswitch disable
+    expect 0 "phase 2: disable"
+    snapshot | tee "$DIR/after2"
+    same "$DIR/before2" "$DIR/after2" "phase 2: after disable"
+
+    echo "--- the main rule set is loaded anew while it is on"
+    sudo pfctl -f /etc/pf.conf
     snapshot >"$DIR/before2"
     killswitch enable --server "$ALLOWED"
     expect 0 "phase 2: enable"
@@ -258,11 +321,14 @@ phase_2() {
         expect 30 "phase 2: status without the reference"
     fi
     killswitch disable
-    expect 0 "phase 2: disable"
+    expect 0 "phase 2: disable without the reference"
     snapshot | tee "$DIR/after2"
-    same "$DIR/before2" "$DIR/after2" "phase 2: after disable"
+    same "$DIR/before2" "$DIR/after2" "phase 2: after disable without the reference"
 }
 
+usable=
+on_at_start=
+watch start
 python3 -u -m http.server 0 --bind 127.0.0.1 --directory "$DIR/www" >"$DIR/server" 2>&1 &
 server=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do
@@ -278,19 +344,28 @@ echo "--- interfaces"
 ifconfig -l
 echo "--- pf before"
 snapshot | tee "$DIR/before"
+if grep -q "^Status: Enabled" "$DIR/before"; then
+    on_at_start=yes
+    echo "INFO pf was on at the start, and is switched on again after each phase"
+fi
 more 2>&1
 before="$(reach "https://$ALLOWED/"), $(reach "https://$OTHER/"), $(reach "http://127.0.0.1:$PORT/")"
 echo "before: allowed server, other address, loopback: $before"
 [ "$before" = "reached, reached, reached" ] ||
-    problem "before: inconclusive, an address was not reachable before the test"
+    problem "start: inconclusive, an address was not reachable before the test"
+other_http=$(reach "http://$OTHER/")
+echo "before: other address over HTTP, for an old connection: $other_http"
+unwatch start
 
 phase 0
 phase 1
 phase 2
 
+watch end
 kill "$server" 2>/dev/null
 snapshot >"$DIR/after"
-same "$DIR/before" "$DIR/after" "at the end, with /etc/pf.conf loaded again"
+same "$DIR/before" "$DIR/after" "end: with /etc/pf.conf loaded again"
+unwatch end
 echo "after: allowed server $(reach "https://$ALLOWED/"), other address $(reach "https://$OTHER/")"
 
 for number in 0 1 2; do
