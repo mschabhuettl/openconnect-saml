@@ -23,9 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only if pf is on, refers to the rules and has one that blocks.
   `disable` also left pf switched on. It now switches it off again if it
   was off before, and says so if that is not known.
-  Connections that are there already, and programs that talk to each other
-  on the Mac itself, go on while it is on. `utun0` to `utun15` are let
-  through. All IPv6 traffic outside the VPN is blocked, so `enable` fails
+  While it is on, only traffic to the VPN server, to the allowed DNS servers,
+  to private networks with `allow_lan`, through `utun0` to `utun15` and
+  inside the Mac itself goes on, also over connections that are there
+  already. Everything else is blocked, with one limit: if pf was on before
+  and keeps a state for a connection, that connection may go on until it
+  ends, because pf looks at its states before the rules. All IPv6 traffic outside the VPN is blocked, so `enable` fails
   for a server without an IPv4 address. If the kill switch cannot be
   removed, the message says how to open the network without it.
   What to do: update. Until then, do not rely on the kill switch on macOS.
@@ -48,13 +51,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unit uses the kill switch, run the same `service install` command again,
   then `service stop` and `service start`: otherwise systemd starts it
   again every 30 seconds after this error, and each start logs in again.
-- **All settings of the kill switch come from one section.** With a
-  `[profiles.NAME.kill_switch]` section, `dns_servers` and `allow_lan` were
-  still taken from `[kill_switch]`, and those of the profile were ignored.
-  Now the section of the profile counts alone, as it did for `enabled`. If
-  you relied on the other settings of `[kill_switch]` there, copy them to
-  the section of the profile.
   `doctor` shows such units.
+- **All settings of the kill switch come from one section.** With a
+  `[profiles.NAME.kill_switch]` section, `dns_servers`, `allow_lan` and
+  `ipv6` were still taken from `[kill_switch]`, and those of the profile
+  were ignored. Now the section of the profile counts alone, as it did for
+  `enabled`. If you relied on the other settings of `[kill_switch]` there,
+  copy them to the section of the profile. This matters most for
+  `ipv6 = false`: without it the profile asks for rules for IPv6, and on a
+  machine without `ip6tables` or IPv6 the connection ends with exit code 29.
 
 ### Fixed
 
@@ -99,12 +104,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   IPv4 is blocked), `partly`, `unused`, `off` or `unknown`; `kill_switch`
   is `true` for `on` and `ipv4`.
 - A config file that could not be read was left out with an error in the
-  log, and the program connected without the kill switch that the file asked
-  for. If such a file mentions `kill_switch`, the program now ends with exit
-  code 29 before the login.
+  log, and `--server` connected without the kill switch that the file asked
+  for. If such a file mentions `kill_switch`, or may not be read at all, the
+  program now ends with exit code 29 before the login, also with
+  `--authenticate`. (`connect NAME` does not find the profile then and ends
+  with exit code 1, as before.) What to do: correct the file;
+  `openconnect-saml config validate` shows the error.
+- Such a file was also replaced by a new one without the kill switch when
+  settings were saved, for example by `profiles add`, `setup` or a login, and
+  kept with the suffix `.unreadable`. These commands now end with an error
+  and leave it as it is. Any other file that cannot be read is still kept
+  and replaced as before.
+- A config file without the right to read it ended in a traceback. It is now
+  treated as a file that cannot be read.
 - `--reconnect` did not notice when the kill switch was gone, for example
   because another program had flushed the firewall. It now looks before each
-  attempt and sets it up again. If that fails, it ends with exit code 29.
+  attempt and sets it up again, also when only the rules for IPv6 are gone.
+  If that fails, it ends with exit code 29.
 - `--kill-switch --reconnect` removed the kill switch at the end also when
   the profile has it switched on. It now stays, as without `--reconnect`.
 - A malformed name of the VPN server, such as `vpn..example.com`, ended in a
@@ -130,8 +146,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fails, the rules that were put in are removed again, or the old ones are
   put back if there were some. The message says in which state the rules
   are, also if that fails.
-- `ipv6 = false` in the kill switch of a profile
-  (`[profiles.NAME.kill_switch]`) was ignored. It is now used.
 - On macOS (`pf`) `killswitch status` and `killswitch disable` had the
   same faults: "inactive" when `pfctl` could not be asked, and "disabled"
   when the rules stayed. They are corrected in the same way, and `doctor`

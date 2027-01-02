@@ -58,9 +58,9 @@ dns_servers = ["192.0.2.53"]
 If the kill-switch was asked for and cannot be set up, the program does not
 connect. It ends with exit code 29 and says why. This also holds for
 `--detach`, `--reconnect` and systemd units, and on a system that has no
-kill-switch. It is the same if the config file cannot be read and mentions
-`kill_switch`: correct the file, `openconnect-saml config validate` shows what
-is wrong. Between two attempts of `--reconnect` the kill-switch stays on. If
+kill-switch. There is no connection either if the
+[config file](configuration.md) cannot be read and mentions `kill_switch`.
+Between two attempts of `--reconnect` the kill-switch stays on. If
 it is not on any more before an attempt, it is set up again, and if that fails
 the program ends with exit code 29.
 
@@ -99,6 +99,11 @@ it stays on, and the program says so.
   set, removes the line. Traffic is then not blocked any more, and
   `killswitch status` says "NOT IN USE". Enable the kill-switch again.
 - After a restart of the Mac the kill-switch is off.
+- Connections that are there already go on only to the VPN server, the
+  allowed DNS servers, private networks with `--ks-allow-lan`, through the
+  tunnels and inside the Mac itself. All others are blocked. If pf was on
+  before and keeps a state for a connection, that one may go on until it ends:
+  pf looks at its states before the rules.
 - If it cannot be removed, this opens the network at once: `sudo pfctl -d`,
   then `sudo pfctl -f /etc/pf.conf`. A restart does it as well.
 - Traffic is let through on `utun0` to `utun15` only. A VPN that gets a higher
