@@ -15,7 +15,7 @@ import tempfile
 import threading
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import structlog
 from prompt_toolkit import HTML
@@ -1431,6 +1431,14 @@ def run_openconnect(
         # and openconnect reports Windows.
         windows = os.name == "nt" and (client_os or "auto") == "auto"
         user_agent = client_user_agent(version, "win" if windows else client_os)
+    vpn_url = host.vpn_url
+    if os.name == "nt":
+        # The line below goes through PowerShell, and the address may come
+        # from a redirect of the gateway or from a profile file: a quote in
+        # it would end the argument there. Everything that is not plain is
+        # written as %XX; the host is ASCII already, because requests
+        # encodes it.
+        vpn_url = quote(vpn_url, safe=":/?#[]@&+=%._~-")
     openconnect_args = [
         "openconnect",
         "--useragent",
@@ -1441,7 +1449,7 @@ def run_openconnect(
         "--servercert",
         auth_info.server_cert_hash,
         *args,
-        host.vpn_url,
+        vpn_url,
     ]
     if proxy:
         openconnect_args.extend(["--proxy", proxy])

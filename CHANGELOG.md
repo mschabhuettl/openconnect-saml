@@ -9,10 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.35.0] – 2027-01-02
 
-A security fix for the kill switch on macOS, and a change for everybody
-who uses a kill switch: there is no connection any more if it cannot be
-set up. If you use one, read "Security" and "Changed" before you update.
-If you do not, logins and connections work as before. Three things can
+A security fix for the kill switch on macOS, one for the start of
+openconnect on Windows, and a change for everybody who uses a kill
+switch: there is no connection any more if it cannot be set up. If you
+use one, read "Security" and "Changed" before you update. If you use
+Windows, update, and read the second point of "Security". If neither is
+the case, logins and connections work as before. Three things can
 differ: what `doctor` and `status` say about the kill switch where `sudo`
 wants a password, the exit code of `doctor` there (see "Fixed"), and a
 config file that cannot be read: it now stops a login, and commands that
@@ -62,6 +64,29 @@ read it.
   "Not verified" below says on which machine this was seen and what was
   not tried.
 
+- **On Windows a gateway could put its own commands on the command line
+  that starts openconnect.** On Windows openconnect is started through
+  PowerShell, with administrator rights, which the program needs there.
+  Two values on that line can come from the gateway and were passed on
+  as they were: the hash of its certificate from its final answer, and
+  the address, when the gateway redirects to another one. A hash with a
+  quote in it could end the argument there and add commands, and so
+  could the user group from an AnyConnect profile file, which is part of
+  the address. An address from a redirect with a quote in it could add
+  words of its own to the line, also such with the form of an option for
+  openconnect. This was found by reading
+  the code and then shown on Windows with 0.34.2 and a stand-in for
+  openconnect: a command of the test ran, and an added `--script` option
+  reached the stand-in. Only a gateway you log in at, someone who can
+  answer for it, or whoever wrote a profile file you use could do this.
+  All earlier versions are affected, on Windows only. The answer is now
+  refused, on every system, unless the hash has the form of one: letters
+  from A to Z, digits and `+ / = : -`, at most 200 signs. In the
+  address, all signs other than letters from A to Z, digits and
+  `: / ? # [ ] @ & + = % . _ ~ -` are written as `%XX` on Windows before
+  it goes on that line. A group `My Group` is `My%20Group` there. What to
+  do: update. "Not verified" below says what was not tried.
+
 ### Changed
 
 - **No connection without the kill switch that was asked for.** With
@@ -110,6 +135,9 @@ read it.
 
 ### Fixed
 
+- A certificate hash in the gateway's answer that was made of digits
+  only was read as a number, so a leading zero was lost and openconnect
+  refused the gateway. It is now taken as it stands.
 - `openconnect-saml killswitch disable` said "Kill-switch disabled" when
   it could not ask `iptables` whether the kill switch was on, for
   example because `sudo` wanted a password it could not get. The rules
@@ -239,7 +267,21 @@ read it.
   was tried with stand-ins for the login and for openconnect. A systemd
   unit that ends with exit code 29 was not run under systemd. The error
   box of the `gui` window for a config file that cannot be read was not
-  tried. On Windows only the automated tests were run.
+  tried. On Windows only the automated tests were run, and what the next
+  point describes.
+- The check of the certificate hash and the writing of the address for
+  Windows were tried on Windows with PowerShell 5.1 and a stand-in for
+  openconnect that writes down what it was started with, in fifteen
+  cases, ordinary and hostile. Three hostile hashes were refused before
+  the start. In the other twelve the stand-in got the eight words it
+  should get and no others, and no command of the test ran. The values
+  were given to the program directly, in this test and in the one with
+  0.34.2: no login and no redirect of a gateway was part of them.
+  Neither was tried with the real openconnect, so what it does with an
+  added option was not seen, nor with PowerShell 7 in the place of
+  `powershell.exe`, by a person, or at a gateway. On Windows openconnect
+  is still started through PowerShell. Options you give yourself after
+  `--`, and paths of your own, go on that line as before.
 - Limits: the kill switch is set up after the login. A run that ends
   with exit code 29 because the kill switch cannot be set up has
   already logged in. (With a config file that cannot be read it ends
