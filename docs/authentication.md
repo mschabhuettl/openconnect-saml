@@ -245,10 +245,8 @@ Inside a batch file `cmd.exe` puts the value of `%CSD_TOKEN%`,
 `%CSD_HOSTNAME%` or `%CSD_SHA256%` into the line before it reads the line.
 How the file uses these variables is up to its author.
 
-After the login `openconnect` is handed the same path, unchanged. It gets the
-session of the finished login, so it should have no reason to run the script.
-Whether and how `openconnect` on Windows would start such a file was not
-tried.
+The script runs during the login only. `openconnect` for Windows has no
+option `--csd-wrapper`, so the option is not passed on to it there.
 
 ## Microsoft Entra ID without a browser
 

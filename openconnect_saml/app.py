@@ -1453,7 +1453,9 @@ def run_openconnect(
     ]
     if proxy:
         openconnect_args.extend(["--proxy", proxy])
-    if csd_wrapper:
+    if csd_wrapper and os.name != "nt":
+        # openconnect for Windows does not know the option. The script has run
+        # during the login if the gateway asked for it.
         openconnect_args.extend(["--csd-wrapper", csd_wrapper])
     if cert:
         openconnect_args.extend(["--certificate", os.path.expanduser(cert)])

@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   where it received `\"T\"` before, so a wrapper that worked around the
   backslashes must be changed. See
   [Host scan scripts on Windows](docs/authentication.md#host-scan-scripts-on-windows).
+- On Windows `--csd-wrapper` is no longer passed on to openconnect, whose
+  Windows build does not know the option and ended with its usage text
+  after the login.
 - On Windows `--auth-script` does not take a `.cmd` or `.bat` file any
   more: `cmd.exe` cuts the address of the login at its first `&`. The
   log says so, and the login goes on as after any other failure of the
