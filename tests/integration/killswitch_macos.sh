@@ -373,6 +373,8 @@ phase_2() {
         echo "exit code: ${PIPESTATUS[2]}"
     fi
     snapshot | tee "$DIR/before2"
+    grep -qF 192.0.2.1 "$DIR/before2" ||
+        problem "phase 2: a main rule set with like rules was not tested, it could not be loaded"
     hold
     echo "[states to the other address]"
     sudo pfctl -s states 2>/dev/null | grep -F "$OTHER"
