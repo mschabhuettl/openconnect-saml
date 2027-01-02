@@ -71,6 +71,13 @@ request: a failure there means something outside the repository changed.
 | `redact.py` | Keeps secrets out of messages and logs |
 | `gui.py`, `interactive_tui.py` | Graphical and terminal interface |
 
+## Kill-switch on macOS
+
+`tests/integration/killswitch_macos.sh` tries the kill-switch with the real pf
+of a Mac. It is for a machine that can be thrown away: it may cut the network
+for a minute. The workflow `.github/workflows/killswitch-macos.yml` runs it for
+pull requests that change `killswitch.py`, and by hand.
+
 ## Releases
 
 1. On a branch, set the version in `pyproject.toml` and

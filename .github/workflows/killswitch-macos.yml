@@ -7,6 +7,10 @@ name: Kill switch on macOS
 on:
   pull_request:
     branches: [main]
+    paths:
+      - openconnect_saml/killswitch.py
+      - tests/integration/killswitch_macos.sh
+      - .github/workflows/killswitch-macos.yml
   workflow_dispatch:
 
 permissions:
@@ -29,12 +33,15 @@ jobs:
         run: pip install .
 
       - name: Enable, look, disable
+        timeout-minutes: 3
         run: bash tests/integration/killswitch_macos.sh
 
-      - name: Switch off whatever is left
+      - name: Switch off whatever is left, and show the log of each phase
         if: always()
         run: |
           sudo pfctl -d || true
           sudo pfctl -f /etc/pf.conf || true
           sudo pfctl -a openconnect-saml-killswitch -F rules || true
+          sudo pfctl -a openconnect-saml-test -F rules || true
           sudo pfctl -sr || true
+          cat "$RUNNER_TEMP"/killswitch/*.log || true
