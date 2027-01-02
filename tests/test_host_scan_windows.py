@@ -328,3 +328,14 @@ def test_a_hostile_value_runs_nothing_in_a_real_batch_file(tmp_path, monkeypatch
     with pytest.raises(HostScanError, match="batch file"):
         scan(script, **hostile)
     assert [path.name for path in tmp_path.iterdir()] == ["scan.cmd"]
+
+
+@windows_only
+def test_powershell_gives_a_hostile_value_to_a_real_script_as_it_is(tmp_path, monkeypatch, capfd):
+    monkeypatch.chdir(tmp_path)
+    group = """a" & echo b>pwned.txt; $(1+1) 'c' %TEMP% ^| `d"""
+    scan(written(tmp_path, "scan.ps1"), group=group)
+    arguments = tmp_path / "arguments.txt"
+    assert arguments.exists(), f"the script did not run: {capfd.readouterr().err}"
+    assert arguments.read_text("utf-8").splitlines() == with_value("-group", group)
+    assert not (tmp_path / "pwned.txt").exists()
