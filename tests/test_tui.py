@@ -391,6 +391,35 @@ class TestCheckKillswitchActive:
         # No iptables binary (e.g. macOS / minimal container).
         assert _check_killswitch_active() is False
 
+    @patch("openconnect_saml.killswitch.shutil.which", lambda tool, path=None: f"/usr/sbin/{tool}")
+    @patch("openconnect_saml.killswitch.platform.system", return_value="Linux")
+    @patch("openconnect_saml.killswitch.subprocess.run")
+    def test_a_question_that_failed_is_not_off(self, mock_run, _system):
+        from openconnect_saml.tui import _check_killswitch_active
+
+        mock_run.return_value = MagicMock(
+            returncode=1, stdout="", stderr="sudo: a password is required"
+        )
+        assert _check_killswitch_active() is None
+
+    @pytest.mark.parametrize(
+        ("state", "active"), [("on", True), ("partly", False), ("unused", False), ("off", False)]
+    )
+    def test_the_status_holds_the_state(self, state, active):
+        from openconnect_saml import tui
+
+        with patch("openconnect_saml.killswitch.KillSwitch.status", return_value={"state": state}):
+            status = tui._collect_status_for_pid(1, "https://vpn.example.com", local={"socks": 1})
+        assert status["kill_switch_state"] == state
+        assert status["kill_switch"] is active
+
+    @pytest.mark.parametrize("error", [OSError("not today"), RuntimeError("not today")])
+    def test_any_other_error_is_not_off(self, error):
+        from openconnect_saml.tui import _check_killswitch_active
+
+        with patch("openconnect_saml.killswitch.KillSwitch.status", side_effect=error):
+            assert _check_killswitch_active() is None
+
 
 # _format_rate (large)
 
@@ -530,6 +559,39 @@ class TestPlainOutputExtras:
         out = capsys.readouterr().out
         assert "Rate" in out
         assert "Kill-switch" in out
+
+    @pytest.mark.parametrize("printer", ["_print_status_plain", "_print_status_rich"])
+    @pytest.mark.parametrize(
+        ("state", "shown"),
+        [
+            ("unknown", "unknown"),
+            ("on", "ACTIVE"),
+            ("partly", "only partly on"),
+            ("unused", "NOT blocked"),
+            ("off", None),
+        ],
+    )
+    def test_kill_switch_row(self, capsys, printer, state, shown):
+        from openconnect_saml import tui
+
+        status = {
+            "profile": "work",
+            "server": "vpn.example.com",
+            "user": "alice",
+            "uptime": "5m",
+            "ip": "10.0.0.5",
+            "tx": 100,
+            "rx": 200,
+            "reconnects": 0,
+            "kill_switch": state == "on",
+            "kill_switch_state": state,
+        }
+        getattr(tui, printer)(status)
+        out = capsys.readouterr().out
+        if shown:
+            assert shown in out
+        else:
+            assert "Kill-switch" not in out
 
 
 # _print_status_rich

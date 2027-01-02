@@ -174,6 +174,54 @@ class TestKillSwitchState:
             r = doctor._check_killswitch_state()
             assert r.status == doctor.STATUS_SKIP
 
+    ON = (
+        "-A OUTPUT -j OPENCONNECT_SAML_KILLSWITCH\n"
+        "-A OPENCONNECT_SAML_KILLSWITCH -j REJECT --reject-with icmp-host-unreachable\n"
+    )
+
+    def _asked(
+        self, returncode, stderr, which=lambda tool, path=None: f"/usr/sbin/{tool}", stdout=""
+    ):
+        answer = MagicMock(returncode=returncode, stdout=stdout, stderr=stderr)
+        with (
+            patch("openconnect_saml.doctor.platform.system", return_value="Linux"),
+            patch("openconnect_saml.doctor.shutil.which", which),
+            patch("openconnect_saml.killswitch.subprocess.run", return_value=answer),
+        ):
+            return doctor._check_killswitch_state()
+
+    def test_no_chain_is_inactive(self):
+        r = self._asked(1, "iptables: No chain/target/match by that name.")
+        assert (r.status, r.message) == (doctor.STATUS_OK, "inactive")
+
+    def test_a_question_that_failed_is_a_warning_with_the_reason(self):
+        r = self._asked(1, "sudo: a password is required")
+        assert r.status == doctor.STATUS_WARN
+        assert "sudo: a password is required" in r.message
+        assert "inactive" not in r.message
+
+    def test_iptables_outside_the_path_of_the_user_is_asked(self):
+        def which(tool, path=None):
+            return f"/usr/sbin/{tool}" if path and "/usr/sbin" in path.split(":") else None
+
+        r = self._asked(0, "", which, stdout=self.ON)
+        assert r.status == doctor.STATUS_WARN
+        assert "ACTIVE" in r.message
+
+    def test_a_chain_that_blocks_nothing_is_not_active(self):
+        r = self._asked(0, "", stdout="-P OUTPUT ACCEPT\n")
+        assert r.status == doctor.STATUS_WARN
+        assert "traffic is NOT blocked" in r.message
+        assert "ACTIVE" not in r.message
+        assert "killswitch disable" in r.hint and "enable" in r.hint
+
+    def test_partly_on(self):
+        state = {"state": "partly"}
+        with patch("openconnect_saml.killswitch.KillSwitch.status", return_value=state):
+            r = self._asked(0, "")
+        assert r.status == doctor.STATUS_WARN
+        assert "only partly on" in r.message
+
 
 class TestCheckSystemBrowser:
     def test_found_chromium(self):

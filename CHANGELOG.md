@@ -9,18 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `openconnect-saml killswitch disable` said "Kill-switch disabled" when
-  it could not ask `iptables` whether the kill switch was on, for
-  example because `sudo` wanted a password it could not get. The rules
-  stayed. It now ends with the error and exit code 1. On macOS (`pf`)
-  nothing is changed.
-- An error about a value from a library during the login that the
-  program does not know ended in two tracebacks, the second one about
-  the program itself ("not enough values to unpack"). It now ends in
-  its own traceback only.
-- A path given for AnyConnect profiles that is neither a file nor a
-  folder ended with the name of the path as the exit value. It now ends
-  with exit code 17, and the message names the path.
 - On Windows a PowerShell script given with `--csd-wrapper` for the host
   scan could not be started ("[WinError 193] %1 is not a valid Win32
   application"). A `.ps1` file now runs through PowerShell, under the
@@ -46,6 +34,304 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   machine. Only the project's automatic tests on Windows cover it, with
   small scripts that write down what they receive. PowerShell 7 was not
   tried.
+
+## [0.35.0] – 2027-01-02
+
+A security fix for the kill switch on macOS, one for the start of
+openconnect on Windows, and a change for everybody who uses a kill
+switch: there is no connection any more if it cannot be set up. If you
+use one, read "Security" and "Changed" before you update. If you use
+Windows, update, and read the second point of "Security". If neither is
+the case, logins and connections work as before. Three things can
+differ: what `doctor` and `status` say about the kill switch where `sudo`
+wants a password, the exit code of `doctor` there (see "Fixed"), and a
+config file that cannot be read: it now stops a login, and commands that
+save settings, if it mentions `kill_switch` or if you have no right to
+read it.
+
+### Security
+
+- **On macOS the kill switch said that it was on, but blocked nothing.**
+  `killswitch enable`, `--kill-switch` and `[kill_switch]` loaded the
+  rules into an anchor of pf, but the main rule set never referred to
+  this anchor, so pf did not use it. All traffic could still leave the
+  Mac outside the VPN while the program said "enabled" and "ACTIVE". All
+  versions from 0.9.0 to 0.34.2 are affected, on macOS only. Linux is not
+  affected.
+  The kill switch now adds the reference to the main rule set that is
+  loaded, and `disable` takes it out again. `/etc/pf.conf` is not changed.
+  `enable` fails if pf does not use the rules afterwards, and
+  `killswitch status`, `doctor` and `openconnect-saml status` say "ACTIVE"
+  only if pf is on, refers to the rules and has one that blocks.
+  `disable` also left pf switched on. It now switches it off again if it
+  was off before, and says so if that is not known.
+  While it is on, only traffic to the VPN server, to the allowed DNS servers,
+  to private networks with `allow_lan`, through `utun0` to `utun15` and
+  inside the Mac itself goes on, also over connections that are there
+  already. Everything else is blocked, and other connections that are there
+  already are cut at once, with one exception: a connection that another rule
+  of pf lets through, and that pf keeps a state for, goes on until it ends:
+  one that was there before, or a new one from outside. pf looks at its
+  states before the rules. Close programs with such connections before the
+  kill switch is switched on. No rule of the kill switch lets IPv6 traffic
+  outside the VPN through, so `enable` fails for a server without an IPv4
+  address. If the kill switch cannot be removed, the message says how to open
+  the network.
+  What to do: update. Until then, do not rely on the kill switch on macOS.
+  If you used it, run `openconnect-saml killswitch disable` once after the
+  update; pf stays on then. If nothing else on your Mac uses pf,
+  `sudo pfctl -d` switches it off.
+  From this version on the kill switch really blocks on macOS. With
+  `enabled = true` in `[kill_switch]` or in the section of the profile,
+  or with `--kill-switch --detach`, it stays on when the VPN ends, also
+  after `disconnect`: only the traffic listed above goes on then, and a
+  new login can fail because DNS or the login page is blocked.
+  `openconnect-saml killswitch disable` opens the network again.
+  "Traffic to the VPN server" means one port: 443, or that of
+  `--ks-port`. A port in the address of the server is not used for this.
+  "Not verified" below says on which machine this was seen and what was
+  not tried.
+
+- **On Windows a gateway could put its own commands on the command line
+  that starts openconnect.** On Windows openconnect is started through
+  PowerShell, with administrator rights, which the program needs there.
+  Two values on that line can come from the gateway and were passed on
+  as they were: the hash of its certificate from its final answer, and
+  the address, when the gateway redirects to another one. A hash with a
+  quote in it could end the argument there and add commands, and so
+  could the user group from an AnyConnect profile file, which is part of
+  the address. An address from a redirect with a quote in it could add
+  words of its own to the line, also such with the form of an option for
+  openconnect. This was found by reading
+  the code and then shown on Windows with 0.34.2 and a stand-in for
+  openconnect: a command of the test ran, and an added `--script` option
+  reached the stand-in. Only a gateway you log in at, someone who can
+  answer for it, or whoever wrote a profile file you use could do this.
+  All earlier versions are affected, on Windows only. The answer is now
+  refused, on every system, unless the hash has the form of one: letters
+  from A to Z, digits and `+ / = : -`, at most 200 signs. In the
+  address, all signs other than letters from A to Z, digits and
+  `: / ? # [ ] @ & + = % . _ ~ -` are written as `%XX` on Windows before
+  it goes on that line. A group `My Group` is `My%20Group` there. What to
+  do: update. "Not verified" below says what was not tried.
+
+### Changed
+
+- **No connection without the kill switch that was asked for.** With
+  `--kill-switch`, or `enabled = true` in `[kill_switch]`, the program
+  connected without a kill switch when it could not be set up, and only
+  wrote an error to the log. It now does not connect: it ends with the new
+  exit code 29 and says why, and in which state the rules are. This also
+  holds for `--detach`, `--reconnect`, systemd units and systems that
+  have no kill switch, such as Windows. If your connection ends with this
+  message, correct the reason it gives. If `ip6tables` or IPv6 is missing,
+  use `--ks-no-ipv6` or set `ipv6 = false` in `[kill_switch]`. To connect
+  without a kill switch, leave the option or the setting out. If a systemd
+  unit uses the kill switch, run the same `service install` command again,
+  then `service stop` and `service start`: otherwise systemd starts it
+  again every 30 seconds after this error, and each start logs in again.
+  This writes the unit anew, without anything you added by hand. If you
+  added `--kill-switch`, set `enabled = true` in `[kill_switch]` first,
+  not in the section of a profile, and copy other `--ks-` options too
+  (`--ks-allow-dns` is `dns_servers`, `--ks-allow-lan` is
+  `allow_lan = true`, `--ks-no-ipv6` is `ipv6 = false`).
+  For a unit of the whole system this must be in the config file of root
+  (mostly `/root/.config/openconnect-saml/config.toml`), not in your own.
+  The setting then counts for every connection with that file, except
+  for a profile with its own section. `--socks` and `--forward` do not
+  work with it.
+  `--ks-port` and `--ks-sudo` have no setting: with these, do not install
+  the unit again. Add the line `RestartPreventExitStatus=29` under
+  `[Service]` by hand, and also the line `RestartPreventExitStatus=27` if
+  it is not there (units from before 0.29.2), then run
+  `systemctl daemon-reload` (with `--user` for a unit of your account).
+  On a machine without `ip6tables`, set `ipv6 = false` in `[kill_switch]`
+  of that file (or install `ip6tables`) before you start the unit again.
+  An older version may have left rules for IPv4 there: if you no longer
+  want a kill switch, run `openconnect-saml killswitch disable`
+  once.
+  `doctor` shows such units; run it with `sudo` for a unit of the whole
+  system.
+- **All settings of the kill switch come from one section.** With a
+  `[profiles.NAME.kill_switch]` section, `dns_servers`, `allow_lan` and
+  `ipv6` were still taken from `[kill_switch]`, and those of the profile
+  were ignored. Now the section of the profile counts alone, as it did for
+  `enabled`. If you relied on the other settings of `[kill_switch]` there,
+  copy them to the section of the profile. This matters most for
+  `ipv6 = false`: without it the profile asks for rules for IPv6, and on a
+  machine without `ip6tables` or IPv6 the connection ends with exit code 29.
+
+### Fixed
+
+- A certificate hash in the gateway's answer that was made of digits
+  only was read as a number, so a leading zero was lost and openconnect
+  refused the gateway. It is now taken as it stands.
+- `openconnect-saml killswitch disable` said "Kill-switch disabled" when
+  it could not ask `iptables` whether the kill switch was on, for
+  example because `sudo` wanted a password it could not get. The rules
+  stayed. It now ends with the error and exit code 1.
+- `killswitch disable` also said "Kill-switch disabled" when removing the
+  rules failed. It now checks that they are gone, and ends with the
+  reason and exit code 1 if they are not. A rule that was put in twice is
+  removed as well.
+- An error about a value from a library during the login that the
+  program does not know ended in two tracebacks, the second one about
+  the program itself ("not enough values to unpack"). It now ends in
+  its own traceback only.
+- A path given for AnyConnect profiles that is neither a file nor a
+  folder ended with the name of the path as the exit value. It now ends
+  with exit code 17, and the message names the file.
+- `killswitch status` said "inactive" when it could not ask `iptables`,
+  for example because `sudo` wanted a password it could not get. It now
+  says "unknown" with the reason, and ends with the new exit code 28.
+  `doctor` showed the same as "inactive" and now shows a warning with the
+  reason, so it ends with exit code 2 where it ended with 0 before. In
+  `openconnect-saml status` the kill switch is "unknown" then, and
+  `kill_switch` is `null` with `--json`. `doctor` also said "iptables not
+  installed" when only its folder was not on the `PATH`.
+  This also holds if you never used the kill switch: where `sudo` wants a
+  password, `doctor` now ends with exit code 2 (1 if a check failed), on
+  macOS as well. To ask only about the kill switch, run
+  `openconnect-saml killswitch status`, which asks for the password. With
+  `sudo`, `doctor` can find out, but it then mostly checks the config
+  file, keyring and sessions of root. Adapt a script that relies on exit
+  code 0 or on `kill_switch` being `false`.
+- `killswitch status`, `doctor` and `openconnect-saml status` said that
+  the kill switch was active as soon as its chain was there, also when
+  nothing was blocked because another program had removed the jump from
+  `OUTPUT` or had emptied the chain. They now say "not in use" and that
+  the traffic is not blocked. When only the rules for IPv6 were left, or
+  only one of two chains was in use, they said "inactive" or "ACTIVE".
+  They now say "partly on". In both cases `killswitch status` ends with
+  the new exit code 30.
+- They also said "ACTIVE" without a limit when there were no rules for
+  IPv6, as with `--ks-no-ipv6`. They now say "ACTIVE for IPv4, IPv6 is not
+  blocked", and `killswitch enable --ks-no-ipv6` says the same instead of
+  "All non-VPN traffic will be blocked". The exit code of
+  `killswitch status` stays 0. When the rules for IPv6 could not be asked
+  for, the kill switch is "unknown" (exit code 28).
+- `status --json` has the new field `kill_switch_state`: `on`, `ipv4` (only
+  IPv4 is blocked), `partly`, `unused`, `off` or `unknown`; `kill_switch`
+  is `true` for `on` and `ipv4`.
+- A config file that could not be read was left out with an error in the
+  log, and `--server` connected without the kill switch that the file asked
+  for. If such a file mentions `kill_switch` (also in a comment, with
+  `enabled = false` or with another spelling such as `kill-switch`), or may
+  not be read at all, the program now ends with
+  exit code 29 before the login, also with `--authenticate`. (`connect NAME`
+  does not find the profile then and ends with exit code 1, as before.) What
+  to do: correct the file;
+  `openconnect-saml config validate` shows the error.
+- Such a file was also replaced by a new one without the kill switch when
+  settings were saved, for example by `profiles add`, `setup` or a login, and
+  kept with the suffix `.unreadable`. These commands now end with an error
+  and leave it as it is. Any other file that cannot be read is still kept
+  and replaced as before.
+- A config file without the right to read it ended in a traceback. It is now
+  treated as a file that cannot be read.
+- `config validate` ended in a traceback for a config file that is not UTF-8
+  text. It now says so and names the line.
+- `--reconnect` did not notice when the kill switch was gone, for example
+  because another program had flushed the firewall. It now looks before each
+  attempt and sets it up again, also when only the rules for IPv6 are gone.
+  If that fails, it ends with exit code 29.
+- `--kill-switch --reconnect` removed the kill switch at the end also when
+  the profile has it switched on. It now stays, as without `--reconnect`.
+- A malformed name of the VPN server, such as `vpn..example.com`, ended in a
+  traceback when the kill switch was switched on, and one that was on was
+  gone. It now ends with a message. The name is looked up before any rule is
+  changed, so the old rules stay in place during that time.
+- `doctor`, `openconnect-saml status` and `killswitch status` no longer
+  write their questions to the firewall to the log, and ask fewer of them.
+- `doctor` and `openconnect-saml status`, also with `--watch`, and the
+  window of `gui` no longer ask for the password of `sudo` or `doas` to
+  find out about the kill switch. Where one is needed, the kill switch is
+  "unknown", and the message of `doctor` says so. `killswitch status`
+  asks for the password as before.
+- Ctrl-C while the kill switch was refreshed could remove one that was on,
+  or leave half of the rules. The rules that were there before are now
+  put back first.
+- `killswitch enable --ks-sudo` with a tool that is not there ended in a
+  traceback. It now ends with a message and exit code 1.
+- Switching the kill switch on without `ip6tables` put in the rules for
+  IPv4 and then failed, so the traffic stayed blocked after an error.
+  Without `sudo` and `doas` it ended in a traceback. It now fails before
+  the first rule, and the message names `--ks-no-ipv6`. If a later step
+  fails, the rules that were put in are removed again, or the old ones are
+  put back if there were some. The message says in which state the rules
+  are, also if that fails.
+- On macOS (`pf`) `killswitch status` and `killswitch disable` had the
+  same faults: "inactive" when `pfctl` could not be asked, and "disabled"
+  when the rules stayed. They are corrected in the same way, and `doctor`
+  now also shows the kill switch on macOS.
+- The kill switch ended with "iptables command not found" when
+  `iptables` was installed but its folder (mostly `/usr/sbin`) was not on
+  the `PATH`, as for a normal user on Debian. `iptables` and `ip6tables`
+  are now also looked for in `/usr/local/sbin`, `/usr/sbin` and `/sbin`.
+
+### Not verified
+
+- The kill switch on macOS was seen to block on a CI runner with macOS
+  26.7.3: one kind of machine, and a fresh pf with Apple's own rules,
+  once with two more rules loaded by hand. Only `killswitch enable`,
+  `status` and `disable` were run there, with a `sudo` that does not ask
+  for a password. There, while it was on, the allowed server was reached, another
+  address was not, and connections inside the machine went on; after
+  `disable` the rules of pf and its state were the same as before. No
+  person has tried it on a Mac of their own. Not tried: a Mac with its
+  own rules in `/etc/pf.conf`, a VPN that is up, IPv6, a long session
+  (DHCP renewal), a new connection from outside that another rule lets
+  in, macOS versions before 26, a connection with `--kill-switch` or
+  `[kill_switch]`, `doctor` and `openconnect-saml status`, traffic to an
+  allowed DNS server or a private network, `killswitch disable` after an
+  older version had switched it on, and a `pfctl` that does not know the
+  option `-o` (that path was only run against a stand-in).
+- The kill switch on Linux was run against real `iptables` and
+  `ip6tables` rules (nf_tables backend, 1.8.11) in a network namespace
+  of its own, not against iptables-legacy, not with `doas`, and not with
+  a `sudo` that asks for a password.
+- The code of this version was tried at one real gateway before the
+  release, not with the released package: one login on Linux with
+  `--headless` and `--authenticate`, with a one-time code, without a
+  host scan and without a kill switch, went through as before, and the
+  new check took the certificate hash of that gateway. No tunnel was
+  set up there, and the browser was not used.
+- No connection to a real gateway was made with a kill switch. That a
+  connection does not start without the kill switch that was asked for
+  was tried with stand-ins for the login and for openconnect. A systemd
+  unit that ends with exit code 29 was not run under systemd. The error
+  box of the `gui` window for a config file that cannot be read was not
+  tried. On Windows only the automated tests were run, and what the next
+  point describes.
+- The check of the certificate hash and the writing of the address for
+  Windows were tried on Windows with PowerShell 5.1 and a stand-in for
+  openconnect that writes down what it was started with, in fifteen
+  cases, ordinary and hostile. Three hostile hashes were refused before
+  the start. In the other twelve the stand-in got the eight words it
+  should get and no others, and no command of the test ran. The values
+  were given to the program directly, in this test and in the one with
+  0.34.2: no login and no redirect of a gateway was part of them.
+  Neither was tried with the real openconnect, so what it does with an
+  added option was not seen, nor with PowerShell 7 in the place of
+  `powershell.exe`, by a person, or at a gateway. On Windows openconnect
+  is still started through PowerShell. Options you give yourself after
+  `--`, and paths of your own, go on that line as before.
+- Limits: the kill switch is set up after the login. A run that ends
+  with exit code 29 because the kill switch cannot be set up has
+  already logged in. (With a config file that cannot be read it ends
+  before the login.) On Linux connections that are there already go on
+  until they end, and new ones from outside are answered, as before. On
+  macOS a connection that another rule of pf lets through and keeps a
+  state for goes on, as said above, and on both
+  systems a rule of another program that stands before the rules of the
+  kill switch and lets traffic through is not noticed: the kill switch
+  is shown as active. As tunnels, macOS lets only `utun0` to `utun15`
+  through, and Linux only interfaces whose names start with `tun`,
+  `utun` or `ppp`. This includes those of other programs. A tunnel with
+  another name, such as `wg0`, is blocked. On both systems "traffic to
+  the VPN server" means one port: 443, or that of `--ks-port`. A port in
+  the address of the server is not used for this, and there is no
+  setting for it in the config file.
 
 ## [0.34.2] – 2027-01-01
 

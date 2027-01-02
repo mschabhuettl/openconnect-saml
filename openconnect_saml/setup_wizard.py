@@ -155,6 +155,10 @@ def run_setup_wizard(advanced: bool = False) -> int:
     int
         Exit code (0 on success, 1 on abort).
     """
+    # Before the questions: the answers could not be saved.
+    config.load()
+    config.check_replaceable()
+
     print()
     print("openconnect-saml Setup Wizard")
     print("=" * 40)

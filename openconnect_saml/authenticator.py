@@ -802,11 +802,18 @@ def parse_auth_complete_response(xml):
     else:
         auth_message = getattr(xml.auth, "message", "")
 
+    # The text as it stands: a hash of digits only must not be read as a number.
+    cert_hash = (xml.config["vpn-base-config"]["server-cert-hash"].text or "").strip()
+    # It goes on the command line of openconnect, on Windows through
+    # PowerShell: nothing but the signs of a hash may pass.
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9+/=:-]{0,199}", cert_hash):
+        raise AuthResponseError("The certificate hash in the gateway's answer is not a hash")
+
     resp = AuthCompleteResponse(
         auth_id=xml.auth.get("id"),
         auth_message=auth_message,
         session_token=xml["session-token"],
-        server_cert_hash=xml.config["vpn-base-config"]["server-cert-hash"],
+        server_cert_hash=cert_hash,
     )
     logger.info("Response received", id=resp.auth_id, message=resp.auth_message)
     return resp

@@ -10,7 +10,6 @@ root.
 
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess  # nosec
 import sys
@@ -22,6 +21,7 @@ from tests.integration.mock_saml_gateway import (
     SESSION_TOKEN,
     MockGateway,
 )
+from tests.integration.no_firewall import environment
 
 
 @pytest.fixture
@@ -52,7 +52,7 @@ def _run_cli(
         "text": True,
         "timeout": timeout,
         "cwd": cwd,
-        "env": {**os.environ},
+        "env": environment(),
     }
     if stdin_input is None:
         kwargs["stdin"] = subprocess.DEVNULL

@@ -7,7 +7,9 @@
   Linux and Homebrew
 
 systemd units need Linux. The kill-switch needs Linux (iptables); there is
-an experimental version for macOS (pf).
+an experimental version for macOS (pf), which
+[changes the loaded pf rules](networking.md#kill-switch-on-macos) while it is
+on.
 
 ## pip
 

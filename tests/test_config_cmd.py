@@ -323,6 +323,13 @@ user_group = "engineering"
         rc = config_cmd._cmd_validate()
         assert rc == 1
 
+    def test_a_file_that_is_not_utf8(self, tmp_config_dir, capsys):
+        path = write_config(tmp_config_dir, "")
+        # A byte that is text neither in UTF-8 nor in cp1252, the code page of the Windows runner.
+        path.write_bytes(b'[default_profile]\nname = "B\x81ro"\n')
+        assert config_cmd._cmd_validate() == 1
+        assert "not UTF-8 text, see line 2" in capsys.readouterr().out
+
 
 class TestHandler:
     def test_unknown_action(self, capsys):

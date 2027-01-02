@@ -545,8 +545,14 @@ def _check_sessions() -> CheckResult:
 
 def _check_old_units() -> list[CheckResult]:
     """Units from older versions: restarted every 5 minutes (before 0.28.0), or
-    started again after a failed login (before 0.29.2)."""
-    from openconnect_saml.service import UNIT_DIR, UNIT_PREFIX, USER_UNIT_DIR
+    started again after a failed login (before 0.29.2). And units from before
+    the kill switch was asked for: started again when it cannot be set up."""
+    from openconnect_saml.service import (
+        UNIT_DIR,
+        UNIT_PREFIX,
+        USER_UNIT_DIR,
+        _kill_switch_enabled,
+    )
 
     results = []
     for directory in (UNIT_DIR, USER_UNIT_DIR):
@@ -559,6 +565,13 @@ def _check_old_units() -> list[CheckResult]:
                 if not any(line.startswith("RestartPreventExitStatus=") for line in lines):
                     problems.append(
                         f"systemd starts {path} again after a failed login, "
+                        "which sends the password again each time"
+                    )
+                elif "RestartPreventExitStatus=29" not in lines and (
+                    "--kill-switch" in " ".join(lines).split() or _kill_switch_enabled()
+                ):
+                    problems.append(
+                        f"systemd starts {path} again when the kill switch cannot be set up, "
                         "which sends the password again each time"
                     )
                 for problem in problems:
@@ -575,7 +588,8 @@ def _check_old_units() -> list[CheckResult]:
 
 
 def _check_stopped_units() -> list[CheckResult]:
-    """Units that stay stopped because their login was not completed."""
+    """Units that stay stopped because their login was not completed or their
+    kill switch could not be set up."""
     from openconnect_saml.service import UNIT_DIR, UNIT_PREFIX, USER_UNIT_DIR, _systemctl_args
 
     results = []
@@ -602,35 +616,68 @@ def _check_stopped_units() -> list[CheckResult]:
                         "`service start`. The reason is in `service logs`.",
                     )
                 )
+            if "ActiveState=failed" in state and "ExecMainStatus=29" in state:
+                results.append(
+                    CheckResult(
+                        "systemd unit",
+                        STATUS_WARN,
+                        f"{path.name} is stopped: its kill switch could not be set up, "
+                        "so no connection was made",
+                        hint="The reason is in `service logs`. Then `service start`.",
+                    )
+                )
     return results
 
 
 def _check_killswitch_state() -> CheckResult:
-    """Check whether the kill-switch is currently active (Linux only)."""
-    if platform.system() != "Linux":
+    """Check whether the kill-switch is currently active (Linux and macOS)."""
+    tool = {"Linux": "iptables", "Darwin": "pfctl"}.get(platform.system())
+    if not tool:
         return CheckResult(
             "Kill-switch state",
             STATUS_SKIP,
-            "Linux only",
+            "Linux and macOS only",
         )
-    if not shutil.which("iptables"):
+    from openconnect_saml.killswitch import (
+        NOT_BLOCKING,
+        ONLY_IPV4,
+        KillSwitch,
+        KillSwitchConfig,
+        KillSwitchError,
+        _find_tool,
+    )
+
+    if not _find_tool(tool):
         return CheckResult(
             "Kill-switch state",
             STATUS_SKIP,
-            "iptables not installed",
+            f"{tool} not installed",
         )
     try:
-        from openconnect_saml.killswitch import KillSwitch, KillSwitchConfig
-
-        ks = KillSwitch(KillSwitchConfig())
-        if ks.is_active():
+        ks = KillSwitch(KillSwitchConfig(prompt=False))
+        state = ks.status()["state"]
+        if state in NOT_BLOCKING:
             return CheckResult(
                 "Kill-switch state",
                 STATUS_WARN,
-                "ACTIVE - non-VPN traffic is being blocked",
+                NOT_BLOCKING[state],
+                hint="Run: sudo openconnect-saml killswitch disable, then enable it again",
+            )
+        if state in ("on", "ipv4"):
+            return CheckResult(
+                "Kill-switch state",
+                STATUS_WARN,
+                "ACTIVE - non-VPN traffic is being blocked" if state == "on" else ONLY_IPV4,
                 hint="Disable with: sudo openconnect-saml killswitch disable",
             )
         return CheckResult("Kill-switch state", STATUS_OK, "inactive")
+    except KillSwitchError as exc:
+        return CheckResult(
+            "Kill-switch state",
+            STATUS_WARN,
+            str(exc),
+            hint="Ask with: sudo openconnect-saml killswitch status",
+        )
     except Exception as exc:
         return CheckResult(
             "Kill-switch state",

@@ -106,7 +106,7 @@ def validate_config(path: Path) -> list[tuple[str, str]]:
     # Parse TOML
     try:
         raw = toml.loads(path.read_text())
-    except toml.TomlDecodeError as exc:
+    except ValueError as exc:  # no TOML, or no UTF-8
         issues.append(("error", f"Invalid TOML syntax: {describe_config_error(exc)}"))
         return issues
     except OSError as exc:

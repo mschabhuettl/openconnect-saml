@@ -56,6 +56,10 @@ enabled = true
 dns_servers = ["192.0.2.53"]
 ```
 
+A `[profiles.NAME.kill_switch]` section replaces the `[kill_switch]` section
+of the file for this profile, with all of its settings. What it does not name
+has the default value, also `enabled`, which is off.
+
 The sections for [one-time codes](authentication.md#one-time-codes-totp)
 can also be set per profile, for example `[profiles.work.2fauth]`.
 

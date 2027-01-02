@@ -6,7 +6,6 @@ would over-mock - profile add → connect/auth → history → sessions etc.
 from __future__ import annotations
 
 import json
-import os
 import subprocess  # nosec
 import sys
 
@@ -16,6 +15,7 @@ from tests.integration.mock_saml_gateway import (
     SESSION_TOKEN,
     MockGateway,
 )
+from tests.integration.no_firewall import environment
 
 
 @pytest.fixture
@@ -36,7 +36,7 @@ def _cli(*argv, stdin_input=None, timeout=20):
         "capture_output": True,
         "text": True,
         "timeout": timeout,
-        "env": {**os.environ},
+        "env": environment(),
     }
     if stdin_input is None:
         kwargs["stdin"] = subprocess.DEVNULL

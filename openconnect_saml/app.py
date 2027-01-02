@@ -15,7 +15,7 @@ import tempfile
 import threading
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import structlog
 from prompt_toolkit import HTML
@@ -45,6 +45,7 @@ from openconnect_saml.config import (
 )
 from openconnect_saml.headless import HeadlessAuthError
 from openconnect_saml.history import ConnectionTracker
+from openconnect_saml.killswitch import EXIT_NO_KILL_SWITCH, KillSwitchError
 from openconnect_saml.local_mode import (
     EXIT_LOGIN_FAILED,
     LocalMode,
@@ -147,6 +148,13 @@ def run(args):
             handle_error(on_error_cmd, rc)
         return rc
 
+    try:
+        # Also for a login alone: it would save the settings in the end.
+        config.check_replaceable()
+    except config.UnreadableConfigError as exc:
+        logger.error(f"No login was started and no connection was made. {exc}")
+        return _bail(EXIT_NO_KILL_SWITCH)
+
     connects = not (args.authenticate or getattr(args, "reset_credentials", False))
     if connects and (running := _running_session(args)):
         logger.error(
@@ -176,6 +184,13 @@ def run(args):
             local.close()
 
 
+def _kill_switch_section(args, cfg):
+    """The section with all settings of the kill switch for this connection:
+    that of the profile if it has one, or that of the whole file."""
+    profile = cfg.get_profile(getattr(args, "profile_name", None) or "")
+    return profile.kill_switch if profile and profile.kill_switch else cfg.kill_switch
+
+
 def _open_local_mode(args, cfg):
     """Open the ports of --socks and --forward, or return None without them."""
     profile = cfg.get_profile(getattr(args, "profile_name", None) or "")
@@ -187,7 +202,7 @@ def _open_local_mode(args, cfg):
             raise LocalModeError("--json needs --socks or --forward", 2)
         return None
 
-    ks_cfg = profile.kill_switch if profile and profile.kill_switch else cfg.kill_switch
+    ks_cfg = _kill_switch_section(args, cfg)
     for option, used in {
         "--route": getattr(args, "routes", None) or (profile and profile.routes),
         "--no-route": getattr(args, "no_routes", None) or (profile and profile.no_routes),
@@ -297,7 +312,7 @@ def _login_and_connect(args, cfg, local, _bail):
 
     # Kill-switch - resolve CLI > per-profile > top-level config
     ks_cli_enabled = getattr(args, "kill_switch", False)
-    ks_cfg = profile.kill_switch if profile and profile.kill_switch else cfg.kill_switch
+    ks_cfg = _kill_switch_section(args, cfg)
     ks_persisted = ks_cfg.enabled if ks_cfg else False
     killswitch_enabled = ks_cli_enabled or ks_persisted
     killswitch = None
@@ -310,6 +325,15 @@ def _login_and_connect(args, cfg, local, _bail):
                 "remove it with 'openconnect-saml killswitch disable'"
             )
             return _bail(130)
+        except (KillSwitchError, OSError) as exc:
+            # It was asked for, so there is no connection without it.
+            logger.error(
+                f"The kill switch could not be set up, so no connection was made: {exc} "
+                "To connect without rules for IPv6 on Linux, use --ks-no-ipv6 or set ipv6 = false "
+                "in [kill_switch]. To connect without a kill switch, leave out --kill-switch or "
+                "its enabled = true in the config file."
+            )
+            return _bail(EXIT_NO_KILL_SWITCH)
 
     # History tracker
     history_enabled = cfg.connection_history and not getattr(args, "no_history", False)
@@ -433,27 +457,15 @@ def _login_and_connect(args, cfg, local, _bail):
 
 
 def _setup_killswitch(args, cfg, selected_profile):
-    """Build a KillSwitch instance and enable it. Returns the instance or None."""
-    try:
-        from openconnect_saml.killswitch import (
-            KillSwitch,
-            KillSwitchConfig,
-            KillSwitchError,
-            KillSwitchNotSupported,
-        )
-    except ImportError as exc:
-        logger.error("Cannot import kill-switch module", error=str(exc))
-        return None
+    """Build a KillSwitch instance and enable it. Raises if that fails."""
+    from openconnect_saml.killswitch import KillSwitch, KillSwitchConfig, _backend_name
 
+    section = _kill_switch_section(args, cfg)
     dns_servers: list[str] = list(getattr(args, "ks_allow_dns", None) or [])
-    if cfg.kill_switch and not dns_servers:
-        dns_servers = list(cfg.kill_switch.dns_servers)
-    allow_lan = getattr(args, "ks_allow_lan", False) or (
-        cfg.kill_switch.allow_lan if cfg.kill_switch else False
-    )
-    ipv6 = not getattr(args, "ks_no_ipv6", False)
-    if cfg.kill_switch:
-        ipv6 = ipv6 and cfg.kill_switch.ipv6
+    if section and not dns_servers:
+        dns_servers = list(section.dns_servers)
+    allow_lan = getattr(args, "ks_allow_lan", False) or (section.allow_lan if section else False)
+    ipv6 = not getattr(args, "ks_no_ipv6", False) and (section.ipv6 if section else True)
 
     ks_config = KillSwitchConfig(
         server_host=selected_profile.vpn_url,
@@ -464,17 +476,30 @@ def _setup_killswitch(args, cfg, selected_profile):
         sudo=getattr(args, "ks_sudo", None),
     )
 
-    try:
-        ks = KillSwitch(ks_config)
-        ks.enable()
+    ks = KillSwitch(ks_config)
+    ks.enable()
+    if ipv6 or _backend_name() == "pf":
         logger.info("Kill-switch active - traffic locked to VPN")
-        return ks
-    except KillSwitchNotSupported as exc:
-        logger.warning("Kill-switch not supported on this platform", error=str(exc))
-        return None
-    except KillSwitchError as exc:
-        logger.error("Kill-switch setup failed", error=str(exc))
-        return None
+    else:
+        logger.info("Kill-switch active - IPv4 traffic locked to VPN, IPv6 is not blocked")
+    return ks
+
+
+def _keep_killswitch(killswitch) -> str | None:
+    """Before another attempt: set the kill switch up again if it is not on
+    any more, or if that is not known. Returns the reason if it fails."""
+    try:
+        # Without rules for IPv6 it is on only if none were asked for.
+        if killswitch.status()["state"] in ("on", None if killswitch.config.ipv6 else "ipv4"):
+            return None
+        logger.warning("The kill switch is not on any more, setting it up again")
+    except (KillSwitchError, OSError) as exc:
+        logger.warning(f"It is set up again, because its state is not known: {exc}")
+    try:
+        killswitch.enable()
+    except (KillSwitchError, OSError) as exc:
+        return str(exc)
+    return None
 
 
 # Backoff schedule for reconnection (seconds)
@@ -533,6 +558,17 @@ def _run_with_reconnect(
             if local:
                 local.was_up = False
             try:
+                if attempt and killswitch and (reason := _keep_killswitch(killswitch)):
+                    logger.error(
+                        "The kill switch could not be set up again, so there is no further "
+                        f"connection: {reason}"
+                    )
+                    if notify:
+                        notify_error(selected_profile.vpn_url, "The kill switch is not on")
+                    if tracker:
+                        tracker.error("kill switch could not be set up again")
+                    handle_disconnect(cfg.on_disconnect)
+                    return EXIT_NO_KILL_SWITCH
                 rc = run_openconnect(
                     auth_response,
                     selected_profile,
@@ -674,7 +710,7 @@ def _run_with_reconnect(
         if (
             killswitch
             and getattr(args, "kill_switch", False)
-            and not (cfg.kill_switch and cfg.kill_switch.enabled)
+            and not ((section := _kill_switch_section(args, cfg)) and section.enabled)
         ):
             try:
                 killswitch.disable()
@@ -1395,6 +1431,14 @@ def run_openconnect(
         # and openconnect reports Windows.
         windows = os.name == "nt" and (client_os or "auto") == "auto"
         user_agent = client_user_agent(version, "win" if windows else client_os)
+    vpn_url = host.vpn_url
+    if os.name == "nt":
+        # The line below goes through PowerShell, and the address may come
+        # from a redirect of the gateway or from a profile file: a quote in
+        # it would end the argument there. Everything that is not plain is
+        # written as %XX; the host is ASCII already, because requests
+        # encodes it.
+        vpn_url = quote(vpn_url, safe=":/?#[]@&+=%._~-")
     openconnect_args = [
         "openconnect",
         "--useragent",
@@ -1405,7 +1449,7 @@ def run_openconnect(
         "--servercert",
         auth_info.server_cert_hash,
         *args,
-        host.vpn_url,
+        vpn_url,
     ]
     if proxy:
         openconnect_args.extend(["--proxy", proxy])
