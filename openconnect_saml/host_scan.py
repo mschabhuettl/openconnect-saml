@@ -12,6 +12,8 @@ import base64
 import contextlib
 import hashlib
 import os
+import re
+import shutil
 import subprocess
 import sys
 import time
@@ -30,6 +32,12 @@ SCRIPT_SECONDS = 300
 WAIT_SECONDS = 300
 # Between two questions to the gateway
 PAUSE = 1
+
+# For a batch file cmd.exe reads the values of the gateway as a part of its
+# own command line, and the file puts them into its lines. With other signs
+# than these a gateway could have a command of its own run.
+BATCH_VALUE = re.compile(r"[A-Za-z0-9 ._:/+=\[\]-]*")
+BATCH_PATH = re.compile(r'[^%&^!"<>|\x00-\x1f]*')
 
 
 class HostScanError(Exception):
@@ -127,6 +135,52 @@ def _public_key_pin(certificate):
     return base64.b64encode(hashlib.sha256(public).digest()).decode("ascii")
 
 
+def _to_start(argv, env):
+    """What starts the script *argv* begins with: *argv* itself, but Windows
+    starts only programs, and needs PowerShell or cmd.exe for a script."""
+    script = argv[0]
+    kind = os.path.splitext(script)[1].lower()
+    if sys.platform != "win32" or kind not in (".ps1", ".cmd", ".bat"):
+        return argv
+    failed = f"Could not run the host scan script {script}"
+    if not os.path.isfile(script):
+        # The interpreter would start, and only end with an error code.
+        raise HostScanError(f"{failed}: there is no such file.")
+    # Not by name: Windows looks for that in the current directory as well.
+    system = os.path.join(os.environ.get("SYSTEMROOT", "C:\\Windows"), "System32")
+    if kind == ".ps1":
+        powershell = os.path.join(system, "WindowsPowerShell", "v1.0", "powershell.exe")
+        if not os.path.isfile(powershell):
+            powershell = shutil.which("pwsh")
+            if not powershell or not os.path.isabs(powershell):
+                raise HostScanError(f"{failed}: PowerShell was not found.")
+        return [powershell, "-NoProfile", "-NonInteractive", "-File", *argv]
+
+    cmd = os.path.join(system, "cmd.exe")
+    if not os.path.isfile(cmd):
+        raise HostScanError(f"{failed}: cmd.exe was not found.")
+    if not BATCH_PATH.fullmatch(script):
+        raise HostScanError(
+            f"{failed}: the path of a batch file must not have any of the signs "
+            '% & ^ ! " < > | or a line break.'
+        )
+    # The value after each option, without the quotes around it
+    values = {name: value[1:-1] for name, value in zip(argv[2::2], argv[3::2], strict=False)}
+    for name in ("CSD_TOKEN", "CSD_HOSTNAME"):
+        values[name] = env[name]
+    for name, value in values.items():
+        if not BATCH_VALUE.fullmatch(value):
+            raise HostScanError(
+                f"{failed}: it is a batch file, and the value for {name} has signs that "
+                "cmd.exe could take for a command. Use a .ps1 file or a program instead."
+            )
+    # One string, as cmd.exe does not know the \" that a list would be given:
+    # the quotes of the values are the quotes it needs. With /s it takes away
+    # the outer pair only; /d and /v:off keep settings of the user out of it.
+    line = " ".join([f'"{script}"', '""', *argv[2:]])
+    return f'"{cmd}" /d /e:on /v:off /s /c "{line}"'
+
+
 async def run_host_scan(session, vpn_url, scan, script, probe, group="", timeout=30):
     """Run *script* for *scan* and wait until the gateway has the result.
 
@@ -178,12 +232,13 @@ async def run_host_scan(session, vpn_url, scan, script, probe, group="", timeout
         f'"{start_url}"',
         "-langselen",
     ]
+    command = _to_start(argv, env)
     logger.info("The gateway asks for a host scan. Running the script for it.", script=script)
     try:
         # What it prints goes to standard error: our standard output may be
         # read by a program (--authenticate).
         done = subprocess.run(
-            argv, env=env, stdin=subprocess.DEVNULL, stdout=sys.stderr, timeout=SCRIPT_SECONDS
+            command, env=env, stdin=subprocess.DEVNULL, stdout=sys.stderr, timeout=SCRIPT_SECONDS
         )
     except subprocess.TimeoutExpired:
         # Not chained: the error it comes from holds the ticket.
