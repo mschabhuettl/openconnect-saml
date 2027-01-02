@@ -27,18 +27,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   execution policy of the machine, with the same arguments and variables
   as a program gets.
 - On Windows a `.cmd` or `.bat` file given with `--csd-wrapper` is now
-  started through `cmd.exe` with the values as they are meant, without
-  added `\` signs. `cmd.exe` can take a part of a value from the gateway
+  started through `cmd.exe` by the program itself. `cmd.exe` can take a part of a value from the gateway
   for a command, so such a file is not started if a value has signs other
   than a few harmless ones; the login then ends with a message. See
   [Host scan scripts on Windows](docs/authentication.md#host-scan-scripts-on-windows).
 
 ### Not verified
 
-- The scripts for the host scan on Windows were only tried by the tests
-  that run on Windows for each change, with small scripts that write down
-  what they receive: not at a real gateway, not with Cisco's scan program,
-  and not by a person on a Windows machine. PowerShell 7 was not tried.
+- The start of host scan scripts on Windows was not tried at a real
+  gateway, not with Cisco's scan program and not by a person on a Windows
+  machine. Only the project's automatic tests on Windows cover it, with
+  small scripts that write down what they receive. PowerShell 7 was not
+  tried.
 
 ## [0.34.2] – 2027-01-01
 
