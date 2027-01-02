@@ -694,6 +694,14 @@ class TestEnableThatFails:
 
 
 PF_NOISE = "No ALTQ support in kernel\nALTQ related functions disabled\n"
+# With every -f, also with -n and for an anchor.
+PF_NOISE_LOAD = (
+    "pfctl: Use of -f option, could result in flushing of rules\n"
+    "present in the main ruleset added by the system at startup.\n"
+    "See /etc/pf.conf for further details.\n\n"
+)
+ANCHOR = ["-a", "openconnect-saml-killswitch"]
+PF_OPTIMIZER = "pfctl: Must enable table loading for optimizations\n"
 PF_REFERENCE = 'anchor "openconnect-saml-killswitch" all'
 # What a Mac has loaded: main rule set and translation rules.
 PF_MAIN = ['scrub-anchor "com.apple/*" all fragment reassemble', 'anchor "com.apple/*" all']
@@ -713,6 +721,9 @@ class FakePf:
         self.tokens = []
         self.given = 1000
         self.calls = []
+        # Whether -o none is known, and whether a load without -R works.
+        self.knows_o = True
+        self.loads_all = True
         # Called with each command. What it returns, if anything, is the answer.
         self.refuse = lambda command: None
 
@@ -732,7 +743,8 @@ class FakePf:
         command = command[command.index("pfctl") + 1 :]
         self.calls.append(command)
         answer = self.refuse(command) or self._answer(list(command), input)
-        answer.stderr = PF_NOISE + answer.stderr
+        noise = PF_NOISE_LOAD + PF_NOISE if "-f" in command else PF_NOISE
+        answer.stderr = noise + answer.stderr
         return answer
 
     def _answer(self, command, text):
@@ -763,12 +775,23 @@ class FakePf:
         raise AssertionError(f"not known to the stand-in: pfctl {command}")
 
     def _load(self, options, text, anchor):
+        if "-o" in options and not self.knows_o:
+            return _mk(1, "", "usage: pfctl [-AdeghmNnOqRrvz] [-a anchor] ...")
         lines = [line for line in text.splitlines() if line and not line.startswith("#")]
         known = ("scrub", "nat", "rdr", "anchor", "pass", "block", "set")
         for number, line in enumerate(lines, 1):
             if not line.startswith(known):
                 return _mk(1, "", f"stdin:{number}: syntax error")
+        # Without "-o none" pfctl makes one rule of several like ones, and needs
+        # a table for that. With -R alone it must not load one. Then it loads
+        # nothing, and still ends with 0.
+        pairs = zip(lines, lines[1:], strict=False)
+        alike = "{" in text or any(a[:4] == b[:4] == "pass" for a, b in pairs)
+        if "-R" in options and "-o" not in options and alike:
+            return _mk(0, "", PF_OPTIMIZER)
         if "-n" in options:
+            return _mk(0)
+        if options == [] and anchor and not self.loads_all:
             return _mk(0)
         rules = [line for line in lines if not line.startswith(("nat", "rdr", "set"))]
         if anchor:
@@ -779,7 +802,7 @@ class FakePf:
             self.nat = [line for line in lines if line.startswith(("nat", "rdr"))]
         if "-N" not in options:
             self.main = rules
-        return _mk(0, "", "pfctl: Use of -f option, could result in flushing of rules")
+        return _mk(0)
 
 
 @pytest.fixture
@@ -918,6 +941,30 @@ class TestPfInUse:
         assert ["-a" in command for command in loads] == [True, False]
         assert pf.changes()[-1] == ["-E"]
 
+    @pytest.mark.parametrize("knows_o", [True, False])
+    def test_the_rules_are_there_however_pf_takes_them(self, pf, knows_o):
+        pf.knows_o = knows_o
+        _switch().enable()
+        ways = [command[2:-2] for command in pf.changes() if command[0] == "-a"]
+        assert ways == ([["-o", "none", "-R"]] if knows_o else [["-o", "none", "-R"], []])
+        assert any("to 192.0.2.1 port 443" in rule for rule in pf.anchor)
+        _switch(server_host="192.0.2.9").enable()
+        assert any("to 192.0.2.9 port 443" in rule for rule in pf.anchor)
+        assert not any("192.0.2.1 " in rule for rule in pf.anchor)
+
+    def test_no_option_is_loaded(self, pf):
+        sent = []
+
+        def run(command, input=None, **_):
+            sent.append(input or "")
+            return pf.run(command, input=input)
+
+        with patch("openconnect_saml.killswitch.subprocess.run", run):
+            _switch().enable()
+        assert any("pass out quick on lo0" in text for text in sent)
+        # "disable" would not take it back, and it counts for all of pf.
+        assert not any("set skip" in text for text in sent)
+
     def test_an_empty_main_rule_set(self, pf):
         pf.main, pf.nat = [], []
         _switch().enable()
@@ -1027,6 +1074,15 @@ class TestPfInUse:
         with pytest.raises(KillSwitchError, match="could not be removed"):
             _switch().disable()
 
+    def test_disable_does_not_load_what_pf_would_not_take(self, pf):
+        _switch().enable()
+        pf.main += ["pass out on en0 all", "pass out on en1 all"]
+        before = list(pf.main)
+        with pytest.raises(KillSwitchError, match="could not be removed.*Must enable table"):
+            _switch().disable()
+        assert pf.main == before
+        assert pf.anchor == []
+
     def test_a_refresh_keeps_one_token_and_one_reference(self, pf):
         before = pf.everything()
         _switch().enable()
@@ -1081,11 +1137,12 @@ class TestPfEnableThatFails:
 
         def once(command):
             wanted = {
-                "anchor": command[0] == "-a" and command[2:] == ["-R", "-f", "-"],
+                "anchor": command[0] == "-a" and command[-1] == "-" and "-n" not in command,
                 "main": command == ["-R", "-f", "-"],
                 "switch on": command == ["-E"],
             }[step]
-            if wanted and not failed:
+            # The anchor is loaded in a second way when the first one fails.
+            if wanted and len(failed) < (2 if step == "anchor" else 1):
                 failed.append(command)
                 return _mk(1, "", "pfctl: not today")
             return None
@@ -1095,8 +1152,32 @@ class TestPfEnableThatFails:
         text = self._fails(pf, "not today")
         assert failed
         assert pf.tokens == tokens
+        assert "Use of -f" not in text and "/etc/pf.conf for" not in text
         assert ("No rules were left behind" in text) is not refresh
         assert ("there before are back" in text) is refresh
+
+    @pytest.mark.parametrize("refresh", [False, True])
+    def test_rules_that_pf_takes_in_no_way(self, pf, refresh):
+        if refresh:
+            _switch(server_host="192.0.2.9").enable()
+        pf.knows_o = pf.loads_all = False
+        if refresh:  # the old rules are still there, so only the text tells
+            pf.refuse = lambda command: (
+                _mk(0, "", PF_OPTIMIZER) if command == [*ANCHOR, "-f", "-"] else None
+            )
+        text = self._fails(pf, "pf does not use the rules")
+        # What each way said, to find out why.
+        assert "-o none -R -f -" in text and "usage: pfctl" in text
+        assert (
+            "Must enable table loading" if refresh else "rules are not there afterwards"
+        ) in text
+        assert ("there before are back" if refresh else "No rules were left behind") in text
+
+    def test_a_main_rule_set_that_pf_would_not_load(self, pf):
+        # Two like rules in it are enough. That it ends with 0 says nothing.
+        pf.main += ["pass out on en0 all", "pass out on en1 all"]
+        self._fails(pf, "Nothing was changed.*Must enable table loading")
+        assert pf.changes() == []
 
     def test_a_token_that_is_not_shown(self, pf):
         def no_token(command):

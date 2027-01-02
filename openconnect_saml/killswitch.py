@@ -48,8 +48,14 @@ _SBIN = "/usr/local/sbin:/usr/sbin:/sbin"
 PF_ANCHOR_NAME = "openconnect-saml-killswitch"
 # What pfctl says when the anchor is not there.
 _NO_ANCHOR = ("does not exist", "DIOCGETRULES: Invalid argument")
-# What pfctl says on macOS with every call.
-_PF_NOISE = ("No ALTQ support in kernel", "ALTQ related functions disabled")
+# What pfctl says on macOS with every call, and with every load.
+_PF_NOISE = (
+    "No ALTQ support in kernel",
+    "ALTQ related functions disabled",
+    "pfctl: Use of -f option, could result in flushing of rules",
+    "present in the main ruleset added by the system at startup.",
+    "See /etc/pf.conf for further details.",
+)
 # How the main rule set refers to our anchor, as ``pfctl -sr`` shows it.
 PF_REFERENCE = f'anchor "{PF_ANCHOR_NAME}" all'
 # The exit code of ``killswitch status`` when it could not find out.
@@ -198,6 +204,17 @@ def _said(stderr: str) -> str:
     """The error text of a command, without what pfctl says every time."""
     lines = [line for line in stderr.splitlines() if line.strip() not in _PF_NOISE]
     return "\n".join(lines).strip()
+
+
+def _without_options(rules: str) -> str:
+    """The rules for pf without the lines for an option. An option may count
+    for all of pf, and ``disable`` would not take it back."""
+    return "\n".join(line for line in rules.splitlines() if not line.startswith("set "))
+
+
+def _pf_says_error(stderr: str) -> bool:
+    """pfctl also ends with 0 after an error."""
+    return any(line.startswith("pfctl:") for line in _said(stderr).splitlines())
 
 
 def _resolve_server_ips(host: str) -> list[str]:
@@ -714,10 +731,10 @@ class KillSwitch:
         token_before = _read_pf_token()
         main = self._pf_with_reference(main_before)
         try:
-            self._pf_load(rules, "-n", anchor=True)
-            self._pf_load("\n".join(main), "-n")
+            self._pf_check_anchor(rules)
+            self._pf_load("\n".join(main), "-n", "-R")
             if rules_before:
-                self._pf_load("\n".join(rules_before), "-n", anchor=True)
+                self._pf_check_anchor("\n".join(rules_before))
         except KillSwitchError as exc:
             raise KillSwitchError(
                 f"pf would not take the rules. Nothing was changed. {exc}"
@@ -725,7 +742,7 @@ class KillSwitch:
 
         token = None
         try:
-            self._pf_load(rules, anchor=True)
+            self._pf_load_anchor(rules)
             if main != main_before:
                 self._pf_load_main(main)
             token = self._pf_switch_on()
@@ -761,9 +778,11 @@ class KillSwitch:
                 self._pf_load_main(main)
 
         def load_rules():
+            if self._pf_rules() == rules:
+                return
             if rules:
-                self._pf_load("\n".join(rules), anchor=True)
-            elif self._pf_rules():
+                self._pf_load_anchor("\n".join(rules))
+            else:
                 self._run(["pfctl", "-a", PF_ANCHOR_NAME, "-F", "rules"])
 
         def switch_off():
@@ -815,8 +834,10 @@ class KillSwitch:
 
         failed = []
         if PF_REFERENCE in main:
+            main = [line for line in main if line != PF_REFERENCE]
             try:
-                self._pf_load_main([line for line in main if line != PF_REFERENCE])
+                self._pf_load("\n".join(main), "-n", "-R")
+                self._pf_load_main(main)
             except KillSwitchError as exc:
                 failed.append(str(exc))
         # Leaves the empty anchor behind, which is harmless.
@@ -857,8 +878,7 @@ class KillSwitch:
         """Ask pfctl. An error also if it says one and ends with 0."""
         cmd = ["pfctl", *question]
         result = self._run(cmd, check=False, question=True)
-        says_error = any(line.startswith("pfctl:") for line in _said(result.stderr).splitlines())
-        if result.returncode != 0 or says_error:
+        if result.returncode != 0 or _pf_says_error(result.stderr):
             raise self._cannot_tell(self._full_command(cmd), result)
         return result
 
@@ -893,16 +913,46 @@ class KillSwitch:
             scrubs += 1
         return [*rest[:scrubs], PF_REFERENCE, *rest[scrubs:]]
 
-    def _pf_load(self, rules: str, *options: str, anchor: bool = False) -> None:
-        """Load filter rules from a text. With ``-R`` pfctl leaves everything
-        else alone: the translation rules and the options."""
-        where = ["-a", PF_ANCHOR_NAME] if anchor else []
-        self._run(["pfctl", *where, *options, "-R", "-f", "-"], stdin=f"{rules}\n")
+    def _pf_load(self, rules: str, *options: str) -> None:
+        """Load rules from a text. With ``-R`` pfctl leaves everything but the
+        filter rules alone: the translation rules and the options."""
+        cmd = ["pfctl", *options, "-f", "-"]
+        result = self._run(cmd, stdin=f"{rules}\n")
+        if _pf_says_error(result.stderr):
+            raise KillSwitchError(
+                f"Command {' '.join(self._full_command(cmd))} said: {_said(result.stderr)}"
+            )
+
+    def _pf_check_anchor(self, rules: str) -> None:
+        """Whether pf can read the rules. Only the exit code counts here: what
+        pfctl says with it is about one way to load them."""
+        cmd = ["pfctl", "-a", PF_ANCHOR_NAME, "-n", "-R", "-f", "-"]
+        self._run(cmd, stdin=f"{_without_options(rules)}\n")
+
+    def _pf_load_anchor(self, rules: str) -> None:
+        """Load our anchor, and make sure that the rules are there. With ``-R``
+        alone pfctl may load nothing: it wants to put like rules into a table,
+        and ``-R`` keeps it from loading one. So it is told not to, and if it
+        cannot do that, it gets the rules without ``-R``."""
+        rules = _without_options(rules)
+        needed = "block " if re.search("^block ", rules, re.MULTILINE) else ""
+        failed = []
+        for options in (["-o", "none", "-R"], []):
+            try:
+                self._pf_load(rules, "-a", PF_ANCHOR_NAME, *options)
+                if any(line.startswith(needed) for line in self._pf_rules()):
+                    return
+                failed.append(
+                    f"pfctl {' '.join([*options, '-f', '-'])}: the rules are not there afterwards"
+                )
+            except KillSwitchError as exc:
+                failed.append(str(exc).rstrip("."))
+        raise KillSwitchError(f"pf does not use the rules that were loaded: {'; '.join(failed)}")
 
     def _pf_load_main(self, rules: list[str]) -> None:
         """Load the main rule set, and make sure that nothing else changed."""
         translation = self._pf_ask("-sn").stdout
-        self._pf_load("\n".join(rules))
+        self._pf_load("\n".join(rules), "-R")
         if self._pf_ask("-sn").stdout != translation:
             self._run(["pfctl", "-N", "-f", "-"], stdin=translation)
             raise KillSwitchError("pf lost its translation rules. They were loaded again")
