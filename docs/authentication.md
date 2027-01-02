@@ -204,8 +204,7 @@ openconnect-saml --server vpn.example.com --csd-wrapper ~/bin/csd-post.sh
   gateway could be read; a warning says when it is missing. The scripts of
   `openconnect` then check the certificate of the gateway the usual way,
   which fails for a certificate your system does not trust.
-- Not supported and not tried on Windows; `openconnect` does not run the
-  script there either.
+- On Windows see [below](#host-scan-scripts-on-windows).
 - Without `--csd-wrapper` nothing runs. If the gateway names a host scan,
   one line says so.
 - The ticket and the token of the scan are secrets and are left out of
@@ -214,6 +213,51 @@ openconnect-saml --server vpn.example.com --csd-wrapper ~/bin/csd-post.sh
 This was only tried against a stand-in gateway built from the source of
 `openconnect`, with a stand-in script: not at a real gateway and not with
 Cisco's scan program.
+
+### Host scan scripts on Windows
+
+The ending of the file given with `--csd-wrapper` decides how it is
+started:
+
+- `.ps1`: with Windows PowerShell (`powershell.exe -NoProfile
+  -NonInteractive -File`), or with PowerShell 7 (`pwsh`) if only that is
+  installed. Take the arguments from `$args`, not from a `param` block:
+  the first one is empty and `-langselen` has no value. The values arrive
+  with their quotes: `$args[2]` is `"TICKET"`, and `$args[2].Trim('"')` is
+  the ticket without them.
+- `.cmd` and `.bat`: with `cmd.exe`. The empty first argument arrives as
+  `""`, and `%~3` is the ticket without its quotes.
+- Everything else, such as an `.exe`, is started directly. A `.py` or
+  `.vbs` file does not start that way on Windows.
+
+The execution policy of PowerShell applies and is not bypassed. If it
+blocks scripts, sign yours, or allow local scripts for your user with
+`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`; a downloaded script
+may also need `Unblock-File`. For a blocked script PowerShell prints its own
+error and ends with an error code, so the login goes on with the warning
+named above, and probably fails later.
+
+`cmd.exe` reads the arguments of a batch file again and could take a part of
+them for a command, so the login ends before a batch file is started if the
+ticket, the token, the group, the address or another value has anything but
+the letters `A` to `Z`, digits, spaces and `. _ : / + = - [ ]`. A group with
+an umlaut is refused as well. The path of a batch file must not have any of
+`% & ^ ! " < > |`, and the whole line for `cmd.exe` must not be longer than
+8191 characters. A `.ps1` file or a program has none of these limits.
+
+The values given to a `.ps1` file are not checked. One that hands them on to
+`cmd /c`, to a batch file or to `Invoke-Expression` lets the gateway run
+commands again.
+
+Inside a batch file `cmd.exe` puts the value of `%CSD_TOKEN%`,
+`%CSD_HOSTNAME%` or `%CSD_SHA256%` into the line before it reads the line.
+How the file uses these variables is up to its author.
+
+The script runs during the login only. `openconnect` for Windows has no
+option `--csd-wrapper`, so the option is not passed on to it there.
+
+This was only tried on one Windows machine with Windows PowerShell 5.1, with
+stand-in scripts: not at a real gateway and not with Cisco's scan program.
 
 ## Microsoft Entra ID without a browser
 
@@ -246,7 +290,11 @@ openconnect-saml connect work --headless --auth-script /usr/local/bin/my-login
 The script is called with the login address, the name of the token cookie and
 the user name. It reads the password from standard input and prints the
 token to standard output. Only `PATH` and `HOME` are set in its
-environment.
+environment, on Windows also `SYSTEMROOT`.
+
+On Windows it must be a program (`.exe`). A `.cmd` or `.bat` file is not
+started, because `cmd.exe` would cut the login address at its first `&`, and
+Windows does not start a `.ps1` or `.py` file by itself.
 
 If it fails, prints nothing or takes longer than `--timeout` (30 seconds),
 the program falls back to

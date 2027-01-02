@@ -30,6 +30,7 @@ import requests
 import structlog
 
 from openconnect_saml import once
+from openconnect_saml.host_scan import script_kind
 from openconnect_saml.redact import path_for_log, url_for_log
 
 if TYPE_CHECKING:
@@ -2047,7 +2048,8 @@ class HeadlessAuthenticator:
         newline added). The script must print the SSO token to stdout.
         Stderr is captured for logging/debugging but not parsed.
 
-        Environment is restricted to ``PATH`` and ``HOME`` only - the
+        Environment is restricted to ``PATH`` and ``HOME`` only (on
+        Windows also ``SYSTEMROOT``) - the
         script doesn't need to inherit our potentially-sensitive env
         (``REQUESTS_CA_BUNDLE``, AWS credentials, keyring tokens, …).
         Add what you need explicitly inside the script.
@@ -2058,6 +2060,13 @@ class HeadlessAuthenticator:
 
         username = self.credentials.username
         script_path = self.auth_script
+        if _os.name == "nt" and script_kind(script_path) in (".cmd", ".bat"):
+            # cmd.exe reads the arguments of a batch file again and ends the
+            # line at the first & of the address.
+            raise HeadlessAuthError(
+                f"A .cmd or .bat file cannot be used for --auth-script on Windows: {script_path!r}. "
+                "The address of the login would be cut there. Use a program (.exe) instead."
+            )
         cmd = [script_path, login_url, token_cookie_name, username]
 
         # Minimal env: PATH so common tools resolve, HOME for ssh / pass /
@@ -2067,6 +2076,9 @@ class HeadlessAuthenticator:
             "PATH": _os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
             "HOME": _os.environ.get("HOME", ""),
         }
+        if _os.name == "nt" and "SYSTEMROOT" in _os.environ:
+            # Many programs do not start on Windows without it.
+            env["SYSTEMROOT"] = _os.environ["SYSTEMROOT"]
 
         # Don't log the cmd at INFO - it contains the username (and the
         # path to the user's auth script which is itself a hint about

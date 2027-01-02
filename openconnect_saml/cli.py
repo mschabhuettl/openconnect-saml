@@ -426,7 +426,8 @@ def _add_connection_args(parser):
         help=(
             "Path to a CSD wrapper script (Cisco's hostscan / posture "
             "compliance check). Run during the login if the gateway asks "
-            "for the scan there, and forwarded to openconnect as --csd-wrapper."
+            "for the scan there, and forwarded to openconnect as --csd-wrapper, "
+            "but not on Windows."
         ),
     )
     connection_group.add_argument(

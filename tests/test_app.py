@@ -45,7 +45,7 @@ def test_run_openconnect_windows(mock_popen):
     mock_popen.return_value.stdin.write.assert_called_once_with(b"session_token")
 
 
-def _line_for_powershell(address, group=""):
+def _line_for_powershell(address, group="", **options):
     auth_info = MagicMock()
     auth_info.session_token = "session_token"
     auth_info.server_cert_hash = "ABCDEF"
@@ -56,7 +56,9 @@ def _line_for_powershell(address, group=""):
         patch("os.name", "nt"),
         patch.dict(sys.modules, {"ctypes": mock_ctypes}),
     ):
-        run_openconnect(auth_info, HostProfile(address, group, "name"), None, "4.7.00136", [])
+        run_openconnect(
+            auth_info, HostProfile(address, group, "name"), None, "4.7.00136", [], **options
+        )
     return popen.call_args[0][0][2]
 
 
@@ -147,3 +149,10 @@ def test_run_openconnect_with_csd_wrapper(mock_popen):
     cmd = mock_popen.call_args[0][0]
     assert "--csd-wrapper" in cmd
     assert "/path/to/csd.sh" in cmd
+
+
+def test_csd_wrapper_is_not_passed_on_on_windows():
+    """openconnect for Windows does not know the option and would not start."""
+    line = _line_for_powershell("vpn.example.com", csd_wrapper="C:\\scan\\csd.ps1")
+    assert line == _line_for_powershell("vpn.example.com")
+    assert "csd" not in line

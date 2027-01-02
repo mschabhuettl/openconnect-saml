@@ -98,7 +98,7 @@ See [One-time codes](authentication.md#one-time-codes-totp).
 | `--route NETWORK`, `--no-route NETWORK` | [Split tunnelling](networking.md#split-tunnelling). Can be repeated. |
 | `--kill-switch` | [Kill-switch](networking.md#kill-switch), with `--ks-allow-dns`, `--ks-allow-lan`, `--ks-no-ipv6`, `--ks-port` and `--ks-sudo` |
 | `--no-sudo` | Start `openconnect` without `sudo` or `doas`, for example with its `--script-tun` |
-| `--csd-wrapper PATH` | Script for the [host scan](authentication.md#host-scan-cisco-secure-desktop) some gateways demand: run during the login if the gateway asks for it there, and passed to `openconnect` |
+| `--csd-wrapper PATH` | Script for the [host scan](authentication.md#host-scan-cisco-secure-desktop) some gateways demand: run during the login if the gateway asks for it there, and passed to `openconnect`, but not on Windows |
 | `--useragent TEXT` | User agent `openconnect` sends. The login does not use it. |
 
 ### Local mode
