@@ -204,8 +204,7 @@ openconnect-saml --server vpn.example.com --csd-wrapper ~/bin/csd-post.sh
   gateway could be read; a warning says when it is missing. The scripts of
   `openconnect` then check the certificate of the gateway the usual way,
   which fails for a certificate your system does not trust.
-- Not supported and not tried on Windows; `openconnect` does not run the
-  script there either.
+- On Windows see [below](#host-scan-scripts-on-windows).
 - Without `--csd-wrapper` nothing runs. If the gateway names a host scan,
   one line says so.
 - The ticket and the token of the scan are secrets and are left out of
@@ -214,6 +213,38 @@ openconnect-saml --server vpn.example.com --csd-wrapper ~/bin/csd-post.sh
 This was only tried against a stand-in gateway built from the source of
 `openconnect`, with a stand-in script: not at a real gateway and not with
 Cisco's scan program.
+
+### Host scan scripts on Windows
+
+The ending of the file given with `--csd-wrapper` decides how it is
+started:
+
+- `.ps1`: with Windows PowerShell (`powershell.exe -NoProfile
+  -NonInteractive -File`), or with PowerShell 7 (`pwsh`) if only that is
+  installed. Take the arguments from `$args`, not from a `param` block:
+  the first one is empty and `-langselen` has no value.
+- `.cmd` and `.bat`: with `cmd.exe`. The empty first argument arrives as
+  `""`, and `%~3` is the ticket without its quotes.
+- Everything else, such as an `.exe`, is started directly.
+
+The execution policy of PowerShell applies and is not bypassed. If it
+blocks scripts, sign yours, or allow local scripts for your user with
+`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`; a downloaded script
+may also need `Unblock-File`. For a blocked script PowerShell prints its own
+error and ends with an error code, so the login goes on with the warning
+named above, and probably fails later.
+
+`cmd.exe` reads the arguments of a batch file again and could take a part of
+them for a command, so the login ends before a batch file is started if the
+ticket, the token, the group, the address or another value has anything but
+the letters `A` to `Z`, digits, spaces and `. _ : / + = - [ ]`. A group with
+an umlaut is refused as well. The path of a batch file must not have any of
+`% & ^ ! " < > |`. A `.ps1` file or a program has neither limit.
+
+After the login `openconnect` is handed the same path, unchanged. It gets the
+session of the finished login, so it should have no reason to run the script.
+Whether and how `openconnect` on Windows would start such a file was not
+tried.
 
 ## Microsoft Entra ID without a browser
 
