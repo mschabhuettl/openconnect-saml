@@ -138,8 +138,9 @@ def _public_key_pin(certificate):
 def script_kind(script):
     """``.ps1``, ``.cmd`` or ``.bat`` if Windows takes *script* for such a
     file, or an empty text. Windows leaves out dots and spaces at the end of
-    a name, and a name may be nothing but the ending."""
-    name = script.lower().rstrip(". ")
+    a name, a name may be nothing but the ending, and ``x.cmd\\.`` is
+    ``x.cmd``."""
+    name = os.path.abspath(script).lower().rstrip(". ")
     return next((kind for kind in (".ps1", ".cmd", ".bat") if name.endswith(kind)), "")
 
 

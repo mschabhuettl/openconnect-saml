@@ -5,6 +5,7 @@ receives is checked with real scripts, on Windows only.
 """
 
 import json
+import ntpath
 import os
 import subprocess
 import sys
@@ -129,6 +130,22 @@ def test_a_batch_file_with_an_unusual_name_goes_through_cmd_as_well(system32, tm
     assert isinstance(started(script), str) and started(script).startswith(line)
     with pytest.raises(HostScanError, match="batch file.*-group"):
         started(script, with_value("-group", "a&b"))
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [
+        ("x.cmd/.", ".cmd"),
+        ("x.cmd\\.", ".cmd"),
+        ("x.BAT\\.\\", ".bat"),
+        ("x.cmd\\sub\\..", ".cmd"),
+        ("C:\\a\\x.ps1/sub/..", ".ps1"),
+        ("x.cmd\\scan.exe", ""),
+    ],
+)
+def test_the_kind_is_that_of_the_file_the_path_ends_at(name, kind):
+    with patch.object(host_scan.os, "path", ntpath):
+        assert host_scan.script_kind(name) == kind
 
 
 @pytest.mark.parametrize(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ntpath
 import subprocess
 from unittest.mock import MagicMock, patch
 
@@ -170,7 +171,18 @@ class TestRunAuthScriptExecution:
             )
 
     @pytest.mark.parametrize(
-        "name", ["login.cmd", "LOGIN.BAT", ".cmd", "..bat", "login.cmd.", "login.bat. ."]
+        "name",
+        [
+            "login.cmd",
+            "LOGIN.BAT",
+            ".cmd",
+            "..bat",
+            "login.cmd.",
+            "login.bat. .",
+            "login.cmd/.",
+            "login.cmd\\.",
+            "login.bat\\sub\\..",
+        ],
     )
     def test_a_batch_file_is_not_started_on_windows(
         self, headless_auth_with_script, mock_auth_response, name
@@ -178,6 +190,7 @@ class TestRunAuthScriptExecution:
         headless_auth_with_script.auth_script = name
         with (
             patch("os.name", "nt"),
+            patch("os.path", ntpath),
             patch("subprocess.run") as mock_run,
             pytest.raises(HeadlessAuthError, match=r"\.cmd or \.bat file.*\(\.exe\)"),
         ):
