@@ -253,9 +253,9 @@ read it.
   through, and Linux only interfaces whose names start with `tun`,
   `utun` or `ppp`. This includes those of other programs. A tunnel with
   another name, such as `wg0`, is blocked. On both systems "traffic to
-  the VPN server" means one port: 443, or that of `--ks-port`. A port in the address of the server
-  is not used for this, and there is no setting for it in the config
-  file.
+  the VPN server" means one port: 443, or that of `--ks-port`. A port in
+  the address of the server is not used for this, and there is no
+  setting for it in the config file.
 
 ## [0.34.2] – 2027-01-01
 
