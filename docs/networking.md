@@ -64,6 +64,14 @@ Between two attempts of `--reconnect` the kill-switch stays on. If
 it is not on any more before an attempt, it is set up again, and if that fails
 the program ends with exit code 29.
 
+With `enabled = true` in `[kill_switch]` or in the section of the profile, or
+with `--kill-switch --detach`, the kill-switch stays on when the VPN ends, also
+after `disconnect`. Only the allowed traffic goes on then, and a new login can
+fail because DNS or the login page is blocked.
+`openconnect-saml killswitch disable` opens the network again. "Traffic to the
+VPN server" means one port: 443, or that of `--ks-port`. A port in the address
+of the server is not used for this.
+
 If the network is still blocked after a crash, run
 `sudo openconnect-saml killswitch disable`. It ends with an error if the
 rules could not be removed.
@@ -117,15 +125,14 @@ it stays on, and the program says so.
   have an IPv4 address, or the kill-switch is not switched on.
 
 The kill-switch was seen to block on a CI runner with macOS 26.7.3: one kind of
-machine, and a fresh pf with Apple's own rules only. No person has verified it
-on a Mac of their own. Not tried: a Mac with its own rules in `/etc/pf.conf`, a
-VPN that is up, IPv6, a long session (DHCP renewal), a new connection from
-outside that another rule lets in, macOS versions before 26.
-
-With `enabled = true` in `[kill_switch]`, or after `--detach`, the kill-switch
-stays on when the VPN ends. The machine then has no network outside the VPN,
-and a new login can fail because DNS or the login page is blocked.
-`openconnect-saml killswitch disable` opens the network again.
+machine, and a fresh pf with Apple's own rules, once with two more rules loaded
+by hand. No person has verified it on a Mac of their own. Not tried: a Mac with
+its own rules in `/etc/pf.conf`, a VPN that is up, IPv6, a long session (DHCP
+renewal), a new connection from outside that another rule lets in, macOS
+versions before 26, a connection with `--kill-switch` or `[kill_switch]`,
+`doctor` and `openconnect-saml status`, traffic to an allowed DNS server or a
+private network, and `killswitch disable` after an older version had switched
+it on.
 
 ## Proxy
 

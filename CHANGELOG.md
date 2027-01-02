@@ -14,9 +14,9 @@ who uses a kill switch: there is no connection any more if it cannot be
 set up. If you use one, read "Security" and "Changed" before you update.
 If you do not, logins and connections work as before. Two things can
 differ: what `doctor` and `status` say about the kill switch where `sudo`
-wants a password (see "Fixed"), and a config file that cannot be read now
-stops the program if it mentions `kill_switch` or if you have no right to
-read it.
+wants a password, and the exit code of `doctor` there (see "Fixed"), and
+a config file that cannot be read now stops a login if it mentions
+`kill_switch` or if you have no right to read it.
 
 ### Security
 
@@ -51,10 +51,13 @@ read it.
   update; pf stays on then. If nothing else on your Mac uses pf,
   `sudo pfctl -d` switches it off.
   From this version on the kill switch really blocks on macOS. With
-  `enabled = true` in `[kill_switch]`, or after `--detach`, it stays on
-  when the VPN ends: the Mac then has no network outside the VPN, and a
+  `enabled = true` in `[kill_switch]` or in the section of the profile,
+  or with `--kill-switch --detach`, it stays on when the VPN ends, also
+  after `disconnect`: only the traffic listed above goes on then, and a
   new login can fail because DNS or the login page is blocked.
   `openconnect-saml killswitch disable` opens the network again.
+  "Traffic to the VPN server" means one port: 443, or that of
+  `--ks-port`. A port in the address of the server is not used for this.
   "Not verified" below says on which machine this was seen and what was
   not tried.
 
@@ -73,12 +76,20 @@ read it.
   unit uses the kill switch, run the same `service install` command again,
   then `service stop` and `service start`: otherwise systemd starts it
   again every 30 seconds after this error, and each start logs in again.
-  This writes the unit anew. If you added `--kill-switch` to the unit by
-  hand, set `enabled = true` in `[kill_switch]` first: the option is gone
-  afterwards. On a machine without `ip6tables`, set `ipv6 = false` in
-  `[kill_switch]` (or install `ip6tables`) before that. An older version
-  may have left rules for IPv4 there: if you no longer want a kill switch,
-  run `openconnect-saml killswitch disable` once.
+  This writes the unit anew, without anything you added by hand. If you
+  added `--kill-switch`, set `enabled = true` in `[kill_switch]` first,
+  not in the section of a profile, and copy other `--ks-` options too.
+  For a unit of the whole system this must be in the config file of root
+  (mostly `/root/.config/openconnect-saml/config.toml`), not in your own.
+  The setting then counts for every connection with that file.
+  `--ks-port` and `--ks-sudo` have no setting: with these, leave the unit
+  as it is and add the line `RestartPreventExitStatus=29` under
+  `[Service]` by hand, then run `systemctl daemon-reload` (with `--user`
+  for a unit of your account). On a machine without `ip6tables`, set
+  `ipv6 = false` in the same section (or install `ip6tables`) before
+  that. An older version may have left rules for IPv4 there: if you no
+  longer want a kill switch, run `openconnect-saml killswitch disable`
+  once.
   `doctor` shows such units; run it with `sudo` for a unit of the whole
   system.
 - **All settings of the kill switch come from one section.** With a
@@ -116,9 +127,12 @@ read it.
   `kill_switch` is `null` with `--json`. `doctor` also said "iptables not
   installed" when only its folder was not on the `PATH`.
   This also holds if you never used the kill switch: where `sudo` wants a
-  password, `doctor` now ends with exit code 2, on macOS as well. Run it
-  with `sudo`, or adapt a script that relies on exit code 0 or on
-  `kill_switch` being `false`.
+  password, `doctor` now ends with exit code 2 (1 if a check failed), on
+  macOS as well. To ask only about the kill switch, run
+  `openconnect-saml killswitch status`, which asks for the password. With
+  `sudo`, `doctor` can find out, but it then mostly checks the config
+  file, keyring and sessions of root. Adapt a script that relies on exit
+  code 0 or on `kill_switch` being `false`.
 - `killswitch status`, `doctor` and `openconnect-saml status` said that
   the kill switch was active as soon as its chain was there, also when
   nothing was blocked because another program had removed the jump from
@@ -218,18 +232,21 @@ read it.
   was tried with stand-ins for the login and for openconnect. A systemd
   unit that ends with exit code 29 was not run under systemd. The error
   box of the `gui` window for a config file that cannot be read was not
-  tried. Nothing was tried on Windows or on a Mac by a person.
+  tried. On Windows only the automated tests were run.
 - Limits: the kill switch is set up after the login. A run that ends
   with exit code 29 because the kill switch cannot be set up has
   already logged in. (With a config file that cannot be read it ends
-  before the login.) On Linux all connections that are there already go
-  on until they end, as before. On macOS a connection that another rule of pf lets
+  before the login.) On Linux connections that are there already go on
+  until they end, and new ones from outside are answered, as before. On macOS a connection that another rule of pf lets
   through and keeps a state for goes on, as said above, and on both
   systems a rule of another program that stands before the rules of the
   kill switch and lets traffic through is not noticed: the kill switch
   is shown as active. On macOS only `utun0` to `utun15` are let through
-  as tunnels, also those of other programs, and "traffic to the VPN
-  server" means its port only.
+  as tunnels. Tunnels of other programs are let through as well, on
+  both systems. On both systems "traffic to the VPN server" means one
+  port: 443, or that of `--ks-port`. A port in the address of the server
+  is not used for this, and there is no setting for it in the config
+  file.
 
 ## [0.34.2] – 2027-01-01
 
