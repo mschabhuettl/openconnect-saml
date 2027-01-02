@@ -347,8 +347,12 @@ phase_1() {
         snapshot
         more
         measure 1
-        killswitch enable --server "$ALLOWED"
+        killswitch enable --server "$ALLOWED" --ks-allow-dns 192.0.2.53
         expect 0 "phase 1: a second enable"
+        echo "[anchor]"
+        sudo pfctl -a "$ANCHOR" -sr 2>/dev/null | tee "$DIR/second"
+        grep -qF 192.0.2.53 "$DIR/second" ||
+            problem "phase 1: a second enable did not replace the rules"
         other=$(reach "https://$OTHER/")
         echo "after the second enable: other address $other"
         [ "$other" = "not reached" ] ||
