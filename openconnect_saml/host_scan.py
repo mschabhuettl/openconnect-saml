@@ -38,6 +38,8 @@ PAUSE = 1
 # than these a gateway could have a command of its own run.
 BATCH_VALUE = re.compile(r"[A-Za-z0-9 ._:/+=\[\]-]*")
 BATCH_PATH = re.compile(r'[^%&^!"<>|\x00-\x1f]*')
+# The longest line cmd.exe takes
+CMD_LINE = 8191
 
 
 class HostScanError(Exception):
@@ -188,7 +190,13 @@ def _to_start(argv, env):
     # the quotes of the values are the quotes it needs. With /s it takes away
     # the outer pair only; /d and /v:off keep settings of the user out of it.
     line = " ".join([f'"{script}"', '""', *argv[2:]])
-    return f'"{cmd}" /d /e:on /v:off /s /c "{line}"'
+    line = f'"{cmd}" /d /e:on /v:off /s /c "{line}"'
+    if len(line) > CMD_LINE:
+        raise HostScanError(
+            f"{failed}: it is a batch file, and the values of the gateway are too long "
+            "for cmd.exe. Use a .ps1 file or a program instead."
+        )
+    return line
 
 
 async def run_host_scan(session, vpn_url, scan, script, probe, group="", timeout=30):

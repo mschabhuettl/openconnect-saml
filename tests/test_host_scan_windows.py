@@ -273,6 +273,15 @@ def test_a_path_with_a_sign_cmd_may_act_on_is_refused_for_a_batch_file(system32,
         started(path)
 
 
+def test_a_batch_file_gets_no_line_that_is_too_long_for_cmd(system32, tmp_path):
+    script = made(tmp_path, "scan.cmd")
+    room = 8191 - len(started(script, with_value("-ticket", "")))
+    assert len(started(script, with_value("-ticket", "A" * room))) == 8191
+    with pytest.raises(HostScanError, match="batch file.*too long") as caught:
+        started(script, with_value("-ticket", "A" * (room + 1)))
+    assert "AAA" not in str(caught.value)
+
+
 def test_the_scan_starts_what_was_made_for_the_script(system32, tmp_path):
     script = made(tmp_path, "scan.cmd")
     with patch.object(host_scan.subprocess, "run") as run:
