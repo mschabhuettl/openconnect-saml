@@ -68,9 +68,9 @@ With `enabled = true` in `[kill_switch]` or in the section of the profile, or
 with `--kill-switch --detach`, the kill-switch stays on when the VPN ends, also
 after `disconnect`. Only the allowed traffic goes on then, and a new login can
 fail because DNS or the login page is blocked.
-`openconnect-saml killswitch disable` opens the network again. "Traffic to the
-VPN server" means one port: 443, or that of `--ks-port`. A port in the address
-of the server is not used for this.
+`openconnect-saml killswitch disable` opens the network again. Of the VPN
+server only one port is allowed: 443, or that of `--ks-port`. A port in the
+address of the server is not used for this.
 
 If the network is still blocked after a crash, run
 `sudo openconnect-saml killswitch disable`. It ends with an error if the

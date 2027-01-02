@@ -12,11 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 A security fix for the kill switch on macOS, and a change for everybody
 who uses a kill switch: there is no connection any more if it cannot be
 set up. If you use one, read "Security" and "Changed" before you update.
-If you do not, logins and connections work as before. Two things can
+If you do not, logins and connections work as before. Three things can
 differ: what `doctor` and `status` say about the kill switch where `sudo`
-wants a password, and the exit code of `doctor` there (see "Fixed"), and
-a config file that cannot be read now stops a login if it mentions
-`kill_switch` or if you have no right to read it.
+wants a password, the exit code of `doctor` there (see "Fixed"), and a
+config file that cannot be read: it now stops a login, and commands that
+save settings, if it mentions `kill_switch` or if you have no right to
+read it.
 
 ### Security
 
@@ -78,17 +79,23 @@ a config file that cannot be read now stops a login if it mentions
   again every 30 seconds after this error, and each start logs in again.
   This writes the unit anew, without anything you added by hand. If you
   added `--kill-switch`, set `enabled = true` in `[kill_switch]` first,
-  not in the section of a profile, and copy other `--ks-` options too.
+  not in the section of a profile, and copy other `--ks-` options too
+  (`--ks-allow-dns` is `dns_servers`, `--ks-allow-lan` is
+  `allow_lan = true`, `--ks-no-ipv6` is `ipv6 = false`).
   For a unit of the whole system this must be in the config file of root
   (mostly `/root/.config/openconnect-saml/config.toml`), not in your own.
-  The setting then counts for every connection with that file.
-  `--ks-port` and `--ks-sudo` have no setting: with these, leave the unit
-  as it is and add the line `RestartPreventExitStatus=29` under
-  `[Service]` by hand, then run `systemctl daemon-reload` (with `--user`
-  for a unit of your account). On a machine without `ip6tables`, set
-  `ipv6 = false` in the same section (or install `ip6tables`) before
-  that. An older version may have left rules for IPv4 there: if you no
-  longer want a kill switch, run `openconnect-saml killswitch disable`
+  The setting then counts for every connection with that file, except
+  for a profile with its own section. `--socks` and `--forward` do not
+  work with it.
+  `--ks-port` and `--ks-sudo` have no setting: with these, do not install
+  the unit again. Add the line `RestartPreventExitStatus=29` under
+  `[Service]` by hand, and also the line `RestartPreventExitStatus=27` if
+  it is not there (units from before 0.29.2), then run
+  `systemctl daemon-reload` (with `--user` for a unit of your account).
+  On a machine without `ip6tables`, set `ipv6 = false` in `[kill_switch]`
+  of that file (or install `ip6tables`) before you start the unit again.
+  An older version may have left rules for IPv4 there: if you no longer
+  want a kill switch, run `openconnect-saml killswitch disable`
   once.
   `doctor` shows such units; run it with `sudo` for a unit of the whole
   system.
@@ -237,14 +244,16 @@ a config file that cannot be read now stops a login if it mentions
   with exit code 29 because the kill switch cannot be set up has
   already logged in. (With a config file that cannot be read it ends
   before the login.) On Linux connections that are there already go on
-  until they end, and new ones from outside are answered, as before. On macOS a connection that another rule of pf lets
-  through and keeps a state for goes on, as said above, and on both
+  until they end, and new ones from outside are answered, as before. On
+  macOS a connection that another rule of pf lets through and keeps a
+  state for goes on, as said above, and on both
   systems a rule of another program that stands before the rules of the
   kill switch and lets traffic through is not noticed: the kill switch
-  is shown as active. On macOS only `utun0` to `utun15` are let through
-  as tunnels. Tunnels of other programs are let through as well, on
-  both systems. On both systems "traffic to the VPN server" means one
-  port: 443, or that of `--ks-port`. A port in the address of the server
+  is shown as active. As tunnels, macOS lets only `utun0` to `utun15`
+  through, and Linux only interfaces whose names start with `tun`,
+  `utun` or `ppp`. This includes those of other programs. A tunnel with
+  another name, such as `wg0`, is blocked. On both systems "traffic to
+  the VPN server" means one port: 443, or that of `--ks-port`. A port in the address of the server
   is not used for this, and there is no setting for it in the config
   file.
 
