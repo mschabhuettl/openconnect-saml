@@ -1694,6 +1694,14 @@ def _force_utf8_streams() -> None:
 
 
 def main():
+    try:
+        return _main()
+    except config.UnreadableConfigError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+
+def _main():
     _force_utf8_streams()
     _configure_default_logging()
     sys.excepthook = show_uncaught

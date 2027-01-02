@@ -19,7 +19,7 @@ import sys
 
 import pytest
 
-from openconnect_saml import killswitch
+from openconnect_saml import app, killswitch
 from openconnect_saml.killswitch import CHAIN_NAME, KillSwitch, KillSwitchConfig, KillSwitchError
 
 TOOLS = ("iptables", "ip6tables")
@@ -240,6 +240,16 @@ def test_only_the_rules_for_ipv4_are_there(capsys):
     code, out = _status(capsys)
     assert code == 0
     assert "Kill-switch: ACTIVE for IPv4, IPv6 is not blocked" in out
+
+
+def test_rules_for_ipv6_that_are_gone_are_set_up_again_before_the_next_attempt():
+    switch = _switch()
+    switch.enable()
+    before = _rules()
+    for command in (("-D", "OUTPUT", "-j", CHAIN_NAME), ("-F", CHAIN_NAME), ("-X", CHAIN_NAME)):
+        _tool("ip6tables", *command)
+    assert app._keep_killswitch(switch) is None
+    assert _rules() == before
 
 
 def test_only_the_rules_for_ipv6_are_left(capsys):

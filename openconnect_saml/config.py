@@ -69,39 +69,63 @@ def config_path() -> Path:
 # Set by ``load`` when the config file exists but could not be read, so that
 # ``save`` keeps it as a backup instead of silently replacing it.
 _unreadable_path: Path | None = None
+# Whether that file may ask for a kill switch: it is then not replaced at all.
+_unreadable_kill_switch = False
+
+
+class UnreadableConfigError(Exception):
+    """Raised instead of replacing a file that may ask for a kill switch."""
 
 
 def load():
-    global _unreadable_path
+    global _unreadable_path, _unreadable_kill_switch
     path = _read_path()
     if path is None or not path.exists():
+        _unreadable_path = None
         return Config()
-    with path.open() as config_file:
-        try:
-            loaded = Config.from_dict(toml.load(config_file))
-            _unreadable_path = None
-            return loaded
-        except Exception as exc:
-            _unreadable_path = path
-            reason = describe_config_error(exc)
+    text = None
+    try:
+        with path.open() as config_file:
+            text = config_file.read()
+        loaded = Config.from_dict(toml.loads(text))
+        _unreadable_path = None
+        return loaded
+    except Exception as exc:
+        _unreadable_path = path
+        _unreadable_kill_switch = _mentions_kill_switch(path, text)
+        reason = describe_config_error(exc)
     # Outside the except block, so that the original error, which can quote
     # values from the file, is not attached to the log record.
     logger.error(
-        "Could not load configuration file, continuing without it. "
-        "The file is left untouched; if new settings are saved it is "
-        "kept next to them with the suffix .unreadable",
+        "Could not load configuration file, continuing without it. The file is left untouched"
+        + (
+            ""
+            if _unreadable_kill_switch
+            else "; if new settings are saved it is kept next to them with the suffix .unreadable"
+        ),
         path=str(path),
         error=reason,
     )
     return Config()
 
 
-def unreadable_mentions(word: str) -> Path | None:
-    """The config file, if the last ``load`` could not read it and its text
-    has this word."""
-    if _unreadable_path and word in _unreadable_path.read_text(errors="replace"):
-        return _unreadable_path
-    return None
+def _mentions_kill_switch(path: Path, text: str | None) -> bool:
+    if text is None:  # wrong encoding, or no right to read it
+        try:
+            text = path.read_text(errors="replace")
+        except OSError:
+            return True
+    return "kill_switch" in text
+
+
+def check_replaceable() -> None:
+    """Raise if the last ``load`` could not read a file that may ask for a
+    kill switch. The next connection would find a new file without it."""
+    if _unreadable_path and _unreadable_kill_switch:
+        raise UnreadableConfigError(
+            f"The configuration file {_unreadable_path} could not be read, and it may ask for a "
+            "kill switch. Correct it first: 'openconnect-saml config validate' shows what is wrong"
+        )
 
 
 def save(config):
@@ -111,6 +135,7 @@ def save(config):
     writing never leaves a truncated configuration behind.
     """
     global _unreadable_path
+    check_replaceable()
     path = Path(os.path.realpath(_write_path()))  # keep a symlinked config a symlink
     tmp = path.with_name(path.name + ".tmp")
     try:

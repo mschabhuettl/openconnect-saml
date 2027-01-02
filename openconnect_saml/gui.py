@@ -357,6 +357,12 @@ class ProfileGui:
         names = sorted(self.profiles_map)
         self._populate_profile_tree(names)
 
+    def _save(self, cfg):
+        try:
+            config.save(cfg)
+        except config.UnreadableConfigError as exc:
+            messagebox.showerror("openconnect-saml", str(exc))
+
     def add_profile(self):
         dlg = ProfileDialog(self.root)
         if not dlg.result:
@@ -373,7 +379,7 @@ class ProfileGui:
                 "totp_source": dlg.result["totp_source"],
             }
         cfg.add_profile(dlg.result["name"], data)
-        config.save(cfg)
+        self._save(cfg)
         self.refresh_profiles()
 
     def edit_profile(self):
@@ -397,7 +403,7 @@ class ProfileGui:
                 "totp_source": dlg.result["totp_source"],
             }
         cfg.add_profile(name, data)
-        config.save(cfg)
+        self._save(cfg)
         self.refresh_profiles()
 
     def delete_profile(self):
@@ -413,7 +419,7 @@ class ProfileGui:
         cfg.remove_profile(name)
         if cfg.active_profile == name:
             cfg.active_profile = None
-        config.save(cfg)
+        self._save(cfg)
         self.refresh_profiles()
 
     def connect(self):

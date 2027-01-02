@@ -1,5 +1,7 @@
 """``connect`` with a kill switch: without it there is no connection."""
 
+import contextlib
+import os
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -17,7 +19,7 @@ ON = {"enabled": True}
 def _connect(*argv, config=None, enable=None, openconnect=(0,), later=None):
     """Run ``connect work`` up to the kill switch and openconnect, which are
     stand-ins. Returns the exit code, what happened in turn, and the log.
-    ``enable`` is the error of the first time the kill switch is switched on,
+    ``later`` can also be a state. ``enable`` is the error of the first time the kill switch is switched on,
     or a list with one for each time. ``later`` is what the kill switch says
     about itself after that: an error, or whether it is on."""
     cfg = Config.from_dict({"profiles": {"work": {"server": "vpn.example.com"}}, **(config or {})})
@@ -43,7 +45,8 @@ def _connect(*argv, config=None, enable=None, openconnect=(0,), later=None):
     def status(self):
         if isinstance(later, Exception):
             raise later
-        return {"state": "off" if later is False else "on", "active": later is not False}
+        state = later if isinstance(later, str) else "off" if later is False else "on"
+        return {"state": state, "active": state in ("on", "ipv4")}
 
     async def login(args, cfg):
         return MagicMock(), MagicMock(vpn_url="https://vpn.example.com")
@@ -113,6 +116,14 @@ def test_a_kill_switch_that_is_gone_is_set_up_again_before_the_next_attempt(late
     assert happened == ["enable", "openconnect", "pause", "enable", "openconnect", "disable"]
 
 
+@pytest.mark.parametrize("asked", [True, False])
+def test_rules_for_ipv6_that_are_gone_are_set_up_again_if_asked_for(asked):
+    argv = ["--kill-switch", "--reconnect", *([] if asked else ["--ks-no-ipv6"])]
+    code, happened, _, _ = _connect(*argv, openconnect=(1, 0), later="ipv4")
+    assert code == 0
+    assert happened.count("enable") == (2 if asked else 1)
+
+
 @pytest.mark.parametrize("error", [KillSwitchError("not today"), OSError("not today")])
 def test_no_further_attempt_without_the_kill_switch(error):
     code, happened, logs, _ = _connect(
@@ -179,9 +190,10 @@ def test_all_settings_come_from_the_section_that_switches_it_on(argv, config, ex
 def command_line(tmp_path, monkeypatch):
     """Run the program with these arguments and this config file."""
 
-    def run(text, *argv):
+    def run(text, *argv, save=False, mode=0o600):
         file = tmp_path / "config.toml"
         file.write_text(text)
+        file.chmod(mode)
         monkeypatch.setenv("OPENCONNECT_SAML_CONFIG", str(file))
         monkeypatch.setattr(config_module, "_unreadable_path", None)
         monkeypatch.setattr("sys.argv", ["openconnect-saml", *argv])
@@ -191,7 +203,7 @@ def command_line(tmp_path, monkeypatch):
             patch.object(app, "_run", login),
             patch.object(app, "configure_logger"),
             patch.object(app, "run_openconnect", return_value=0) as openconnect,
-            patch.object(app.config, "save"),
+            contextlib.nullcontext() if save else patch.object(app.config, "save"),
         ):
             code = cli.main()
         return code, login.called or openconnect.called
@@ -224,10 +236,54 @@ def test_another_file_that_cannot_be_read_is_left_out_as_before(command_line):
     assert (code, connected) == (0, True)
 
 
-def test_a_login_alone_needs_no_kill_switch(command_line, capsys):
-    text = "[kill_switch]\nenabled = true\nnot_known = 1\n"
-    code, connected = command_line(text, *CONNECT, "--authenticate", "json")
-    assert (code, connected) == (0, True)
+UNREADABLE = "[kill_switch]\nenabled = true\nnot_known = 1\n"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [*CONNECT, "--authenticate", "json"],
+        ["profiles", "add", "lab", "--server", "lab.example.com"],
+        ["setup"],
+    ],
+)
+def test_no_command_replaces_a_file_that_may_ask_for_a_kill_switch(
+    command_line, tmp_path, capfd, monkeypatch, argv
+):
+    """Else the next connection would find a file without the kill switch."""
+    monkeypatch.setattr("builtins.input", lambda *_: pytest.fail("asked for an answer"))
+    code, logged_in = command_line(UNREADABLE, *argv, save=True)
+    assert code == (29 if argv[0] == "connect" else 1)
+    assert not logged_in
+    assert "config validate" in capfd.readouterr().err.splitlines()[-1]
+    assert (tmp_path / "config.toml").read_text() == UNREADABLE
+    assert not (tmp_path / "config.toml.unreadable").exists()
+    assert command_line(UNREADABLE, *CONNECT)[0] == 29
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="needs file modes")
+def test_a_file_without_the_right_to_read_it_may_ask_for_a_kill_switch(
+    command_line, tmp_path, capfd
+):
+    (tmp_path / "config.toml").touch()
+    code, connected = command_line(UNREADABLE, *CONNECT, mode=0o200)
+    assert (code, connected) == (29, False)
+    err = capfd.readouterr().err
+    assert "Permission denied" in err
+    assert "Traceback" not in err
+
+
+@pytest.mark.parametrize(("ipv6", "system"), [(True, "Linux"), (False, "Linux"), (False, "Darwin")])
+def test_the_log_says_what_is_blocked(ipv6, system):
+    args = cli.create_argparser().parse_args(["connect", *([] if ipv6 else ["--ks-no-ipv6"])])
+    with (
+        patch("openconnect_saml.killswitch.KillSwitch.enable"),
+        patch("openconnect_saml.killswitch.platform.system", return_value=system),
+        capture_logs() as logs,
+    ):
+        app._setup_killswitch(args, Config(), MagicMock(vpn_url="https://192.0.2.1"))
+    all_of_it = ipv6 or system == "Darwin"
+    assert ("IPv6 is not blocked" in logs[-1]["event"]) is not all_of_it
 
 
 @pytest.mark.parametrize("where", ["top", "profile"])

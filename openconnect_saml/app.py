@@ -148,14 +148,14 @@ def run(args):
             handle_error(on_error_cmd, rc)
         return rc
 
-    connects = not (args.authenticate or getattr(args, "reset_credentials", False))
-    if connects and (unreadable := config.unreadable_mentions("kill_switch")):
-        logger.error(
-            f"The configuration file {unreadable} could not be read. The kill switch it may "
-            "ask for cannot be set up, so no connection was made. To see what is wrong: "
-            "openconnect-saml config validate"
-        )
+    try:
+        # Also for a login alone: it would save the settings in the end.
+        config.check_replaceable()
+    except config.UnreadableConfigError as exc:
+        logger.error(f"No login was started and no connection was made. {exc}")
         return _bail(EXIT_NO_KILL_SWITCH)
+
+    connects = not (args.authenticate or getattr(args, "reset_credentials", False))
     if connects and (running := _running_session(args)):
         logger.error(
             f"'{running.profile}' is already connected (process {running.pid}). End it first "
@@ -458,7 +458,7 @@ def _login_and_connect(args, cfg, local, _bail):
 
 def _setup_killswitch(args, cfg, selected_profile):
     """Build a KillSwitch instance and enable it. Raises if that fails."""
-    from openconnect_saml.killswitch import KillSwitch, KillSwitchConfig
+    from openconnect_saml.killswitch import KillSwitch, KillSwitchConfig, _backend_name
 
     section = _kill_switch_section(args, cfg)
     dns_servers: list[str] = list(getattr(args, "ks_allow_dns", None) or [])
@@ -478,7 +478,10 @@ def _setup_killswitch(args, cfg, selected_profile):
 
     ks = KillSwitch(ks_config)
     ks.enable()
-    logger.info("Kill-switch active - traffic locked to VPN")
+    if ipv6 or _backend_name() == "pf":
+        logger.info("Kill-switch active - traffic locked to VPN")
+    else:
+        logger.info("Kill-switch active - IPv4 traffic locked to VPN, IPv6 is not blocked")
     return ks
 
 
@@ -486,7 +489,8 @@ def _keep_killswitch(killswitch) -> str | None:
     """Before another attempt: set the kill switch up again if it is not on
     any more, or if that is not known. Returns the reason if it fails."""
     try:
-        if killswitch.status()["active"]:
+        # Without rules for IPv6 it is on only if none were asked for.
+        if killswitch.status()["state"] in ("on", None if killswitch.config.ipv6 else "ipv4"):
             return None
         logger.warning("The kill switch is not on any more, setting it up again")
     except (KillSwitchError, OSError) as exc:
