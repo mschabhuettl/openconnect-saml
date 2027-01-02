@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import enum
 import os
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -115,7 +116,7 @@ def _mentions_kill_switch(path: Path, text: str | None) -> bool:
             text = path.read_text(errors="replace")
         except OSError:
             return True
-    return "kill_switch" in text
+    return bool(re.search("kill.?switch", text, re.IGNORECASE))
 
 
 def check_replaceable() -> None:

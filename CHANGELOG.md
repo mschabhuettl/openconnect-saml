@@ -105,10 +105,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is `true` for `on` and `ipv4`.
 - A config file that could not be read was left out with an error in the
   log, and `--server` connected without the kill switch that the file asked
-  for. If such a file mentions `kill_switch`, or may not be read at all, the
-  program now ends with exit code 29 before the login, also with
-  `--authenticate`. (`connect NAME` does not find the profile then and ends
-  with exit code 1, as before.) What to do: correct the file;
+  for. If such a file mentions `kill_switch`, also with another spelling such
+  as `kill-switch`, or may not be read at all, the program now ends with
+  exit code 29 before the login, also with `--authenticate`. (`connect NAME`
+  does not find the profile then and ends with exit code 1, as before.) What
+  to do: correct the file;
   `openconnect-saml config validate` shows the error.
 - Such a file was also replaced by a new one without the kill switch when
   settings were saved, for example by `profiles add`, `setup` or a login, and
@@ -117,6 +118,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and replaced as before.
 - A config file without the right to read it ended in a traceback. It is now
   treated as a file that cannot be read.
+- `config validate` ended in a traceback for a config file that is not UTF-8
+  text. It now says so and names the line.
 - `--reconnect` did not notice when the kill switch was gone, for example
   because another program had flushed the firewall. It now looks before each
   attempt and sets it up again, also when only the rules for IPv6 are gone.

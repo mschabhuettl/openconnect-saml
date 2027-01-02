@@ -261,6 +261,12 @@ def test_no_command_replaces_a_file_that_may_ask_for_a_kill_switch(
     assert command_line(UNREADABLE, *CONNECT)[0] == 29
 
 
+@pytest.mark.parametrize("name", ["kill-switch", "Kill_Switch", "killswitch", "kill switch"])
+def test_a_section_with_a_misspelled_name_may_ask_for_a_kill_switch(command_line, name):
+    text = f"[{name}]\nenabled = true\n"
+    assert command_line(text, *CONNECT) == (29, False)
+
+
 @pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="needs file modes")
 def test_a_file_without_the_right_to_read_it_may_ask_for_a_kill_switch(
     command_line, tmp_path, capfd
