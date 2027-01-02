@@ -30,8 +30,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   started through `cmd.exe` by the program itself. `cmd.exe` can take a
   part of a value from the gateway for a command, so such a file is not
   started if a value has signs other than a few harmless ones; the login
-  then ends with a message. See
+  then ends with a message. The file now receives its values as `"T"`
+  where it received `\"T\"` before, so a wrapper that worked around the
+  backslashes must be changed. See
   [Host scan scripts on Windows](docs/authentication.md#host-scan-scripts-on-windows).
+- On Windows `--auth-script` does not take a `.cmd` or `.bat` file any
+  more: `cmd.exe` cuts the address of the login at its first `&`. The
+  log says so, and the login goes on as after any other failure of the
+  script. Use a program (`.exe`) instead.
 
 ### Not verified
 

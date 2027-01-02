@@ -241,6 +241,10 @@ the letters `A` to `Z`, digits, spaces and `. _ : / + = - [ ]`. A group with
 an umlaut is refused as well. The path of a batch file must not have any of
 `% & ^ ! " < > |`. A `.ps1` file or a program has neither limit.
 
+Inside a batch file `cmd.exe` puts the value of `%CSD_TOKEN%`,
+`%CSD_HOSTNAME%` or `%CSD_SHA256%` into the line before it reads the line.
+How the file uses these variables is up to its author.
+
 After the login `openconnect` is handed the same path, unchanged. It gets the
 session of the finished login, so it should have no reason to run the script.
 Whether and how `openconnect` on Windows would start such a file was not
@@ -278,6 +282,10 @@ The script is called with the login address, the name of the token cookie and
 the user name. It reads the password from standard input and prints the
 token to standard output. Only `PATH` and `HOME` are set in its
 environment.
+
+On Windows it must be a program (`.exe`). A `.cmd` or `.bat` file is not
+started, because `cmd.exe` would cut the login address at its first `&`, and
+Windows does not start a `.ps1` or `.py` file by itself.
 
 If it fails, prints nothing or takes longer than `--timeout` (30 seconds),
 the program falls back to
