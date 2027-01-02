@@ -1,4 +1,5 @@
 import platform
+import re
 import shlex
 import subprocess
 import sys
@@ -42,6 +43,59 @@ def test_run_openconnect_windows(mock_popen):
     expected_command = ["powershell.exe", "-Command", shlex.join(openconnect_args)]
     mock_popen.assert_called_once_with(expected_command, stdin=subprocess.PIPE)
     mock_popen.return_value.stdin.write.assert_called_once_with(b"session_token")
+
+
+def _line_for_powershell(address, group=""):
+    auth_info = MagicMock()
+    auth_info.session_token = "session_token"
+    auth_info.server_cert_hash = "ABCDEF"
+    mock_ctypes = MagicMock()
+    mock_ctypes.windll.shell32.IsUserAnAdmin.return_value = True
+    with (
+        patch("subprocess.Popen") as popen,
+        patch("os.name", "nt"),
+        patch.dict(sys.modules, {"ctypes": mock_ctypes}),
+    ):
+        run_openconnect(auth_info, HostProfile(address, group, "name"), None, "4.7.00136", [])
+    return popen.call_args[0][0][2]
+
+
+@pytest.mark.parametrize(
+    "address, group",
+    [
+        ("https://192.0.2.1/x'--script=//192.0.2.1/s/a.js", ""),
+        ("https://u'--script=a.js'@192.0.2.1/", "g"),
+        ("https://192.0.2.1/x,--script=a.js", ""),
+        ("https://192.0.2.1/", "g\u2019;calc.exe;\u2018"),
+        ("https://192.0.2.1/", 'g" --script=a.js "'),
+        ("https://192.0.2.1/", "g --script=a.js"),
+        ("https://192.0.2.1/", "g`n--script=a.js"),
+        ("https://192.0.2.1/", "g;calc.exe"),
+        ("https://192.0.2.1/", "$(calc.exe)"),
+    ],
+)
+def test_the_address_cannot_add_to_the_line_for_powershell(address, group):
+    """On Windows the line goes through PowerShell: an address from a
+    redirect or a group from a profile file must stay one argument."""
+    line = _line_for_powershell(address, group)
+    rest = line.split(" --servercert ABCDEF ", 1)[1]
+    # One bare word, of signs that mean nothing to PowerShell or to the
+    # way Windows splits a command line.
+    assert re.fullmatch(r"[A-Za-z0-9:/@+=%._-]+|'[A-Za-z0-9:/?#\[\]@&+=%._~-]+'", rest)
+
+
+def test_an_ordinary_address_stays_as_it_is_in_the_line_for_powershell():
+    line = _line_for_powershell("https://vpn.example.com:8443/+webvpn+/index.html?a=1&b=2")
+    assert line.endswith(" https://vpn.example.com:8443/+webvpn+/index.html")
+    assert _line_for_powershell("https://192.0.2.1/", "a&b~c").endswith(
+        " 'https://192.0.2.1/a&b~c'"
+    )
+    assert _line_for_powershell("vpn.example.com", "group").endswith(
+        " https://vpn.example.com/group"
+    )
+    assert _line_for_powershell("https://[2001:db8::1]/g%20h").endswith(
+        " 'https://[2001:db8::1]/g%20h'"
+    )
 
 
 @patch("subprocess.Popen")

@@ -1,0 +1,56 @@
+name: Kill switch on macOS
+
+# Shows what the kill switch does on macOS with the real pf: which rules are
+# loaded, whether pf is on, and whether a connection to an address that is
+# not the allowed server really fails.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - openconnect_saml/killswitch.py
+      - tests/integration/killswitch_macos.sh
+      - .github/workflows/killswitch-macos.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pf:
+    name: Kill switch with real pf
+    runs-on: macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install from source
+        run: pip install .
+
+      - name: Enable, look, disable
+        timeout-minutes: 5
+        run: bash tests/integration/killswitch_macos.sh
+
+      # First, and apart from the next step: it asks neither pf nor the
+      # network, so it cannot hang, and the log is safe if the next one does.
+      - name: Show the log of each phase
+        if: always()
+        run: |
+          cat "$RUNNER_TEMP"/killswitch/*.log || true
+          cat "$RUNNER_TEMP"/killswitch/problems || true
+
+      - name: Switch off whatever is left
+        if: always()
+        timeout-minutes: 1
+        run: |
+          sudo pkill -9 pfctl || true
+          sudo pfctl -d || true
+          sudo pfctl -f /etc/pf.conf || true
+          sudo pfctl -a openconnect-saml-killswitch -F rules || true
+          sudo pfctl -a openconnect-saml-test -F rules || true
+          sudo pfctl -sr || true

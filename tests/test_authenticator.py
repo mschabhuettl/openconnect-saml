@@ -296,6 +296,77 @@ class TestParseAuthResponse:
         assert result.server_cert_hash == "abc123"
         assert result.auth_message == "Welcome"
 
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "abc123",
+            "0123456789ABCDEF0123456789ABCDEF01234567",
+            "sha256:0123abcd",
+            "pin-sha256:ab+/cd==",
+            "sha1:0123456789abcdef0123456789abcdef01234567",
+            "sha256:" + "0123456789abcdef" * 4,
+            ":".join(["AB"] * 32),
+            "0123456789012345678901234567890123456789",
+            "12345678901234567890E1234567890123456789",
+        ],
+    )
+    def test_parse_complete_takes_a_certificate_hash(self, value):
+        from openconnect_saml.authenticator import parse_auth_complete_response
+
+        xml = self._xml_from_string(
+            '<config-auth type="complete"><auth id="success"><message>m</message></auth>'
+            "<session-token>S</session-token><config><vpn-base-config>"
+            f"<server-cert-hash>{value}</server-cert-hash>"
+            "</vpn-base-config></config></config-auth>"
+        )
+        assert parse_auth_complete_response(xml).server_cert_hash == value
+
+    def test_parse_complete_takes_a_certificate_hash_on_a_line_of_its_own(self):
+        from openconnect_saml.authenticator import parse_auth_complete_response
+
+        xml = self._xml_from_string(
+            '<config-auth type="complete"><auth id="success"><message>m</message></auth>'
+            "<session-token>S</session-token><config><vpn-base-config>"
+            "<server-cert-hash>\n  ABC123\n</server-cert-hash>"
+            "</vpn-base-config></config></config-auth>"
+        )
+        assert parse_auth_complete_response(xml).server_cert_hash == "ABC123"
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "x';calc.exe;'",
+            "x\u2019;calc.exe;\u2018",
+            "abc 123",
+            "abc\n123",
+            "a$(b)",
+            "a`b",
+            "a&amp;b",
+            "a|b",
+            'a"b',
+            "--script=x",
+            "",
+            "a" * 201,
+        ],
+    )
+    def test_parse_complete_refuses_what_is_not_a_certificate_hash(self, value):
+        """The value goes on the command line of openconnect, on Windows
+        through PowerShell, so nothing but the signs of a hash may pass."""
+        from openconnect_saml.authenticator import (
+            AuthResponseError,
+            parse_auth_complete_response,
+        )
+
+        xml = self._xml_from_string(
+            '<config-auth type="complete"><auth id="success"><message>m</message></auth>'
+            "<session-token>S</session-token><config><vpn-base-config>"
+            f"<server-cert-hash>{value}</server-cert-hash>"
+            "</vpn-base-config></config></config-auth>"
+        )
+        with pytest.raises(AuthResponseError) as caught:
+            parse_auth_complete_response(xml)
+        assert "calc" not in str(caught.value)
+
     def test_parse_complete_banner(self):
         """parse_auth_complete_response uses banner when message absent."""
         from openconnect_saml.authenticator import (

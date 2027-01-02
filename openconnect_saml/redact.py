@@ -32,6 +32,9 @@ def describe_config_error(exc: Exception) -> str:
     """
     if isinstance(exc, toml.TomlDecodeError):
         return f"not valid TOML, see line {exc.lineno}"
+    if isinstance(exc, UnicodeDecodeError):
+        line = exc.object[: exc.start].count(b"\n") + 1
+        return f"not UTF-8 text, see line {line}"
     if isinstance(exc, (TypeError, OSError)):
         return str(exc)
     return f"a setting has an invalid value ({type(exc).__name__})"

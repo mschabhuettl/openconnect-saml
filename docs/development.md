@@ -28,6 +28,11 @@ against a small fake gateway.
 CI runs them on Linux with Python 3.10 to 3.15 and on Windows with 3.12.
 Coverage must stay at 73 % or more.
 
+`tests/integration/test_killswitch_real_rules.py` puts in and removes real
+iptables rules. It runs only as root in a network namespace of its own and
+is skipped everywhere else. The command is at the top of the file; CI runs
+it in the workflow "Integration Test".
+
 `tests/test_chrome_login_pages.py` runs the login of `--browser chrome` in
 a real Chromium against pages served from your machine. It needs the
 `chrome` extra and `playwright install chromium`, takes about three
@@ -65,6 +70,13 @@ request: a failure there means something outside the repository changed.
 | `killswitch.py` | iptables and pf rules |
 | `redact.py` | Keeps secrets out of messages and logs |
 | `gui.py`, `interactive_tui.py` | Graphical and terminal interface |
+
+## Kill-switch on macOS
+
+`tests/integration/killswitch_macos.sh` tries the kill-switch with the real pf
+of a Mac. It is for a machine that can be thrown away: it may cut the network
+for a minute. The workflow `.github/workflows/killswitch-macos.yml` runs it for
+pull requests that change `killswitch.py`, and by hand.
 
 ## Releases
 

@@ -68,7 +68,12 @@ More settings: [profiles](profiles.md#in-the-config-file),
 [kill-switch](networking.md#kill-switch).
 
 If the file contains an error or an unknown setting, the program reports it
-and continues without the file.
+and continues without the file. If the file mentions `kill_switch`, also with
+another spelling such as `kill-switch`, or may not be read at all, there is no
+login and no connection: `--server` ends with exit code 29, and `connect NAME`
+does not find the profile and ends with 1.
+Commands that save settings then end with an error and do not replace the file.
+Correct it first: `openconnect-saml config validate` shows the error.
 
 ## Auto-fill rules
 
