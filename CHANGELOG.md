@@ -26,15 +26,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   While it is on, only traffic to the VPN server, to the allowed DNS servers,
   to private networks with `allow_lan`, through `utun0` to `utun15` and
   inside the Mac itself goes on, also over connections that are there
-  already. Everything else is blocked, with one limit: if pf was on before
-  and keeps a state for a connection, that connection may go on until it
-  ends, because pf looks at its states before the rules. All IPv6 traffic outside the VPN is blocked, so `enable` fails
-  for a server without an IPv4 address. If the kill switch cannot be
-  removed, the message says how to open the network without it.
+  already. Everything else is blocked, and other connections are cut at
+  once, with one limit: a connection that another rule of pf let through
+  before, and that pf keeps a state for, goes on until it ends, because pf
+  looks at its states before the rules. All IPv6 traffic outside the VPN is
+  blocked, so `enable` fails for a server without an IPv4 address. If the
+  kill switch cannot be removed, the message says how to open the network
+  without it.
   What to do: update. Until then, do not rely on the kill switch on macOS.
   If you used it, run `openconnect-saml killswitch disable` once after the
   update; pf stays on then, and `sudo pfctl -d` switches it off.
-  Not verified: on a Mac of a person; see the release notes.
+  Not verified: the macOS kill switch was seen to block on a CI runner with
+  macOS 26.7.3 (one kind of machine, a fresh pf with Apple's own rules
+  only), by no person on a Mac of their own. Not tried: a Mac with its own
+  rules in `/etc/pf.conf`, a VPN that is up, IPv6, a long session (DHCP
+  renewal), macOS versions before 26.
+  The Linux kill switch was run against real `iptables` and `ip6tables`
+  rules (nf_tables backend, 1.8.11) in a network namespace, not against
+  iptables-legacy and not with `doas`.
 
 ### Changed
 

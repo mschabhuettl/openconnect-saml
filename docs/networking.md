@@ -101,9 +101,10 @@ it stays on, and the program says so.
 - After a restart of the Mac the kill-switch is off.
 - Connections that are there already go on only to the VPN server, the
   allowed DNS servers, private networks with `--ks-allow-lan`, through the
-  tunnels and inside the Mac itself. All others are blocked. If pf was on
-  before and keeps a state for a connection, that one may go on until it ends:
-  pf looks at its states before the rules.
+  tunnels and inside the Mac itself. All others are cut at once, except for
+  one kind: a connection that another rule of pf let through before, and that
+  pf keeps a state for, goes on until it ends. pf looks at its states before
+  the rules.
 - If it cannot be removed, this opens the network at once: `sudo pfctl -d`,
   then `sudo pfctl -f /etc/pf.conf`. A restart does it as well.
 - Traffic is let through on `utun0` to `utun15` only. A VPN that gets a higher
@@ -112,6 +113,11 @@ it stays on, and the program says so.
   `ipv6 = false`. IPv6 addresses given with `--ks-allow-dns` and IPv6 in the
   private network are not let through. The VPN server must have an IPv4
   address, or the kill-switch is not switched on.
+
+The kill-switch was seen to block on a CI runner with macOS 26.7.3: one kind of
+machine, and a fresh pf with Apple's own rules only. No person has verified it
+on a Mac of their own. Not tried: a Mac with its own rules in `/etc/pf.conf`, a
+VPN that is up, IPv6, a long session (DHCP renewal), macOS versions before 26.
 
 ## Proxy
 
