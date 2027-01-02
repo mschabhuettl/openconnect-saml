@@ -42,7 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   macOS 26.7.3 (one kind of machine, a fresh pf with Apple's own rules
   only), by no person on a Mac of their own. Not tried: a Mac with its own
   rules in `/etc/pf.conf`, a VPN that is up, IPv6, a long session (DHCP
-  renewal), macOS versions before 26.
+  renewal), a new connection from outside that another rule lets in, macOS
+  versions before 26.
   The Linux kill switch was run against real `iptables` and `ip6tables`
   rules (nf_tables backend, 1.8.11) in a network namespace, not against
   iptables-legacy and not with `doas`.

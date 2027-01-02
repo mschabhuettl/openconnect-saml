@@ -119,7 +119,8 @@ it stays on, and the program says so.
 The kill-switch was seen to block on a CI runner with macOS 26.7.3: one kind of
 machine, and a fresh pf with Apple's own rules only. No person has verified it
 on a Mac of their own. Not tried: a Mac with its own rules in `/etc/pf.conf`, a
-VPN that is up, IPv6, a long session (DHCP renewal), macOS versions before 26.
+VPN that is up, IPv6, a long session (DHCP renewal), a new connection from
+outside that another rule lets in, macOS versions before 26.
 
 ## Proxy
 
