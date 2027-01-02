@@ -7,38 +7,106 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.35.1] – 2027-01-02
+
+A security fix for Windows. If you use Windows and give a `.cmd` or `.bat`
+file to `--csd-wrapper` or `--auth-script`, update and read "Security" and
+"Fixed": a wrapper may have to be changed. If you use Windows and give
+another file to one of these options, read "Fixed". For everybody else
+nothing changes.
+
+### Security
+
+- **On Windows a gateway could run commands of its own on your computer
+  if a `.cmd` or `.bat` file was given with `--csd-wrapper`** and the
+  gateway asked for a host scan. Windows hands such a file to `cmd.exe`,
+  and `cmd.exe` read the ticket, the group and the address as a part of
+  its own command line. A value with
+  certain signs in it ended there, and what followed ran as a command,
+  with the rights of this program. To start openconnect on Windows it
+  must run as administrator, so for a connection these are the rights of
+  an administrator. Only a gateway you log in at, someone who can answer
+  in its place, or whoever wrote an AnyConnect profile file you use could
+  do this.
+  All versions from 0.33.0 to 0.35.0 are affected, on Windows only. A
+  wrapper that is a program (`.exe`) is not affected, nor is anyone who
+  does not use `--csd-wrapper`. It was shown on Windows with 0.34.2 and
+  stand-in scripts: a command of the test ran with a hostile ticket,
+  group and address, and with a hostile token and host name if the script
+  wrote them into a line of its own.
+  The program now starts `cmd.exe` itself, with a line that it writes
+  for it. Before that it checks each value: only the letters `A` to `Z`,
+  large and small, digits, spaces and `. _ : / + = - [ ]` are let
+  through. With any other sign the file is not started, and the login
+  ends with a message that says which value it was. The login also ends if the
+  path of the file has one of `% & ^ ! " < > |` or a control character in
+  it, or if the line is longer than the 8191 characters that `cmd.exe`
+  takes. Names that Windows also takes for a batch file, such as `.cmd`,
+  `x.cmd.` or `x.cmd\.`, are treated in the same way.
+  What to do: update. Until then, give no `.cmd` or `.bat` file to
+  `--csd-wrapper` on Windows. What the file itself does with
+  `%CSD_TOKEN%` and the other variables is up to its author: see "Host
+  scan scripts on Windows" in `docs/authentication.md`.
+- **On Windows the same was possible with a `.cmd` or `.bat` file given
+  with `--auth-script`**, or as `auth_script` in a profile, in a login
+  with `--headless`. The address of the login comes from the gateway, and
+  `cmd.exe` ended the line at the first `&` in it. What followed ran as a
+  command. Ordinary addresses have an `&` as well, so the file often got
+  only a part of the address.
+  All versions from 0.23.0 to 0.35.0 are affected, on Windows only. This
+  was reproduced with a stand-in for `cmd.exe` on Linux, not on Windows.
+  Such a file is now refused. The log says so, and the login goes on as
+  after any other failure of the script.
+  What to do: update, and use a program (`.exe`) instead. Until then,
+  give no `.cmd` or `.bat` file to `--auth-script` on Windows, and take
+  it out of your profiles.
+
 ### Fixed
 
 - On Windows a PowerShell script given with `--csd-wrapper` for the host
   scan could not be started ("[WinError 193] %1 is not a valid Win32
-  application"). A `.ps1` file now runs through PowerShell, under the
-  execution policy of the machine, with the same arguments and variables
-  as a program gets.
-- On Windows a `.cmd` or `.bat` file given with `--csd-wrapper` is now
-  started through `cmd.exe` by the program itself. `cmd.exe` can take a
-  part of a value from the gateway for a command, so such a file is not
-  started if a value has signs other than a few harmless ones; the login
-  then ends with a message. The file now receives its values as `"T"`
-  where it received `\"T\"` before, so a wrapper that worked around the
-  backslashes must be changed. See
-  [Host scan scripts on Windows](docs/authentication.md#host-scan-scripts-on-windows).
+  application",
+  [#149](https://github.com/mschabhuettl/openconnect-saml/issues/149)).
+  A `.ps1` file now runs through PowerShell, under the execution policy
+  of the machine, with the same arguments and variables as a program
+  gets.
+- On Windows a `.cmd` or `.bat` file given with `--csd-wrapper` now
+  receives its values as `"T"` where it received `\"T\"` before. A
+  wrapper that worked around the backslashes must be changed.
 - On Windows `--csd-wrapper` is no longer passed on to openconnect, whose
   Windows build does not know the option and ended with its usage text
   after the login.
-- On Windows `--auth-script` does not take a `.cmd` or `.bat` file any
-  more: `cmd.exe` cuts the address of the login at its first `&`. The
-  log says so, and the login goes on as after any other failure of the
-  script. Use a program (`.exe`) instead.
 - On Windows the program given with `--auth-script` now also gets the
   variable `SYSTEMROOT`, without which many programs do not start there.
 
 ### Not verified
 
-- The start of host scan scripts on Windows was not tried at a real
-  gateway, not with Cisco's scan program and not by a person on a Windows
-  machine. Only the project's automatic tests on Windows cover it, with
-  small scripts that write down what they receive. PowerShell 7 was not
-  tried.
+- The start of host scan scripts was tried before the release on one
+  Windows machine with Windows PowerShell 5.1, with small scripts that
+  write down what they receive. The values were given to the program
+  directly: no gateway and no login was part of it. Ordinary values
+  arrived unchanged in a `.ps1`, a `.cmd` and a `.bat` file. Every
+  hostile value was refused before a batch file was started. A `.ps1`
+  file got the hostile values unchanged, each as one argument or
+  variable. With the new code no command of the test ran. The tests of
+  the project that only run on Windows passed.
+- Two small changes came after that: a path such as `x.cmd\.` now counts
+  as a batch file, and a line of more than 8191 characters is refused. On
+  Windows only the tests of the project cover them, and these start no
+  file for it.
+- A file whose name really ends in a dot or a space, given with a path
+  that starts with `\\?\`, could not be started on Windows, neither with
+  0.34.2 nor with the new code. So nothing was shown for such a file.
+- Not tried on Windows: `--auth-script`, with a batch file or with a
+  program, and the start of openconnect after a login with
+  `--csd-wrapper`. That openconnect for Windows does not have this option
+  is known from its source only.
+- Not tried at all: a real gateway that asks for a host scan, Cisco's own
+  scan program, and PowerShell 7. No person has tried this version on a
+  Windows machine.
+- Limits: the values given to a `.ps1` file or to a program are not
+  checked. If it hands them on to `cmd.exe` or has them run as commands,
+  a gateway can still run commands of its own.
 
 ## [0.35.0] – 2027-01-02
 
