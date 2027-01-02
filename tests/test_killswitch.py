@@ -1074,17 +1074,47 @@ class TestPfInUse:
         with pytest.raises(KillSwitchError, match="could not be removed.*not permitted") as error:
             _switch().disable()
         # The other part is removed all the same, so traffic is not blocked.
-        assert ("Traffic is not blocked any more" in str(error.value)) is (part == "reference")
-        assert ("To open the network" in str(error.value)) is (part == "anchor")
-        assert "sudo pfctl -d, then sudo pfctl -f /etc/pf.conf" in str(error.value)
-        assert _switch().status()["state"] == "unused"
         assert not pf.anchor if part == "reference" else pf.main == PF_MAIN
+        assert _switch().status()["state"] == "unused"
+        assert ("Traffic is not blocked any more" in str(error.value)) is (part == "reference")
+        # Nothing is blocked then, so pf, which others may use, can stay on.
+        assert ("sudo pfctl -d" in str(error.value)) is (part == "anchor")
+        if part == "reference":
+            assert "sudo pfctl -f /etc/pf.conf, then openconnect-saml" in str(error.value)
+            pf.refuse = lambda command: None
+            pf.main = list(PF_MAIN)
+            _switch().disable()
+            assert not pf.on
 
     def test_disable_fails_when_it_only_looked_as_if_it_worked(self, pf):
         _switch().enable()
         pf.refuse = lambda command: _mk(0) if "-F" in command else None
         with pytest.raises(KillSwitchError, match="could not be removed"):
             _switch().disable()
+
+    @pytest.mark.parametrize("lost", ["filter", "translation"])
+    def test_disable_says_when_other_rules_may_be_lost(self, pf, capsys, lost):
+        _switch().enable()
+
+        def lose(command):
+            if _loads_main(command):
+                if lost == "translation":
+                    pf.nat = []
+                    return None
+                pf.main = PF_MAIN[:1]
+                return _mk(0, "", PF_OPTIMIZER)
+            return None
+
+        pf.refuse = lose
+        code, out = _pf_command("disable", capsys)
+        assert code == 0  # the kill switch is off
+        assert ("Must enable table" if lost == "filter" else "translation rules") in out
+        assert "sudo pfctl -f /etc/pf.conf" in out
+        assert "sudo pfctl -d" not in out
+
+    def test_disable_says_nothing_more_when_all_went_well(self, pf, capsys):
+        _switch().enable()
+        assert "pf.conf" not in _pf_command("disable", capsys)[1]
 
     @pytest.mark.parametrize("meanwhile", [False, True])
     def test_a_main_rule_set_with_like_rules(self, pf, meanwhile):

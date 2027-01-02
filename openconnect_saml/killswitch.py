@@ -72,8 +72,16 @@ DEFAULT_VPN_INTERFACES = ("tun+", "utun+", "ppp+")
 # macOS has some utun devices of its own, and the VPN gets the next number.
 DEFAULT_PF_TUNNEL_INTERFACES = tuple(f"utun{number}" for number in range(16))
 # What to do when the kill switch cannot be removed. Uses none of its steps.
-_PF_RESET = "sudo pfctl -d, then sudo pfctl -f /etc/pf.conf. A restart of the Mac does it as well."
-_PF_WAY_OUT = f"To open the network at once: {_PF_RESET}"
+_PF_WAY_OUT = (
+    "To open the network at once: sudo pfctl -d, then sudo pfctl -f /etc/pf.conf. "
+    "A restart of the Mac does it as well."
+)
+# The same when only the reference is left. pf can stay on for others then.
+_PF_REFERENCE_LEFT = (
+    "Traffic is not blocked any more, but the line that refers to the rules is still in pf's "
+    "main rule set. To remove it as well: sudo pfctl -f /etc/pf.conf, then openconnect-saml "
+    "killswitch disable again"
+)
 
 
 class KillSwitchError(Exception):
@@ -822,7 +830,7 @@ class KillSwitch:
         except KillSwitchError as exc:
             if silent:
                 return
-            if _PF_RESET in str(exc):
+            if _PF_REFERENCE_LEFT in str(exc):
                 raise
             raise KillSwitchError(f"{str(exc).rstrip('.')}. {_PF_WAY_OUT}") from exc
 
@@ -849,12 +857,13 @@ class KillSwitch:
             reasons = "; ".join(failed) or "pfctl reported no error"
             text = f"The kill switch could not be removed: {reasons}"
             if not blocks:
-                text = (
-                    f"{text.rstrip('.')}. Traffic is not blocked any more, but the line that "
-                    "refers to the rules is still in pf's main rule set. To remove it as well: "
-                    f"{_PF_RESET}"
-                )
+                text = f"{text.rstrip('.')}. {_PF_REFERENCE_LEFT}"
             raise KillSwitchError(text)
+        if failed:
+            logger.warning(
+                "The kill switch is off, but other rules of pf may be lost: "
+                f"{'; '.join(failed).rstrip('.')}. To load them again: sudo pfctl -f /etc/pf.conf"
+            )
 
         given_back = token and self._run(["pfctl", "-X", token], check=False).returncode == 0
         try:
