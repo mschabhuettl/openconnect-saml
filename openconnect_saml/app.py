@@ -703,8 +703,11 @@ def _run_with_reconnect(
                 continue
     finally:
         # Only clear transient kill-switch - persistent ones stay.
-        section = _kill_switch_section(args, cfg)
-        if killswitch and getattr(args, "kill_switch", False) and not (section and section.enabled):
+        if (
+            killswitch
+            and getattr(args, "kill_switch", False)
+            and not ((section := _kill_switch_section(args, cfg)) and section.enabled)
+        ):
             try:
                 killswitch.disable()
             except (Exception, KeyboardInterrupt) as exc:
